@@ -14,7 +14,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      # actions/checkout cannot read SHA-256 repositories like this one.
+      - name: Get the code
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
 
       - name: Tests
         run: cargo test --release
