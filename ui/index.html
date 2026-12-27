@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VocalInk</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+<style id="pagecss"></style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <span class="brand"><img src="/icon.png" alt="">VocalInk</span>
+    <select id="docs" title="Your documents"></select>
+    <input id="title" type="text" placeholder="Title of the document" spellcheck="false">
+    <button id="new">New</button>
+    <button id="import">Open Word file…</button>
+    <input id="file" type="file" accept=".docx" hidden>
+    <button id="export">Save as Word</button>
+    <button id="print">Print</button>
+    <button id="history">History</button>
+    <button id="delete">Delete</button>
+    <span id="saved" class="muted"></span>
+    <button id="quit" class="right">Quit</button>
+  </div>
+
+  <div class="row" id="format">
+    <select id="style" title="Paragraph style">
+      <option value="p">Normal</option><option value="title">Title</option>
+      <option value="h1">Heading 1 (chapter)</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
+    </select>
+    <select id="selfont" title="Font of the selected text"><option value="">Font</option></select>
+    <select id="selsize" title="Size of the selected text"><option value="">Size</option></select>
+    <button data-cmd="bold" title="Bold"><b>B</b></button>
+    <button data-cmd="italic" title="Italic"><i>I</i></button>
+    <button data-cmd="underline" title="Underline"><u>U</u></button>
+    <button data-cmd="justifyLeft" title="Align left">⇤</button>
+    <button data-cmd="justifyCenter" title="Centre">↔</button>
+    <button data-cmd="justifyRight" title="Align right">⇥</button>
+    <button data-cmd="justifyFull" title="Justify">☰</button>
+    <span class="group">Page:
+      <select id="page-size"><option value="a4">A4</option><option value="letter">US Letter</option><option value="a5">A5</option><option value="b5">B5</option><option value="6x9">6 × 9 in</option></select>
+      <select id="orientation"><option value="p">Portrait</option><option value="l">Landscape</option></select>
+      <select id="docfont" title="Font of the whole document"></select>
+      <select id="docsize" title="Size of normal text"></select>
+    </span>
+  </div>
+
+  <div class="row speech">
+    <button id="dictate" class="big" title="Ctrl/⌘ + Shift + D">🎙 Dictate</button>
+    <span id="level"><i></i></span>
+    <select id="lang" title="Language you speak and hear"><option value="en">English</option><option value="tr">Türkçe</option></select>
+    <select id="engine" title="Speech recognition engine"><option value="local">Local model</option><option value="apple">Apple dictation</option></select>
+    <select id="model" title="Model"></select>
+    <button id="models">Models…</button>
+    <input id="names" type="text" placeholder="Names to recognise, comma separated">
+  </div>
+
+  <div class="row speech">
+    <span>Read aloud:</span>
+    <button data-read="sentence">Sentence</button>
+    <button data-read="paragraph" title="Ctrl/⌘ + Shift + R">Paragraph</button>
+    <button data-read="chapter">Chapter</button>
+    <button data-read="here">From cursor</button>
+    <button data-read="selection">Selection</button>
+    <button id="pause" disabled>Pause</button>
+    <button id="stop" disabled title="Esc">Stop</button>
+    <select id="voice" title="Voice"></select>
+    <label>Speed <input id="rate" type="range" min="0.6" max="1.6" step="0.1" value="1"></label>
+  </div>
+  <div id="message" hidden><span></span><button title="Close">✕</button></div>
+</header>
+
+<aside id="outline"></aside>
+<main><div id="page" contenteditable="true" spellcheck="true"></div></main>
+<footer><span id="status">Ready</span><span id="count" class="right"></span></footer>
+
+<dialog id="ask">
+  <form method="dialog">
+    <p></p>
+    <input type="text">
+    <div class="row"><button value="ok">OK</button><button value="">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="models-dialog">
+  <h2>Speech models</h2>
+  <p class="muted">Free, downloaded once, then used offline. Your voice stays on this computer.</p>
+  <table></table>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="history-dialog">
+  <h2>Earlier versions</h2>
+  <ul></ul>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>

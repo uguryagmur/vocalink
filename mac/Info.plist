@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>VocalInk</string>
+  <key>CFBundleIdentifier</key><string>local.vocalink</string>
+  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>CFBundleIconFile</key><string>VocalInk</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <!-- The launcher is a script; without this macOS may ask for Rosetta. -->
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>VocalInk turns your speech into text on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>VocalInk listens while you dictate.</string>
+</dict>
+</plist>

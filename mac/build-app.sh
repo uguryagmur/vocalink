@@ -1,0 +1,55 @@
+#!/bin/bash
+# Run on the Mac: builds dist/VocalInk.app. Free; needs no Apple developer account.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! xcode-select -p >/dev/null 2>&1; then
+    echo "First install Apple's command line tools:  xcode-select --install"
+    exit 1
+fi
+if ! command -v cargo >/dev/null; then
+    echo "First install Rust from https://rustup.rs, then open a new Terminal."
+    exit 1
+fi
+# cmake (needed once, to compile the speech engine) is kept inside this folder.
+if ! command -v cmake >/dev/null; then
+    # A .tools folder copied from another computer does not work, so test it.
+    .tools/bin/cmake --version >/dev/null 2>&1 ||
+        { rm -rf .tools && python3 -m venv .tools && .tools/bin/pip install -q cmake; }
+    PATH="$PWD/.tools/bin:$PATH"
+fi
+
+cargo build --release
+
+app=dist/VocalInk.app
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS"
+cp mac/Info.plist "$app/Contents/Info.plist"
+cp target/release/vocalink "$app/Contents/MacOS/vocalink"
+
+# A small launcher, so that errors end up in a log file.
+cat > "$app/Contents/MacOS/launch" <<'EOF'
+#!/bin/sh
+mkdir -p "$HOME/Library/Logs"
+exec "$(dirname "$0")/vocalink" >>"$HOME/Library/Logs/VocalInk.log" 2>&1
+EOF
+chmod +x "$app/Contents/MacOS/launch"
+
+mkdir -p "$app/Contents/Resources" target/icon.iconset
+for size in 16 32 128 256 512; do
+    sips -z $size $size assets/brand/icon-1024.png --out target/icon.iconset/icon_${size}x${size}.png >/dev/null
+    sips -z $((size * 2)) $((size * 2)) assets/brand/icon-1024.png --out target/icon.iconset/icon_${size}x${size}@2x.png >/dev/null
+done
+iconutil -c icns target/icon.iconset -o "$app/Contents/Resources/VocalInk.icns"
+
+# Apple's dictation is optional: the app works with the local models without it.
+if ! swiftc -O -parse-as-library mac/apple-dictation.swift \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker mac/Info.plist \
+    -o "$app/Contents/MacOS/apple-dictation"; then
+    [ -z "${STRICT:-}" ] || exit 1
+    echo "WARNING: the Apple dictation helper did not compile; the app will offer local models only."
+    rm -f "$app/Contents/MacOS/apple-dictation"
+fi
+
+codesign --force --deep --sign - "$app"
+echo "Done: $PWD/$app  — drag it to Applications and double-click."
