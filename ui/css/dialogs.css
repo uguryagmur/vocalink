@@ -2,7 +2,10 @@
 
 dialog { padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--bar); color: var(--text); box-shadow: 0 20px 60px #0005; }
 dialog::backdrop { background: #10141c80; }
-dialog[open] { animation: rise .16s ease-out; }
+dialog[open] { animation: rise .15s ease-out; }
+/* A box and its words, the words below them in line. */
+label.check { display: flex; align-items: flex-start; gap: 10px; margin: 10px 0; }
+label.check input { flex: none; width: 15px; height: 15px; margin: 2px 0 0; }
 dialog h2 { margin: 0 0 8px; font: 600 18px var(--serif); }
 .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; }
 
@@ -45,7 +48,6 @@ dialog h2 { margin: 0 0 8px; font: 600 18px var(--serif); }
 .settings label.row { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 4px 12px; margin: 8px 0; }
 .settings label.row small { grid-column: 2; color: var(--muted); }
 .settings label.row select, .settings label.row input { justify-self: start; min-width: 220px; }
-.settings label.check { display: flex; align-items: baseline; gap: 10px; margin: 10px 0; }
 .check small { display: block; color: var(--muted); }
 .range { display: inline-flex; align-items: center; gap: 8px; }
 .service { margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); }

@@ -13,6 +13,7 @@ import { createFind } from "./shell/find.js";
 import { createKeys } from "./shell/keys.js";
 import { createMic } from "./shell/mic.js";
 import { showPalette } from "./shell/palette.js";
+import { createSelectionBar } from "./shell/selbar.js";
 import { createSettings } from "./shell/settings.js";
 import { createSetup } from "./shell/setup.js";
 import { createSidebar } from "./shell/sidebar.js";
@@ -119,6 +120,7 @@ app.sidebar = createSidebar(app);
 createStatus(app);
 createMic(app);
 createEmpty(app);
+createSelectionBar(app);
 app.settingsPanel = createSettings(app);
 app.setup = createSetup(app);
 

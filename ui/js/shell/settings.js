@@ -147,6 +147,7 @@ export function createSettings(app) {
       return [
         row("Theme", select("theme", THEMES, app.prefs.get("theme") || "auto", (v) => app.view.set("theme", v))),
         row("Page zoom", select("zoom", ["0.85", "1", "1.15", "1.3", "1.5"].map((z) => [z, Math.round(z * 100) + " %"]), zoom, (v) => app.view.set("zoom", v))),
+        check("selection-bar", "Bar at selected text", app.prefs.get("selbar") !== "0", (on) => pref("selbar", on ? "1" : "0"), "Bold, italic, read aloud and more, beside what you select. Alt+F10 goes to it."),
         check("focus", "Focus mode", app.prefs.get("focus") === "1", (on) => app.view.set("focus", on ? "1" : "0"), "Dims all but the paragraph you write and hides the bars."),
         check("typewriter", "Typewriter scrolling", app.prefs.get("typewriter") === "1", (on) => app.view.set("typewriter", on ? "1" : "0"), "The line you write stays in the middle."),
         check("mono", "Monospace for plain text", app.prefs.get("mono") === "1", (on) => app.view.set("mono", on ? "1" : "0")),

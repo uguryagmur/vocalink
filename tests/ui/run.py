@@ -337,7 +337,7 @@ def test_first_run(open_page):
 def test_typing_and_saving(open_page):
     p = open_page()
     check("empty state without a document", p.is_visible("#empty") and not p.is_visible("#dock"))
-    p.click("#empty >> text=New document")
+    p.click("#empty >> text=Blank page")
     p.wait("Boolean(app.docs.current)")
     p.type("Chapter One")
     p.select_option("#style", "h1")
@@ -1168,7 +1168,7 @@ def test_shortcuts_on_a_mac(open_page):
 
 def test_microphone(open_page):
     p = open_page()
-    p.click("#empty >> text=New document")
+    p.click("#empty >> text=Blank page")
     p.wait("Boolean(app.docs.current)")
     state = lambda: p.get_attribute("#dictate", "data-state")
     equal("idle", [state(), p.inner_text("#mic-label")], ["idle", "Click and speak"])
@@ -1338,13 +1338,14 @@ def test_settings_others(open_page):
     check("but not the paragraph being written", True)
     p.key("Control+Shift+F")
     p.click("#goal")
-    p.fill("dialog input", "3")
+    p.fill("dialog input", "4")
     p.button("Set")
-    equal("word goal, counted from this start", p.inner_text("#goal-text"), "1 / 3 words")
+    # "Words" before the reload and "middle" after it: the day's, not the session's.
+    equal("word goal, counted over the day", p.inner_text("#goal-text"), "2 / 4 words")
     p.js("app.editor.focus()")
     p.type(" two three")
-    p.wait("document.querySelector('#goal-text').textContent === '3 / 3 words ✓'")
-    check("counts this session's words", True)
+    p.wait("document.querySelector('#goal-text').textContent === '4 / 4 words ✓'")
+    check("counts today's words", True)
     p.close()
 
 
@@ -1357,6 +1358,217 @@ def test_languages(open_page):
     p.new_doc("x")
     p.js("app.docs.change({ lang: 'en' })")
     equal("another reads left to right", p.js("getComputedStyle(document.querySelector('.vi-page')).direction"), "ltr")
+    p.close()
+
+
+def test_start_page(open_page):
+    p = open_page()
+    p.wait("Boolean(document.querySelector('.welcome'))")
+    equal("ways to start", p.locator(".start").all_inner_texts()[0], "Blank page")
+    equal("templates", p.js("[...document.querySelectorAll('[data-template]')].map(e => e.dataset.template)"), ["letter", "chapter", "meeting", "contract", "blog"])
+    tips = p.inner_text(".say dl")
+    p.click(".say button")
+    check("the examples change", p.inner_text(".say dl") != tips)
+
+    p.click("[data-template=meeting]")
+    p.wait("Boolean(app.docs.current)")
+    equal("a template is a document with styles", [p.doc()["mode"], p.blocks()[0]["style"], any("list" in b for b in p.blocks())], ["rich", "title", True])
+    p.wait("document.querySelector('#count').textContent !== '0 words'")
+    equal("its words were not written by anybody", p.js("app.prefs.get('progress') || null"), None)
+    p.key("Control+w")
+    p.button("Keep in VocalInk")
+    p.click("[data-template=blog]")
+    p.wait("app.docs.current?.mode === 'markdown'")
+    p.key("Control+w")
+    p.button("Keep in VocalInk")
+
+    for n in range(30):
+        p.context.request.post(p.base + "/api/docs", headers=WRITE, data={"title": f"Many {n}", "blocks": [
+            {"style": "h1", "runs": [{"text": f"Heading {n}"}]}, {"style": "p", "runs": [{"text": "three more words"}]}]})
+    asked = len(p.requests)
+    p.reload()
+    p.wait("document.querySelectorAll('.card .words:not(:empty)').length === 8")
+    read = [u for u in p.requests[asked:] if "/api/docs/" in u]
+    equal("only the documents shown are read", len(read), 8)
+    card = p.locator(".card").first
+    check("a card has title, kind, time and words", all(w in card.inner_text() for w in ("Many 29", "Word", "5 words")), card.inner_text())
+    equal("and the first lines in their style", card.locator(".preview .h1").inner_text(), "Heading 29")
+    check("its name for a screen reader leaves the small writing out", card.locator(".preview").get_attribute("aria-hidden") == "true")
+    check("the rest is in the library", "documents" in p.inner_text("#empty .cards + button"))
+    p.shot("start-page")
+    card.focus()
+    p.key("Enter")
+    p.wait("app.docs.current?.title === 'Many 29'")
+    check("a card opens with the keyboard", True)
+    p.close()
+
+
+def test_selection_bar(open_page):
+    p = open_page()
+    p.new_doc("A first line")
+    p.key("Enter")
+    p.type("Second line")
+    bar = lambda: p.is_visible("#selbar")
+    check("no bar while writing", not bar())
+    p.key("Shift+Home")
+    p.wait("!document.querySelector('#selbar').hidden")
+    clear = """(() => { const a = document.querySelector('#selbar').getBoundingClientRect(), b = getSelection().getRangeAt(0).getBoundingClientRect();
+        return a.bottom <= b.top || a.top >= b.bottom })()"""
+    check("it does not cover the selection", p.js(clear))
+    labels = p.js("[...document.querySelectorAll('#selbar button')].map(b => b.getAttribute('aria-label'))")
+    equal("no Rewrite without an assistant", labels, ["Bold", "Italic", "Heading", "Bulleted list", "Link", "Read aloud"])
+    p.key("Alt+F10")
+    equal("Alt+F10 goes to it", p.js("document.activeElement.getAttribute('aria-label')"), "Bold")
+    p.key("Enter")
+    equal("it makes bold", p.blocks()[1]["runs"][0].get("b"), True)
+    p.key("ArrowRight")
+    equal("arrows move in it", p.js("document.activeElement.getAttribute('aria-label')"), "Italic")
+    p.shot("selection-bar")
+    p.key("Escape")
+    check("Esc closes it and goes back", not bar() and p.js("document.querySelector('#mount').contains(document.activeElement)"))
+    p.key("End")
+    p.type("!")
+    check("typing keeps it away", not bar())
+    p.key("Control+a")
+    p.wait("!document.querySelector('#selbar').hidden")
+    check("nor does it cover all of the text", p.js(clear))
+
+    p.js("""() => { app.assistant.model = 'm'; window.asked = [];
+        app.assistant.write = async (instruction, text) => { asked.push(instruction); return 'Shorter.' } }""")
+    p.key("End")
+    p.key("Shift+Home")
+    p.wait("!document.querySelector('#selbar').hidden")
+    p.click("#selbar >> text=Rewrite…")
+    p.shot("rewrite")
+    check("it asks how", all(w in p.dialog() for w in ("Make it shorter", "Make it friendlier", "Correct the mistakes", "Translate…")), p.dialog())
+    p.button("Translate…")
+    equal("translating wants a language", p.input_value("dialog input"), "Translate into ")
+    p.button("Make it shorter")
+    p.wait("app.editor.blocks().at(-1).runs[0]?.text === 'Shorter.'")
+    equal("the selection is rewritten", [p.js("asked"), p.texts()[0]], [["Make it shorter"], "A first line"])
+
+    p.js("app.view.set('selbar', '0')")
+    p.js("app.editor.focus()")
+    p.key("Shift+Home")
+    p.wait("new Promise(r => setTimeout(r, 400)).then(() => true)")
+    check("it can be switched off", not bar())
+    p.js("app.show('settings/look')")
+    check("in Settings > Look", not p.is_checked(".settings input#selection-bar"))
+    p.close()
+
+
+def test_microphone_states(open_page):
+    p = open_page()
+    p.new_doc("text")
+    state = lambda: p.get_attribute("#dictate", "data-state")
+    label = lambda: p.inner_text("#mic-label")
+    moving = "document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity).length"
+    p.wait(moving + " === 0")
+    check("nothing moves when idle", True)
+    p.click("#dictate")
+    p.js("app.emit('instruction', true)")
+    equal("an instruction is being listened for", [state(), "instruction" in label()], ["instruction", True])
+    p.js("app.emit('instruction', false)")
+    p.js("app.run('read_aloud', { scope: 'here' })")
+    equal("paused while reading", [state(), label()], ["paused", "Paused while reading aloud"])
+    p.click("#pause")
+    equal("listening while the reading waits", state(), "listening")
+    p.click("#stop")
+    p.js("voice.say({ level: 1 })")
+    ring = "getComputedStyle(document.querySelector('#level'), '::before').transform"
+    p.wait(ring + " !== 'none'")
+    p.emulate_media(reduced_motion="reduce")
+    still = p.js(ring)
+    p.js("voice.say({ level: 0 })")
+    equal("with reduced motion the ring stays still", p.js(ring), still)
+    p.js("voice.say({ state: 'thinking' })")
+    equal("and nothing turns", p.js(moving), 0)
+    p.emulate_media(reduced_motion="no-preference")
+    p.wait(moving + " === 1")
+    check("thinking turns", True)
+    p.js("voice.say({ heard: 'just said' })")
+    check("the words heard show", p.is_visible("#heard"))
+    p.wait("document.querySelector('#heard').hidden", timeout=10)
+    check("and go again", True)
+    p.close()
+
+
+def test_progress(open_page):
+    p = open_page()
+    p.new_doc("one two three")
+    today = "Object.values(JSON.parse(app.prefs.get('progress') || '{}')).at(-1)"
+    p.wait(today + " === 3")
+    check("typed words count", True)
+    p.js("app.editor.insertDictated(' Four five.')")
+    p.wait(today + " === 5")
+    check("dictated words count", True)
+    p.js("""() => { const data = new DataTransfer(); data.setData('text/plain', ' many pasted words here');
+        document.querySelector('.vi-page').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) }""")
+    p.wait("document.querySelector('#count').textContent === '9 words'")
+    equal("pasted ones do not", p.js(today), 5)
+    p.js("app.prefs.set('goal', 5)")
+    p.focus("#count")
+    p.key("Enter")
+    text = p.inner_text("#progress")
+    check("the pop-over tells about today", all(w in text for w in ("5 of 5 words", "Last two weeks: 5 words", "9 words", "1 min read")) and "false" not in text, text)
+    equal("fourteen days, today's goal met", [p.locator(".chart span").count(), p.locator(".chart span.met").count()], [14, 1])
+    check("the picture has a name", "5 words on 1 day" in p.get_attribute(".chart", "aria-label"))
+    p.shot("progress")
+    p.key("Escape")
+    check("Esc closes it", not p.is_visible("#progress"))
+    p.close()
+
+
+# WCAG AA: 4.5 for text, 3 for symbols and marks of controls.
+CONTRAST = r"""() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    const light = (name) => {
+        probe.style.color = `var(--${name})`;
+        const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map((c) => (c /= 255) <= 0.04045 ? c / 12.92 : ((+c + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const pairs = [];
+    for (const back of ['back', 'bar', 'field', 'page', 'soft']) for (const fore of ['text', 'muted']) pairs.push([fore, back, 4.5]);
+    for (const back of ['back', 'bar', 'field', 'page']) pairs.push(['accent', back, 4.5]);
+    pairs.push(['on-accent', 'accent', 4.5], ['error', 'bar', 4.5], ['error', 'field', 4.5], ['page', 'error', 4.5],
+        ['text', 'highlight', 4.5], ['page', 'live', 3], ['live', 'page', 3], ['accent', 'soft', 3]);
+    const bad = pairs.map(([fore, back, want]) => {
+        const [a, b] = [light(fore), light(back)].sort((x, y) => y - x);
+        return [fore, back, +((a + 0.05) / (b + 0.05)).toFixed(2), want];
+    }).filter(([, , got, want]) => got < want);
+    probe.remove();
+    return bad;
+}"""
+
+
+def test_contrast(open_page):
+    p = open_page()
+    for theme in ("light", "dark", "sepia"):
+        p.js("(t) => app.view.set('theme', t)", theme)
+        equal(f"{theme}: every colour pair is readable", p.js(CONTRAST), [])
+    p.close()
+
+
+def test_small_and_large(open_page):
+    p = open_page(width=360, height=740)
+    fits = """document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#top button, #status button, #dock button, #empty button, #formatbar button, #selbar')]
+        .filter(e => e.offsetParent && !e.closest('#tabs, #selbar')).every(e => e.getBoundingClientRect().right <= innerWidth + 0.5 && e.getBoundingClientRect().left >= -0.5)"""
+    p.wait("Boolean(document.querySelector('.welcome'))")
+    check("the start page fits 360 px", p.js(fits))
+    p.new_doc("Some words to select here")
+    p.saved()
+    p.key("Shift+Home")
+    p.wait("!document.querySelector('#selbar').hidden")
+    check("a document fits 360 px", p.js(fits))
+    check("and so does the bar", p.js("(() => { const r = document.querySelector('#selbar').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth })()"))
+    p.click("#count")
+    check("and the pop-over", p.js("(() => { const r = document.querySelector('#progress').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 })()"))
+    p.key("Escape")
+    p.shot("360")
+    # 200 % zoom of a small laptop, and a very wide screen.
+    for width, height in ((640, 400), (3440, 1300)):
+        p.set_viewport_size({"width": width, "height": height})
+        check(f"fits {width} × {height}", p.js(fits))
     p.close()
 
 

@@ -12,10 +12,13 @@ const AFTER_TYPING = 500;
 // The colours of the pages in base.css. The light ones are also what is printed,
 // copied and saved: paper is white.
 const COLOURS = {
-  light: { page: "#ffffff", text: "#1d2229", soft: "#e4eaf1", edge: "#8d897f", line: "#575b63", group: "#f4f2ed" },
-  dark: { page: "#1f2228", text: "#e6e4de", soft: "#33302a", edge: "#8a8f9b", line: "#a6a9b0", group: "#272b32" },
-  sepia: { page: "#f9f2e0", text: "#3a2e1f", soft: "#e9dcbb", edge: "#8f7c57", line: "#665640", group: "#f0e7d3" },
+  light: { page: "#ffffff", text: "#1d2229", soft: "#eef2f7", edge: "#8b9db5", line: "#6d7480", group: "#f6f4ef" },
+  dark: { page: "#1f2228", text: "#e6e4de", soft: "#2d2f36", edge: "#8d7a50", line: "#9a9da5", group: "#272a31" },
+  sepia: { page: "#f9f2e0", text: "#3a2e1f", soft: "#f0e4c6", edge: "#a88b55", line: "#7a6a52", group: "#f4ebd4" },
 };
+// The page's serif, so that a diagram looks like part of the book. A picture
+// can only use the computer's own fonts.
+const FONT = 'Georgia, "Times New Roman", serif';
 
 const themeNow = () => (COLOURS[document.documentElement.dataset.theme] ? document.documentElement.dataset.theme : "light");
 
@@ -30,9 +33,9 @@ function config(theme) {
     scale["cScalePeer" + i] = c.edge;
   }
   return {
-    startOnLoad: false, securityLevel: "strict", imageLabels: false, secure: SECURE, theme: "base",
+    startOnLoad: false, securityLevel: "strict", imageLabels: false, secure: SECURE, theme: "base", fontFamily: FONT,
     themeVariables: {
-      darkMode: theme === "dark", background: c.page, mainBkg: c.soft, primaryColor: c.soft, primaryTextColor: c.text,
+      darkMode: theme === "dark", fontFamily: FONT, background: c.page, mainBkg: c.soft, primaryColor: c.soft, primaryTextColor: c.text,
       primaryBorderColor: c.edge, nodeBorder: c.edge, nodeTextColor: c.text, lineColor: c.line, arrowheadColor: c.line,
       textColor: c.text, titleColor: c.text, clusterBkg: c.group, clusterBorder: c.edge, edgeLabelBackground: c.page,
       secondaryColor: c.group, tertiaryColor: c.group, ...scale,
@@ -71,6 +74,13 @@ function clean(text) {
       if (/^on/i.test(name) || (/(^|:)href$/i.test(name) && !value.startsWith("#")) || outside(value)) el.removeAttribute(name);
     }
   }
+  // Softer boxes. Mermaid draws with attributes, and its styles are removed above.
+  for (const rect of svg.querySelectorAll(".node rect, .cluster rect")) {
+    rect.setAttribute("rx", "10");
+    rect.setAttribute("ry", "10");
+  }
+  // The heavy axis of a timeline is made calm.
+  for (const line of svg.querySelectorAll('line[stroke-width="4"], line[stroke-dasharray]')) line.setAttribute("stroke-width", "1.2");
   const [, , width, height] = (svg.getAttribute("viewBox") || "0 0 300 150").split(/[\s,]+/).map(Number);
   svg.setAttribute("width", Math.ceil(width));
   svg.setAttribute("height", Math.ceil(height));
