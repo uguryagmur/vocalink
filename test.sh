@@ -54,6 +54,7 @@ if "$python" -c 'import playwright' 2>/dev/null; then
     for part in 1/4 2/4 3/4 4/4; do
         side "page tests $part" "$python" tests/ui/run.py "$part"
     done
+    side "editor tests" "$python" tests/ui/editor.py
     side "end to end" heavy "$python" tests/e2e/run.py
 else
     echo "SKIPPED the browser tests: $python has no playwright; set VOCALINK_PYTHON"

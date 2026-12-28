@@ -281,7 +281,10 @@ fn the_worker_starts_on_demand_recovers_and_leaves_with_the_server() {
         let r = transcribe(server, &doc, "model=whisper-small", &silence);
         assert_eq!(
             (r.status, r.json()),
-            (200, json!({ "text": "", "action": null, "warning": null }))
+            (
+                200,
+                json!({ "text": "", "raw": "", "action": null, "warning": null })
+            )
         );
     };
     // The server itself loads no model, not even the speech detector.

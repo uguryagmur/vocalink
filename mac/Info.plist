@@ -13,6 +13,45 @@
   <key>NSHighResolutionCapable</key><true/>
   <!-- The launcher is a script; without this macOS may ask for Rosetta. -->
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Document</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>docx</string>
+        <string>doc</string>
+        <string>odt</string>
+        <string>rtf</string>
+        <string>html</string>
+        <string>htm</string>
+        <string>md</string>
+        <string>markdown</string>
+        <string>mdown</string>
+        <string>txt</string>
+        <string>text</string>
+        <string>log</string>
+        <string>tex</string>
+        <string>org</string>
+        <string>rst</string>
+        <string>adoc</string>
+        <string>fountain</string>
+        <string>srt</string>
+        <string>vtt</string>
+        <string>csv</string>
+        <string>tsv</string>
+        <string>json</string>
+        <string>yaml</string>
+        <string>yml</string>
+        <string>toml</string>
+        <string>ini</string>
+        <string>cfg</string>
+        <string>xml</string>
+      </array>
+    </dict>
+  </array>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>VocalInk turns your speech into text on this Mac.</string>
   <key>NSMicrophoneUsageDescription</key>

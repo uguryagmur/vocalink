@@ -104,7 +104,9 @@ fn the_only_outside_addresses_are_reviewed_ones() {
                 || url.starts_with("http://www.w3.org/");
             // The page of Rust's installer, printed as advice to the builder.
             let advice = name == "mac/build-app.sh" && url.starts_with("https://rustup.rs");
-            if !local && !format && !advice {
+            // LibreOffice wants its private profile folder as a file address.
+            let file = name == "src/formats/convert.rs" && url == "file://";
+            if !local && !file && !format && !advice {
                 downloads.push(format!("{name}: {url}"));
             }
         }
@@ -240,6 +242,8 @@ fn no_unreviewed_dependency() {
         "wry",
         "tao",
         "muda",
+        // macOS only: the system's own open and save panels.
+        "rfd",
         "libc",
         "seccompiler",
         "llama-cpp-2",
