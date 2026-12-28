@@ -95,6 +95,10 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
       else app.emit("document");
       return true;
     },
+    async remove(id) {
+      await app.api("/api/docs/" + id, { method: "DELETE" });
+      await app.docs.close(id);
+    },
     openFile: async () => log.docs.push("openFile"),
     save: async (id) => log.docs.push("save"),
     saveAs: async () => log.docs.push("saveAs"),

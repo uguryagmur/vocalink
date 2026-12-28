@@ -45,7 +45,7 @@ export const GROUPS = {
   "Letters": "bold italic underline strikethrough subscript superscript grow_font shrink_font grow_font_point shrink_font_point clear_format all_caps change_case link copy_format paste_format format",
   "Paragraphs": "style align list indent_more indent_less line_spacing page_break",
   "Speaking and listening": "toggle_dictation undo_dictated write_down stop_dictating read_aloud stop_reading pause_reading read_next read_previous read_faster read_slower",
-  "VocalInk": "palette sidebar settings models shortcuts setup theme focus_mode quit",
+  "VocalInk": "palette sidebar settings models shortcuts setup theme focus_mode go_to_card quit",
 };
 const groups = new Map(Object.entries(GROUPS).flatMap(([group, ids]) => ids.split(" ").map((id) => [id, group])));
 
@@ -83,7 +83,7 @@ const ORDER = [
   "clear_format copy_format paste_format paste_plain indent_more indent_less line_spacing page_break ",
   "link repeat replace_text find_next go_to_place move_up move_down nbsp nbhyphen insert_date ",
   "pause_reading read_next read_previous read_faster read_slower palette library sidebar versions ",
-  "settings models shortcuts setup theme focus_mode quit write_down",
+  "settings models shortcuts setup theme focus_mode quit write_down go_to_card",
 ].join("").split(" ");
 const entries = new Map([text, format, documents, speaking, app].flat().map((entry) => [entry.id, entry]));
 for (const id of ORDER) action(entries.get(id));

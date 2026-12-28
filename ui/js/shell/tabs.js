@@ -45,6 +45,14 @@ export function createTabs(app) {
       h("button", { class: "shut", "aria-label": `Close ${title}`, title: "Close", tabindex: on ? "0" : "-1", onclick: () => closeTab(doc.id) }, icon("close")));
   }
 
+  // The open tab is never cut off, also after a title grew or the window shrank.
+  function reveal() {
+    const on = list.querySelector(".tab.on");
+    on?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return on;
+  }
+  new ResizeObserver(reveal).observe(list);
+
   let shown = "";
   function render() {
     const tabs = app.docs.tabs;
@@ -52,12 +60,10 @@ export function createTabs(app) {
     // Typing must not rebuild what has not changed.
     const state = JSON.stringify([currentId, tabs.map((d) => [d.id, d.title, d.unsaved, d.home.path])]);
     if (state === shown) return;
-    const moved = !shown.startsWith(`["${currentId}"`);
     shown = state;
     const focused = list.contains(document.activeElement);
     list.replaceChildren(...tabs.map((d, at) => tab(d, at, currentId)));
-    const on = list.querySelector(".tab.on");
-    if (moved) on?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const on = reveal();
     if (focused) on?.querySelector(".name").focus();
     document.title = app.docs.current ? `${app.docs.current.title || "Untitled"} – VocalInk` : "VocalInk";
   }

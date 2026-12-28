@@ -1727,6 +1727,98 @@ def test_cards_beside_a_review(open_page):
     p.close()
 
 
+def overlap(a, b):
+    return not (a["left"] >= b["right"] or b["left"] >= a["right"] or a["top"] >= b["bottom"] or b["top"] >= a["bottom"])
+
+
+BOXES = """(q) => [...document.querySelectorAll(q)].filter(e => e.offsetParent !== null || getComputedStyle(e).position === 'fixed' && e.offsetHeight)
+    .map(e => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom } })"""
+SETTLED = "document.getAnimations().every(a => a.playState !== 'running')"
+
+
+def test_cards_on_a_small_screen(open_page):
+    for width, height in ((360, 740), (600, 425)):
+        p = open_page(width=width, height=height)
+        p.new_doc("Some words.")
+        p.js("""() => { for (const n of [1, 2, 3]) app.message(`Card ${n}: “delete the last sentence, she said” — Removed one sentence.`,
+            { sticky: true, actions: [{ label: 'Undo', run() {} }, { label: 'Write it instead', run() {} }] }) }""")
+        p.wait(SETTLED)
+        cards = p.js(BOXES, ".toast")
+        equal(f"{width} × {height}: only the newest card is shown", len(cards), 1)
+        check(f"{width} × {height}: with the count of the others", p.is_visible(".toast .more:visible") and "2" in p.inner_text(".toast .more:visible"))
+        page = p.js(BOXES, "main")[0]
+        check(f"{width} × {height}: most of the page stays free", cards[0]["bottom"] - cards[0]["top"] < (page["bottom"] - page["top"]) / 2, [cards, page])
+        mic = p.js(BOXES, "#dictate")[0]
+        check(f"{width} × {height}: and so does the microphone", not overlap(cards[0], mic), [cards, mic])
+        p.key("F6")
+        p.key("F6")
+        check(f"{width} × {height}: the older ones are reached", "Card 2" in p.js("document.activeElement.closest('.toast')?.textContent || ''"))
+        p.click(".toast .more:visible")
+        check(f"{width} × {height}: also by the count", "Card 1" in p.inner_text(".toast:visible"), p.inner_text(".toast:visible"))
+        p.js("""() => { const review = Object.assign(document.createElement('section'), { className: 'review' });
+            const buttons = Object.assign(document.createElement('div'), { className: 'review-buttons' });
+            buttons.append(...['Try again', 'Keep the old', 'Use it'].map(t => Object.assign(document.createElement('button'), { textContent: t })));
+            review.append(Object.assign(document.createElement('p'), { className: 'review-text', textContent: 'New words. '.repeat(200) }), buttons);
+            document.body.append(review) }""")
+        p.wait(SETTLED)
+        review, card, mic = [p.js(BOXES, q)[0] for q in (".review", ".toast", "#dictate")]
+        check(f"{width} × {height}: the review covers no card", not overlap(review, card), [review, card])
+        check(f"{width} × {height}: nor the microphone", not overlap(review, mic) and not overlap(card, mic), [review, card, mic])
+        check(f"{width} × {height}: all inside the window", all(b["top"] >= 0 and b["bottom"] <= height and b["left"] >= 0 and b["right"] <= width for b in (review, card)), [review, card])
+        p.shot(f"cards-{width}")
+        p.close()
+
+
+def test_settings_tabs_on_a_narrow_screen(open_page):
+    p = open_page(width=360, height=740)
+    p.js("app.show('settings/models')")
+    p.wait("Boolean(document.querySelector('.settings nav button'))")
+    p.wait(SETTLED)
+    out = p.js("""[...document.querySelectorAll('.settings nav button')].filter(b => { const r = b.getBoundingClientRect(),
+        d = b.closest('dialog').getBoundingClientRect(); return r.left < d.left || r.right > d.right || !r.width }).map(b => b.textContent)""")
+    equal("every part of the settings is in view", out, [])
+    p.close()
+
+
+def test_messages_and_long_titles(open_page):
+    p = open_page(width=600, height=800)
+    p.new_doc("a", title="A very long title of a chapter that does not fit anywhere at all")
+    p.js("() => { app.message('Closed the document', { sticky: true }); app.message('This one is much longer. '.repeat(6), { sticky: true }) }")
+    p.set_viewport_size({"width": 1280, "height": 800})
+    p.wait(SETTLED)
+    boxes = p.js(BOXES, ".toast")
+    equal("messages are equally wide", len({round(b["right"] - b["left"]) for b in boxes}), 1)
+    lines = p.js("""[...document.querySelectorAll('.toast')].map(t => t.querySelector('[aria-label="Close message"]').getBoundingClientRect().top
+        < t.querySelector('span').getBoundingClientRect().bottom)""")
+    equal("the × is beside the words", lines, [True, True])
+    p.js("app.sidebar.show('library')")
+    p.wait("Boolean(document.querySelector('#library .name'))")
+    check("a cut title ends in …", p.js("""[...document.querySelectorAll('#library .name, #library .name *')].some(e =>
+        e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).display !== 'flex')"""))
+    p.close()
+
+
+def test_the_active_tab_is_in_view(open_page):
+    p = open_page(width=1280, height=800)
+    for n in range(5):
+        p.new_doc("a", title=f"Chapter {n}, with a rather long title")
+    inside = """(() => { const tabs = document.querySelector('#tabs').getBoundingClientRect(),
+        x = document.querySelector('#tabs .tab.on .shut').getBoundingClientRect(), t = document.querySelector('#tabs .tab.on').getBoundingClientRect();
+        return t.left >= tabs.left - 1 && t.right <= tabs.right + 1 && x.width > 0 })()"""
+    p.set_viewport_size({"width": 600, "height": 800})
+    p.wait_for_timeout(300)
+    check("after the window got narrow", p.js(inside))
+    p.js("app.docs.show(app.docs.tabs[0].id)")
+    p.js("app.docs.show(app.docs.tabs.at(-1).id)")
+    p.js("app.docs.setTitle(app.docs.current.id, 'An even longer title than the one before, to widen the tab')")
+    p.wait_for_timeout(300)
+    check("after its title grew", p.js(inside))
+    p.set_viewport_size({"width": 360, "height": 740})
+    p.wait_for_timeout(300)
+    check("also on a phone", p.js(inside))
+    p.close()
+
+
 def test_prefs_survive_a_quick_reload(open_page):
     p = open_page()
     refuse = lambda route: route.abort() if route.request.method == "PATCH" else route.continue_()

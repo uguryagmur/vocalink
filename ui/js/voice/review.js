@@ -2,6 +2,7 @@
 // ones marked. Nothing is written into the document until the user chooses, and
 // going elsewhere chooses nothing: the old text stays.
 
+import { escapes, home } from "../core/dialogs.js";
 import { h } from "../core/dom.js";
 import { passage as passageOf, stateOf } from "../actions/base.js";
 import { diff } from "../core/diff.js";
@@ -12,6 +13,10 @@ export function createReview(app, { again, used }) {
 
   const here = () => offer && app.docs.current?.id === offer.docId;
 
+  // The card that asked to have a look says what came of it instead.
+  const settle = (done, what) => done?.said?.settle?.(done.args, what);
+  const KEPT = "Kept the old wording";
+
   // `args`: only the offer of that instruction, not a newer one.
   function close(args) {
     if (args && offer?.args !== args) return;
@@ -19,20 +24,37 @@ export function createReview(app, { again, used }) {
     draw();
   }
 
+  function keep() {
+    const kept = offer;
+    close();
+    settle(kept, KEPT);
+  }
+
   function draw() {
+    // Which button the keyboard is on, to stay there or else go to the text.
+    const active = document.activeElement;
+    const at = panel?.contains(active) ? (active.tagName === "BUTTON" ? active.textContent : panel.dataset.from || "") : null;
     panel?.remove();
     panel = null;
-    if (!here()) return;
+    if (!here()) {
+      if (at !== null) home();
+      return;
+    }
     const button = (label, run, kind = "") => h("button", {
       type: "button", class: kind, disabled: offer.busy, onmousedown: (e) => e.preventDefault(), onclick: () => void run(),
     }, label);
-    panel = h("section", { class: "review", "aria-label": "New wording" },
+    panel = h("section", { class: "review", "aria-label": "New wording", onkeydown: escapes },
       h("p", { class: "review-text", tabindex: "0" }, diff(offer.old, offer.written, app.lang).map(({ kind, text }) =>
         (kind === "same" ? text : h(kind, {}, text)))),
       h("div", { class: "review-buttons" },
         offer.busy && h("span", { class: "muted", role: "status" }, "Working…"),
-        button("Try again", retry), button("Keep the old", close), button("Use it", use, "primary")));
+        button("Try again", retry), button("Keep the old", keep), button("Use it", use, "primary")));
     document.body.append(panel);
+    if (at === null) return;
+    const same = [...panel.querySelectorAll("button")].find((b) => b.textContent === at && !b.disabled);
+    // While working the buttons are off: the words hold the place.
+    if (!same) panel.dataset.from = at;
+    (same || panel.querySelector(".review-text")).focus();
   }
 
   function use() {
@@ -47,7 +69,9 @@ export function createReview(app, { again, used }) {
     }
     if (!unchanged) {
       close();
-      app.message("The text changed meanwhile, so nothing was replaced. Please ask again.", { kind: "error" });
+      const why = "The text changed meanwhile, so nothing was replaced";
+      if (taken.said?.settle) settle(taken, why);
+      else app.message(why + ". Please ask again.", { kind: "error" });
       return;
     }
     const before = stateOf(app);
@@ -63,6 +87,8 @@ export function createReview(app, { again, used }) {
     else app.editor.select({ from: after.to });
     // For its Undo, which only holds while the page is as before.
     if (taken.args) taken.args.used = before.doc;
+    // Its own card says it, with its own Undo.
+    settle(taken);
     used(taken, before.doc, stateOf(app).doc);
   }
 
@@ -84,14 +110,16 @@ export function createReview(app, { again, used }) {
 
   // A closed document takes its offer with it; its text is as it was.
   const look = () => {
-    if (offer && !app.docs.tabs.some((d) => d.id === offer.docId)) offer = null;
-    draw();
+    if (offer && !app.docs.tabs.some((d) => d.id === offer.docId)) keep();
+    else draw();
   };
   app.on("document", look);
   app.on("documents", look);
 
   return {
     open(next) {
+      // One offer at a time: the older one is dropped.
+      settle(offer, KEPT);
       offer = { ...next, busy: false };
       draw();
       return offer;
@@ -105,7 +133,7 @@ export function createReview(app, { again, used }) {
       return offer;
     },
     use,
-    keep: close,
+    keep,
     again: retry,
   };
 }

@@ -25,7 +25,6 @@ export function createAssistant(app) {
     again: (instruction, text) => api.write(instruction, text),
     used: ({ said }, before, after) => {
       if (!said?.passage) return;
-      said.card?.close();
       const id = app.docs.current.id;
       const revert = { on: "text", id, before, after, run: () => void app.editor.undo() };
       // Said among other words: this card is for the instruction alone, or
@@ -140,7 +139,7 @@ export function createAssistant(app) {
         if (said) done.push(said);
         const same = id && app.docs.current?.id === id;
         const after = same ? stateOf(app).doc : before;
-        if (revert) reverts.push({ on: entry.on, id, before, after, at, run: revert });
+        if (revert) reverts.push({ on: entry.on, id, before, after, at, run: revert, args, told: said });
         else if (same && !after.eq(before)) {
           const change = {
             on: "text", id, before, after, at,
@@ -170,11 +169,12 @@ export function createAssistant(app) {
   }
 
   // Takes an instruction back, the newest step first: all of it or nothing.
-  // False, and said, when its document is not as the instruction left it.
+  // False, and said, when its document is not as the instruction left it. A step
+  // that left something behind says what: that is returned instead of true.
   async function takeBack(undo) {
     if (!undo) return true;
     // How to put back the changes of the text already taken back.
-    const forth = [];
+    const forth = [], stays = [];
     const putBack = () => {
       for (const { id, again } of forth.reverse()) if (app.docs.current?.id === id) again();
       return false;
@@ -187,7 +187,10 @@ export function createAssistant(app) {
           return putBack();
         }
         const undone = await run();
-        if (on !== "text") continue;
+        if (on !== "text") {
+          if (typeof undone === "string") stays.push(undone);
+          continue;
+        }
         let again = () => app.editor.redo();
         // A document opened again has no history to go back in. Otherwise what
         // differs from before was typed while the model was at work, and stays.
@@ -203,7 +206,7 @@ export function createAssistant(app) {
       return putBack();
     }
     if (last && last === undo) last = null;
-    return true;
+    return stays.join(" ") || true;
   }
 
   // A card's button takes its turn like a passage: nothing said later is
@@ -231,11 +234,16 @@ export function createAssistant(app) {
         }
       },
     });
-    const undone = () => {
+    const undone = (taken) => {
       card.close();
-      show(passage, words, "Undone.");
+      show(passage, words, taken === true ? "Undone." : taken);
     };
-    if (back === undefined && undo) back = async () => (await takeBack(undo)) && undone();
+    if (back === undefined && undo) {
+      back = async () => {
+        const taken = await takeBack(undo);
+        if (taken) undone(taken);
+      };
+    }
     const actions = [];
     if (back) actions.push(button("Undo", async () => void await back(card)));
     // The page as the card found it: "this" meant something there.
@@ -277,7 +285,18 @@ export function createAssistant(app) {
     const { done, failed, undo } = await carryOut(calls, voice);
     const text = report(done, failed);
     // An answer has its own card.
-    if (text) voice.card = show(passage, words, text, { undo });
+    if (!text) return;
+    let card = show(passage, words, text, { undo });
+    // What came of a rewrite that was shown first, in place of "have a look".
+    // Without `what` (it was used, and has a card of its own) it is only left out.
+    voice.settle = (args, what) => {
+      const offer = undo?.reverts.find((r) => r.args === args);
+      if (!offer) return;
+      undo.reverts.splice(undo.reverts.indexOf(offer), 1);
+      const left = done.map((d) => (d === offer.told ? what : d)).filter(Boolean);
+      card.close();
+      if (left.length || failed) card = show(passage, words, report(left, failed), { undo: undo.reverts.length ? undo : undefined });
+    };
   }
 
   // ------------------------------------------------------- text and instructions
@@ -304,7 +323,14 @@ export function createAssistant(app) {
         let result = null;
         if (app.docs.current?.id !== job.target) job.failed = "You changed documents";
         else {
-          result = await carryOut(step.calls, { ticket: passage.ticket, passage, words, heard: step.heard });
+          const settle = (args, what) => {
+            const at = job.log.findIndex((r) => r.args === args);
+            if (at < 0) return;
+            const [offer] = job.log.splice(at, 1);
+            job.done = job.done.map((d) => (d === offer.told ? what : d)).filter(Boolean);
+            card(job, report(job.done, job.failed));
+          };
+          result = await carryOut(step.calls, { ticket: passage.ticket, passage, words, heard: step.heard, settle });
           job.done.push(...result.done);
           job.failed = result.failed;
           const first = job.log.length;
@@ -350,9 +376,9 @@ export function createAssistant(app) {
 
   // Back to where the log had `length` entries. False, and said, when it cannot.
   async function rewind(job, length) {
-    if (!await takeBack({ reverts: job.log.slice(length) })) return false;
-    job.log.length = length;
-    return true;
+    const taken = await takeBack({ reverts: job.log.slice(length) });
+    if (taken) job.log.length = length;
+    return taken;
   }
 
   async function undoOne(job) {
@@ -361,10 +387,11 @@ export function createAssistant(app) {
     const start = job.log.findIndex((r) => r.call === group);
     // Words written after the instruction stay: taken away and written again.
     const later = job.log.slice(end + 1).map((r) => r.words);
-    if (!await rewind(job, start)) return false;
+    const taken = await rewind(job, start);
+    if (!taken) return false;
     job.target = app.docs.current?.id;
     for (const words of later) await writeStep(job, words);
-    card(job, "Undone.");
+    card(job, taken === true ? "Undone." : taken);
     return true;
   }
 

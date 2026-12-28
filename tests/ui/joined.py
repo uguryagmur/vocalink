@@ -683,6 +683,152 @@ def test_voice_settings(open_page):
     p.close()
 
 
+# ------------------------------------------------------------------ the keyboard and the cards
+
+FOCUS = """() => { const a = document.activeElement;
+    return a.closest('.vi-page') ? 'page' : a.closest('.review') ? 'review ' + a.textContent
+        : a.closest('.toast') ? 'card ' + a.closest('.toast').dataset.text : a.tagName }"""
+
+
+def focused(p, name, want):
+    got = p.js(FOCUS)
+    check(name, got.startswith(want), got)
+
+
+def test_cards_by_keyboard(open_page):
+    p = open_page()
+    new(p, "One. Two.")
+    p.js("app.message('Older news.', { sticky: true })")
+    hear(p, "Cut the end.", [LAST])
+    p.key("F6")
+    focused(p, "F6 goes to the newest card", "card “Cut the end.”")
+    p.key("Escape")
+    focused(p, "Esc goes back to the text", "page")
+    p.key("F6")
+    p.key("F6")
+    focused(p, "F6 again goes to the card before", "card Older news.")
+    p.key("Escape")
+    p.key("F6")
+    p.key("Enter", 300)
+    focused(p, "after a card's button the page has the focus", "page")
+    equal("and Undo was done", p.texts(), ["One. Two."])
+    p.js("app.message('Newest.', { sticky: true })")
+    p.key("F6")
+    p.key("Enter", 300)
+    focused(p, "closing one card goes on to the next", "card “Cut the end.”")
+    for _ in range(2):
+        p.locator(".toast button[aria-label='Close message']").last.focus()
+        p.key("Enter", 300)
+    focused(p, "and after the last to the page", "page")
+    p.close()
+
+
+def rewrite(p, text="Send me the file.", wording="Please send me the file."):
+    new(p, text)
+    p.fake.ai.new_text.append(wording)
+    hear(p, "Make this friendlier.", [call("rewrite", target={"unit": "paragraph", "which": "first"}, instruction="friendlier")])
+    p.wait("Boolean(document.querySelector('.review'))")
+
+
+def review_key(p, label):
+    p.locator(".review button", has_text=label).focus()
+    p.key("Enter", 300)
+
+
+def buttons(p):
+    return p.locator("#toasts .toast button.link:not(.more)").all_inner_texts()
+
+
+def test_review_by_keyboard(open_page):
+    p = open_page()
+    rewrite(p)
+    p.fake.ai.new_text.append("Could I have the file?")
+    review_key(p, "Try again")
+    p.wait("document.querySelector('.review-text').textContent.includes('Could')")
+    focused(p, "Try again keeps the focus", "review Try again")
+    p.key("Escape")
+    focused(p, "Esc leaves the review for the text", "page")
+    review_key(p, "Use it")
+    focused(p, "after Use it the page has the focus", "page")
+    p.js("document.querySelector('#toasts').replaceChildren()")
+    rewrite(p)
+    review_key(p, "Keep the old")
+    focused(p, "after Keep the old too", "page")
+    p.close()
+
+
+def test_the_card_of_a_review_is_not_left_behind(open_page):
+    p = open_page()
+    stale = lambda: "Have a look" in p.toasts()
+    rewrite(p)
+    press_in = lambda label: (p.click(f".review button:has-text('{label}')"), p.wait_for_timeout(200))
+    press_in("Keep the old")
+    check("Keep the old is said", "Kept the old wording" in p.toasts() and not stale(), p.toasts())
+    equal("nothing to undo any more", buttons(p), ["Write it instead"])
+
+    p.js("document.querySelector('#toasts').replaceChildren()")
+    rewrite(p)
+    p.js("app.editor.replaceText({ find: 'Send', with: 'Hand' })")
+    press_in("Use it")
+    check("so is a change that came between", "changed meanwhile" in p.toasts() and not stale(), p.toasts())
+    equal("and again no Undo", buttons(p), ["Write it instead"])
+
+    p.js("document.querySelector('#toasts').replaceChildren()")
+    rewrite(p)
+    press_in("Use it")
+    check("Use it replaces the card", "Rewrote the passage" in p.toasts() and not stale(), p.toasts())
+
+    # Among other words: the card of the whole passage.
+    p.js("document.querySelector('#toasts').replaceChildren()")
+    new(p, "Long old words.")
+    p.fake.ai.new_text.append("Short.")
+    heard = "Make the first paragraph shorter."
+    hear(p, "Before. " + heard, {"calls": [], "parts": [{"text": "Before."}, {"heard": heard, "calls": [
+        call("rewrite", target={"unit": "paragraph", "which": "first"}, instruction="shorter")]}]})
+    p.wait("Boolean(document.querySelector('.review'))")
+    press_in("Keep the old")
+    check("also among other words", "Kept the old wording" in p.toasts() and not stale(), p.toasts())
+    p.close()
+
+
+def confirm(p, said, calls):
+    p.fake.ai.calls.append(calls)
+    p.js("(s) => void (window.job = app.assistant.handle({docId: app.docs.current.id, lang: 'en', text: s, raw: s}))", said)
+
+
+def test_undo_takes_a_made_document_away(open_page):
+    p = open_page()
+    p.context.route("**/api/assistant/diagram", lambda r: r.fulfill(json={"title": "Family", "mermaid": "flowchart LR\n  a --> b", "note": None}))
+    home = new(p, "Ann is Ben's mother.", title="Story")
+    for said, tool in (("Start a new document", call("new_document")), ("Draw the characters", call("diagram", kind="characters"))):
+        p.js("document.querySelector('#toasts').replaceChildren()")
+        confirm(p, said, [tool])
+        if tool["tool"] == "new_document":
+            asks(p, "start a new one?")
+            p.button("Yes")
+        p.js("job")
+        made = p.doc()["id"]
+        press(p, "Undo")
+        p.wait("!app.docs.tabs.some(d => d.id !== '%s')" % home)
+        equal(f"{said}: Undo takes it to the trash", [p.doc()["id"], made in p.listed()], [home, False])
+        check(f"{said}: and says so", "Undone." in p.toasts() and "to the trash" in p.toasts(), p.toasts())
+
+        p.js("document.querySelector('#toasts').replaceChildren()")
+        confirm(p, said, [tool])
+        if tool["tool"] == "new_document":
+            asks(p, "start a new one?")
+            p.button("Yes")
+        p.js("job")
+        made = p.doc()["id"]
+        p.js("() => { app.editor.focus(); app.editor.select({ from: 1 }) }")
+        p.type("Mine ")
+        press(p, "Undo")
+        check(f"{said}: a changed one stays", made in p.listed() and len(p.tabs()) == 2, p.tabs())
+        check(f"{said}: which is said, not 'Undone.'", "stays" in p.toasts() and "Undone." not in p.toasts(), p.toasts())
+        p.js("async (id) => { await app.docs.remove(id) }", made)
+    p.close()
+
+
 def main():
     if not BINARY.exists():
         raise SystemExit(f"FAIL build first: {BINARY} is missing")

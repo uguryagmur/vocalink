@@ -21,7 +21,7 @@ export function createSidebar(app) {
       const title = d.title || "Untitled";
       return h("li", { class: d.id === app.docs.current?.id ? "on" : "" },
         h("button", { class: "item", onclick: () => app.docs.open(d.id).catch(app.report) },
-          h("span", { class: "name" }, title, d.unsaved && h("span", { class: "dot", title: "Not saved" })),
+          h("span", { class: "name", title }, h("span", {}, title), d.unsaved && h("span", { class: "dot", title: "Not saved" })),
           h("small", {}, when(d.modified), d.home.kind === "file" ? " · " + d.home.path.split("/").at(-1) : d.home.kind === "draft" ? " · draft" : "")),
         h("button", { class: "plain small trash", "aria-label": `Delete ${title}`, title: "Move to the trash", onclick: () => app.docs.remove(d.id).catch(app.report) }, icon("trash")));
     }));

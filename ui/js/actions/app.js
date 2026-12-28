@@ -1,5 +1,6 @@
 // Panels, looks and the program itself.
 
+import { nextCard } from "../core/dialogs.js";
 import {
   cycle, subject,
 } from "./base.js";
@@ -22,6 +23,11 @@ action({
 action({
   id: "focus_mode", title: "Focus mode", keys: ["mod+shift+F"], palette: true,
   run: (app) => void cycle(app, "focus", ["0", "1"]) || "",
+});
+
+action({
+  id: "go_to_card", title: "Go to the newest message", keys: ["F6"], palette: true,
+  run: () => void nextCard() || "",
 });
 
 action({
