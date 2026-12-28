@@ -27,8 +27,8 @@ GOOD TO KNOW
 - VocalInk needs Windows' own Edge WebView2, which Windows 10 and 11 normally
   have. Without it VocalInk opens in your web browser.
 - The parts that understand speech run without any access to the internet.
-  This relies on Windows Defender Firewall: if it is switched off or replaced
-  by another program, they may refuse to start.
+  Windows enforces this. Should it ever fail to, they do not start and
+  VocalInk says so.
 - Reading aloud uses the voices of Windows. More voices: Settings, Time &
   language, Speech.
 - Old Word (.doc), OpenDocument, RTF and web page files cannot be opened on

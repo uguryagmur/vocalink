@@ -66,26 +66,17 @@ jobs:
             done
           done
 
-      # The runner comes with the firewall off, which the computers of users do
-      # not. What happens then is shown first: the helpers must refuse to start,
-      # or be cut off all the same.
-      - name: With the firewall off, no helper reaches out
+      # Windows' own filter keeps a contained process off the network, also when
+      # the user has switched the firewall off.
+      - name: Both AI helpers cannot reach the network, with the firewall on or off
         run: |
-          powershell -c "Get-NetFirewallProfile | Format-Table Name, Enabled"
-          for probe in "dist/VocalInk/vocalink.exe stt-worker --probe" "dist/VocalInk/vocalink-assistant.exe --probe"; do
-            code=0
-            out=$($probe 2>&1) || code=$?
-            echo "$probe -> $code: $out"
-            if [ "$code" = 0 ]; then test "$out" = blocked; fi
-          done
-
-      - name: Both AI helpers cannot reach the network
-        run: |
-          powershell -c "Set-NetFirewallProfile -All -Enabled True"
-          for probe in "dist/VocalInk/vocalink.exe stt-worker --probe" "dist/VocalInk/vocalink-assistant.exe --probe"; do
-            out=$($probe 2>&1) || { echo "$out"; exit 1; }
-            echo "$out"
-            test "$out" = blocked
+          for firewall in True False True; do
+            powershell -c "Set-NetFirewallProfile -All -Enabled $firewall"
+            for probe in "dist/VocalInk/vocalink.exe stt-worker --probe" "dist/VocalInk/vocalink-assistant.exe --probe"; do
+              out=$($probe 2>&1) || { echo "$out"; exit 1; }
+              echo "firewall $firewall: $probe: $out"
+              test "$out" = blocked
+            done
           done
 
       - name: Install

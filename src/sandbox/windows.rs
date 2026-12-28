@@ -11,10 +11,10 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::{
     ffi::{c_void, OsStr},
     net::{TcpListener, TcpStream, UdpSocket},
-    time::Duration,
     os::windows::{ffi::OsStrExt as _, io::AsRawHandle as _},
     path::Path,
     ptr::{null, null_mut},
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT},

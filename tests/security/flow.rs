@@ -49,6 +49,7 @@ impl App {
                 .arg("--models")
                 .arg(dir.0.join("models"))
                 .env("HOME", &dir.0)
+                .env("USERPROFILE", &dir.0)
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
