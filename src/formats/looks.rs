@@ -2,7 +2,7 @@
 //! the named styles, so headings are written with their look spelled out, and
 //! recognised by it when a file is read.
 
-use crate::doc::{Block, Doc, Run};
+use crate::doc::{list_numbers, Block, Count, Doc, List, Run, DEEPEST_LEVEL};
 use std::collections::BTreeMap;
 
 /// How much larger than normal text the headings are, in the editor's stylesheet
@@ -19,7 +19,73 @@ fn heading_size(normal: f32, scale: f32) -> f32 {
     (normal * scale * 2.0).round() / 2.0
 }
 
+/// The marks `textutil` writes in front of list items.
+const BULLETS: [char; 5] = ['•', '◦', '▪', '‣', '⁃'];
+
+/// List items as text, tab, mark, tab: `textutil` is not known to keep Word's
+/// lists, and a mark that is text cannot get lost.
+fn spell_lists(doc: &mut Doc) {
+    let numbers = list_numbers(&doc.blocks);
+    for (block, number) in doc.blocks.iter_mut().zip(numbers) {
+        let Some(list) = block.list.take() else {
+            continue;
+        };
+        let tabs = "\t".repeat(usize::from(list.level.min(DEEPEST_LEVEL)) + 1);
+        let mark = number.map_or("•".into(), |n| format!("{n}."));
+        let mut first = block.runs.first().cloned().unwrap_or_default();
+        first.text = format!("{tabs}{mark}\t");
+        (first.link, first.v, first.u, first.s) = (None, None, false, false);
+        match block.runs.first_mut() {
+            Some(run) if run.same_format(&first) => run.text.insert_str(0, &first.text),
+            _ => block.runs.insert(0, first),
+        }
+    }
+}
+
+/// The way back. A number that is not the one that would be counted stays text.
+fn recognise_lists(doc: &mut Doc) {
+    let mut count = Count::default();
+    for block in &mut doc.blocks {
+        recognise_item(block, &count);
+        count.next(block.list.as_ref());
+    }
+}
+
+fn recognise_item(block: &mut Block, count: &Count) {
+    let Some(run) = block.runs.first() else {
+        return;
+    };
+    let rest = run.text.trim_start_matches('\t');
+    let tabs = run.text.len() - rest.len();
+    let Some((mark, _)) = rest.split_once('\t') else {
+        return;
+    };
+    if tabs == 0 || tabs > usize::from(DEEPEST_LEVEL) + 1 {
+        return;
+    }
+    let bullet = mark.chars().count() == 1 && mark.starts_with(BULLETS);
+    let number = mark.strip_suffix('.').and_then(|n| n.parse::<u32>().ok());
+    if !bullet && number.is_none() {
+        return;
+    }
+    let level = (tabs - 1) as u8;
+    if number.is_some_and(|n| n != count.coming(level)) {
+        return;
+    }
+    let length = tabs + mark.len() + 1;
+    let kind = if bullet { "bullet" } else { "number" };
+    block.list = Some(List {
+        kind: kind.into(),
+        level,
+    });
+    block.runs[0].text.drain(..length);
+    if block.runs[0].text.is_empty() {
+        block.runs.remove(0);
+    }
+}
+
 pub fn spelled_out(mut doc: Doc) -> Doc {
+    spell_lists(&mut doc);
     let normal = doc.settings.size;
     for block in &mut doc.blocks {
         let scale = SCALES.iter().find(|(s, _)| *s == block.style);
@@ -46,6 +112,7 @@ fn usual<T: Ord + Clone>(doc: &Doc, of: impl Fn(&Run) -> T) -> Option<T> {
 }
 
 pub fn recognised(mut doc: Doc) -> Doc {
+    recognise_lists(&mut doc);
     // An empty old Word file comes back with one space in it.
     if let [only] = &mut doc.blocks[..] {
         if only.runs.iter().all(|r| r.text == " ") {
@@ -148,7 +215,7 @@ mod tests {
                     ..Run::default()
                 })
                 .collect(),
-            align: None,
+            ..Block::default()
         }
     }
 
@@ -184,6 +251,38 @@ mod tests {
             let (again, _) = docx::read(&without_styles(&again), "t").unwrap();
             assert_eq!(recognised(again).blocks, doc.blocks, "{size} saved again");
         }
+    }
+
+    #[test]
+    fn lists_become_marks_that_are_text_and_back() {
+        let item = |kind: &str, level, text: &str| Block {
+            list: Some(List {
+                kind: kind.into(),
+                level,
+            }),
+            ..block("p", &[(text, false, false)])
+        };
+        let long = "Normal text goes on for quite a while, as it does in a book.";
+        let doc = Doc {
+            blocks: vec![
+                block("p", &[(long, false, false)]),
+                item("bullet", 0, "one"),
+                item("bullet", 1, "two"),
+                item("number", 0, "three"),
+                item("number", 0, "four"),
+            ],
+            ..Doc::default()
+        };
+        let written = spelled_out(doc.clone());
+        assert_eq!(written.blocks[2].runs[0].text, "\t\t•\ttwo");
+        assert!(written.blocks.iter().all(|b| b.list.is_none()));
+        assert_eq!(recognised(written).blocks, doc.blocks);
+        // A number that would be counted differently stays as it is.
+        let typed = Doc {
+            blocks: vec![block("p", &[("\t7.\tseven", false, false)])],
+            ..Doc::default()
+        };
+        assert_eq!(recognised(typed.clone()).blocks, typed.blocks);
     }
 
     #[test]

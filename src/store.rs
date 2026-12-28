@@ -338,7 +338,44 @@ impl Store {
     }
 
     pub fn load(&self, id: &str) -> Result<Doc> {
-        read(&self.path(id)?)
+        let path = self.path(id)?;
+        let doc = read(&path)?;
+        if doc.fields >= crate::doc::FIELDS {
+            return Ok(doc);
+        }
+        let _guard = lock(&self.lock);
+        self.upgraded(read(&path)?)
+    }
+
+    /// A document from an older version takes from its file what that version
+    /// could not show. Only under `lock`.
+    fn upgraded(&self, mut doc: Doc) -> Result<Doc> {
+        if doc.fields >= crate::doc::FIELDS {
+            return Ok(doc);
+        }
+        let own = match &doc.home {
+            Home::File(file) => formats::by_id(&file.format),
+            _ => None,
+        };
+        let others = formats::FORMATS.iter().filter(|_| own.is_none());
+        let mut file = None;
+        for format in own.into_iter().chain(others) {
+            if let Some(bytes) = self.base(&doc, format)? {
+                file = Some((format, bytes));
+                break;
+            }
+        }
+        match file {
+            // It stays as it is until its file can be read.
+            Some((format, bytes)) => {
+                if formats::upgrade(&mut doc, format, &bytes).is_err() {
+                    return Ok(doc);
+                }
+            }
+            None => doc.fields = crate::doc::FIELDS,
+        }
+        self.put(&doc)?;
+        Ok(doc)
     }
 
     pub fn create(&self, mut doc: Doc) -> Result<Doc> {
@@ -349,6 +386,7 @@ impl Store {
         }
         doc.id = n.to_string();
         doc.rev = 1;
+        doc.fields = crate::doc::FIELDS;
         if let Home::File(file) = &mut doc.home {
             file.saved_rev = 1;
         }
@@ -371,6 +409,8 @@ impl Store {
         // Where it belongs is the server's to say; the page may be behind.
         doc.home = old.home;
         doc.original = old.original;
+        // The page does not send it.
+        doc.fields = old.fields;
         self.put(&doc)?;
         Ok(doc.rev)
     }
@@ -421,7 +461,7 @@ impl Store {
         doc.home = current.home;
         doc.original = current.original;
         self.put(&doc)?;
-        Ok(doc)
+        self.upgraded(doc)
     }
 
     pub fn trash(&self, id: &str) -> Result<()> {
@@ -485,7 +525,7 @@ impl Store {
     /// Changes what the server alone decides about a document.
     fn update(&self, id: &str, change: impl FnOnce(&mut Doc)) -> Result<Doc> {
         let _guard = lock(&self.lock);
-        let mut doc = self.load(id)?;
+        let mut doc = read(&self.path(id)?)?;
         change(&mut doc);
         self.put(&doc)?;
         Ok(doc)
@@ -554,6 +594,7 @@ impl Store {
         doc.rev += 1;
         doc.mode = opened.doc.mode;
         doc.blocks = opened.doc.blocks;
+        doc.fields = opened.doc.fields;
         // The language and the names are not the file's to say.
         doc.settings = crate::doc::Settings {
             lang: doc.settings.lang,
@@ -763,6 +804,47 @@ mod tests {
     }
 
     #[test]
+    fn an_older_document_is_brought_up_to_date_from_its_file_once() {
+        use crate::doc::{Block, List, Run, FIELDS};
+        let (store, dir) = temp();
+        let word = formats::by_id("docx").unwrap();
+        let item = Block {
+            style: "p".into(),
+            list: Some(List {
+                kind: "bullet".into(),
+                level: 0,
+            }),
+            runs: vec![Run {
+                text: "item".into(),
+                s: true,
+                ..Run::default()
+            }],
+            ..Block::default()
+        };
+        let file = Doc {
+            title: "t".into(),
+            blocks: vec![item.clone()],
+            ..Doc::default()
+        };
+        let bytes = (word.save)(&file, None).unwrap().bytes;
+        fs::write(dir.join("originals/1699999999999.docx"), bytes).unwrap();
+        let old = r#"{"id":"1700000000000","title":"Old","rev":7,"blocks":[{"style":"p","runs":[{"text":"item"}]}],"original":"1699999999999"}"#;
+        fs::write(dir.join("docs/1700000000000.json"), old).unwrap();
+        let mut doc = store.load("1700000000000").unwrap();
+        assert_eq!(
+            (doc.blocks.clone(), doc.rev, doc.fields),
+            (vec![item], 7, FIELDS)
+        );
+        // Taken out by the user; the page sends no `fields`.
+        doc.blocks[0].list = None;
+        doc.fields = 0;
+        store.save(doc).unwrap();
+        let doc = store.load("1700000000000").unwrap();
+        assert_eq!((&doc.blocks[0].list, doc.fields), (&None, FIELDS));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_page_cannot_change_where_a_document_belongs() {
         let (store, dir) = temp();
         let mut doc = store
@@ -774,11 +856,11 @@ mod tests {
         assert!(!store.list().unwrap()[0].unsaved);
         doc.blocks.push(crate::doc::Block {
             style: "p".into(),
-            align: None,
             runs: vec![crate::doc::Run {
                 text: "x".into(),
                 ..Default::default()
             }],
+            ..Default::default()
         });
         doc.home = Home::Library;
         doc.original = Some("5".into());

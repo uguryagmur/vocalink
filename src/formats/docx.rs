@@ -6,13 +6,23 @@
 //! it is carried over, untouched paragraphs byte for byte, and only the text
 //! she changed is rewritten. The imported file itself is never modified.
 
-use super::{looks::SCALES, markdown::as_rich, Format, Opened, Saved};
-use crate::doc::{page_twips, Block, Doc, Mode, Run, Settings};
+use super::{
+    layout::{attr, lay_out, list_of, set_list, Layout, Layouts},
+    looks::SCALES,
+    markdown::as_rich,
+    numbering::{Item, Lists, Numbering, State},
+    package::{insert_last, Rels},
+    upgrade::carry,
+    Format, Opened, Saved,
+};
+use crate::doc::{page_twips, safe_link, Block, Doc, Mode, Run, Settings, FIELDS};
 use anyhow::{Context, Result};
 use roxmltree::Node;
 use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::{
-    collections::{BTreeSet, HashMap},
+    borrow::Cow,
+    collections::{BTreeSet, HashMap, HashSet},
     fmt::Write as _,
     io::{Cursor, Read, Write},
     ops::Range,
@@ -37,7 +47,8 @@ pub const FORMAT: Format = Format {
     },
 };
 
-const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 // Far more than any real manuscript has: a few kilobytes of a crafted file
 // could otherwise overflow the stack or use up the memory.
@@ -54,6 +65,8 @@ const MOST_PARAGRAPHS: usize = 200_000;
 const LONGEST_PROPS: usize = 8 << 10;
 /// Word allows 31 characters.
 const LONGEST_FONT: usize = 128;
+/// Addresses of all linked stretches together; each stretch holds a copy.
+const MOST_LINKED: usize = 16 << 20;
 
 fn too_deep(xml: &str) -> bool {
     let bytes = xml.as_bytes();
@@ -100,7 +113,7 @@ fn too_deep(xml: &str) -> bool {
 }
 
 /// Every XML part of a file is read through here.
-fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>> {
+pub(super) fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>> {
     anyhow::ensure!(
         !too_deep(xml),
         "this Word file is nested too deeply; it may be damaged"
@@ -191,7 +204,7 @@ const RPR: &[&str] = &[
     "rPrChange",
 ];
 
-fn esc(s: &str) -> String {
+pub(super) fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -231,7 +244,7 @@ fn text_xml(out: &mut String, text: &str) {
 }
 
 /// Elements of a `pPr`/`rPr` by name, so some can be replaced.
-type Props = Vec<(String, String)>;
+pub(super) type Props = Vec<(String, String)>;
 
 fn props_of(node: Option<Node>, xml: &str) -> Props {
     node.map(|n| {
@@ -276,6 +289,20 @@ fn own_run_props(run: &Run) -> Props {
     if run.u {
         props.push(("u".into(), r#"<w:u w:val="single"/>"#.into()));
     }
+    if run.s {
+        props.push(("strike".into(), "<w:strike/>".into()));
+    }
+    let script = match run.v.as_deref() {
+        Some("sub") => Some("subscript"),
+        Some("sup") => Some("superscript"),
+        _ => None,
+    };
+    if let Some(script) = script {
+        props.push((
+            "vertAlign".into(),
+            format!(r#"<w:vertAlign w:val="{script}"/>"#),
+        ));
+    }
     props
 }
 
@@ -298,24 +325,37 @@ fn jc(align: Option<&str>) -> Option<&'static str> {
     }
 }
 
+fn link_tag(id: &str) -> String {
+    format!(r#"<w:hyperlink r:id="{id}" w:history="1">"#)
+}
+
 /// A paragraph that owes nothing to an imported file.
-fn plain_paragraph(block: &Block, style: Option<&str>) -> String {
-    let mut props = Props::new();
-    if let Some(id) = style {
-        props.push((
-            "pStyle".into(),
-            format!(r#"<w:pStyle w:val="{}"/>"#, esc(id)),
-        ));
-    }
-    if let Some(v) = jc(block.align.as_deref()) {
-        props.push(("jc".into(), format!(r#"<w:jc w:val="{v}"/>"#)));
-    }
+fn plain_paragraph(block: &Block, props: Props, rels: &mut Rels) -> String {
     let mut out = format!("<w:p>{}", props_xml("pPr", props, PPR));
+    let mut open: Option<&str> = None;
     for run in &block.runs {
+        let link = run.link.as_deref().filter(|l| safe_link(l));
+        if link != open {
+            if open.is_some() {
+                out.push_str("</w:hyperlink>");
+            }
+            if let Some(url) = link {
+                out.push_str(&link_tag(&rels.link(url)));
+            }
+            open = link;
+        }
+        let mut props = own_run_props(run);
+        if link.is_some() {
+            let style = r#"<w:rStyle w:val="Hyperlink"/>"#;
+            props.push(("rStyle".into(), style.into()));
+        }
         out.push_str("<w:r>");
-        out.push_str(&props_xml("rPr", own_run_props(run), RPR));
+        out.push_str(&props_xml("rPr", props, RPR));
         text_xml(&mut out, &run.text);
         out.push_str("</w:r>");
+    }
+    if open.is_some() {
+        out.push_str("</w:hyperlink>");
     }
     out.push_str("</w:p>");
     out
@@ -353,6 +393,8 @@ fn heading_style(kind: &str, s: &Settings) -> String {
     )
 }
 
+const LINK_STYLE: &str = r#"<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>"#;
+
 fn styles_xml(s: &Settings) -> String {
     let font = esc(&s.font);
     let half = (s.size * 2.0).round() as u32;
@@ -362,16 +404,53 @@ fn styles_xml(s: &Settings) -> String {
     for kind in ["title", "h1", "h2", "h3"] {
         styles.push_str(&heading_style(kind, s));
     }
+    styles.push_str(LINK_STYLE);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}"/><w:sz w:val="{half}"/><w:szCs w:val="{half}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>{styles}</w:styles>"#
     )
 }
 
+const STYLES_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+const NUMBERING_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
+
+fn declared(part: &str, kind: &str) -> String {
+    format!(r#"<Override PartName="/{part}" ContentType="{kind}"/>"#)
+}
+
 fn write_new(doc: &Doc) -> Result<Vec<u8>> {
+    let (none, styles) = (Numbering::default(), Layouts::default());
+    let mut lists = Lists::new(&none);
+    let mut items: Vec<Item> = doc
+        .blocks
+        .iter()
+        .map(|b| Item {
+            list: b.list.as_ref(),
+            own: None,
+            state: State::New,
+            chosen: None,
+        })
+        .collect();
+    lists.assign(&mut items);
+    let mut rels = Rels::read(None);
+    rels.add_part("styles", "styles.xml");
+    let numbering = lists.part(None).flatten();
+    if numbering.is_some() {
+        rels.add_part("numbering", "numbering.xml");
+    }
     let body: String = doc
         .blocks
         .iter()
-        .map(|b| plain_paragraph(b, style_id(&b.style)))
+        .zip(&items)
+        .map(|(block, item)| {
+            let mut props = fresh_props(block, style_id(&block.style));
+            lay_out(&mut props, block, None, &styles);
+            if let (Some(list), Some(at)) = (item.chosen, &block.list) {
+                set_list(&mut props, list, at.level.min(8), &styles);
+            }
+            plain_paragraph(block, props, &mut rels)
+        })
         .collect();
     let margin = if page_twips(&doc.settings.page).0 < 10000 {
         1080
@@ -379,33 +458,42 @@ fn write_new(doc: &Doc) -> Result<Vec<u8>> {
         1440
     };
     let document = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}"><w:body>{body}<w:sectPr>{}<w:pgMar w:top="{margin}" w:right="{margin}" w:bottom="{margin}" w:left="{margin}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}<w:sectPr>{}<w:pgMar w:top="{margin}" w:right="{margin}" w:bottom="{margin}" w:left="{margin}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"#,
         page_size_xml(&doc.settings)
     );
-    let types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>"#;
-    let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
-    let doc_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+    let mut overrides = declared("word/styles.xml", STYLES_TYPE);
+    if numbering.is_some() {
+        overrides += &declared("word/numbering.xml", NUMBERING_TYPE);
+    }
+    let types = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>{overrides}</Types>"#
+    );
+    let root = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, data) in [
-        ("[Content_Types].xml", types.to_string()),
-        ("_rels/.rels", rels.to_string()),
-        ("word/_rels/document.xml.rels", doc_rels.to_string()),
-        ("word/document.xml", document),
-        ("word/styles.xml", styles_xml(&doc.settings)),
-    ] {
-        zip.start_file(name, SimpleFileOptions::default())?;
-        zip.write_all(data.as_bytes())?;
+    let parts = [
+        ("[Content_Types].xml", Some(types)),
+        ("_rels/.rels", Some(root.to_string())),
+        ("word/_rels/document.xml.rels", rels.changed()),
+        ("word/document.xml", Some(document)),
+        ("word/styles.xml", Some(styles_xml(&doc.settings))),
+        ("word/numbering.xml", numbering),
+    ];
+    for (name, data) in parts {
+        if let Some(data) = data {
+            zip.start_file(name, SimpleFileOptions::default())?;
+            zip.write_all(data.as_bytes())?;
+        }
     }
     Ok(zip.finish()?.into_inner())
 }
 
 // ------------------------------------------------------------------ reading
 
-fn child<'a>(node: Node<'a, 'a>, name: &str) -> Option<Node<'a, 'a>> {
+pub(super) fn child<'a>(node: Node<'a, 'a>, name: &str) -> Option<Node<'a, 'a>> {
     node.children().find(|c| c.has_tag_name((W, name)))
 }
 
-fn val<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
+pub(super) fn val<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
     node.attribute((W, "val"))
 }
 
@@ -421,6 +509,16 @@ fn apply_props(base: &Run, props: Option<Node>) -> Run {
         run.b = flag(p, "b").unwrap_or(run.b);
         run.i = flag(p, "i").unwrap_or(run.i);
         run.u = flag(p, "u").unwrap_or(run.u);
+        let (one, two) = (flag(p, "strike"), flag(p, "dstrike"));
+        if one.or(two).is_some() {
+            run.s = one == Some(true) || two == Some(true);
+        }
+        match child(p, "vertAlign").and_then(val) {
+            Some("superscript") => run.v = Some("sup".into()),
+            Some("subscript") => run.v = Some("sub".into()),
+            Some(_) => run.v = None,
+            None => {}
+        }
         if let Some(size) = child(p, "sz")
             .and_then(val)
             .and_then(|v| v.parse::<f32>().ok())
@@ -447,9 +545,19 @@ fn kind_from_name(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Where the text and the styles are. Usually `word/document.xml`, but the
-/// package says, and some programs choose other names.
-fn parts(zip: &mut ZipArchive<Cursor<&[u8]>>) -> (String, String) {
+/// Where the parts of a file are.
+struct Parts {
+    main: String,
+    rels_name: String,
+    styles: String,
+    numbering: String,
+    /// Whether the numbering part has a relationship already.
+    numbered: bool,
+}
+
+/// The text is usually `word/document.xml`, but the package says, and some
+/// programs choose other names.
+fn parts(zip: &mut ZipArchive<Cursor<&[u8]>>) -> (Parts, Rels) {
     let main = read_part(zip, "_rels/.rels")
         .ok()
         .and_then(|rels| {
@@ -462,11 +570,23 @@ fn parts(zip: &mut ZipArchive<Cursor<&[u8]>>) -> (String, String) {
             })
         })
         .unwrap_or_else(|| "word/document.xml".to_string());
-    let folder = main.rsplit_once('/').map_or("", |(f, _)| f);
-    let styles = format!("{folder}/styles.xml")
-        .trim_start_matches('/')
-        .to_string();
-    (main, styles)
+    let (folder, file) = main.rsplit_once('/').unwrap_or(("", &main));
+    let beside = |name: String| {
+        format!("{folder}/{name}")
+            .trim_start_matches('/')
+            .to_string()
+    };
+    let rels_name = beside(format!("_rels/{file}.rels"));
+    let rels = Rels::read(read_part(zip, &rels_name).ok());
+    let numbering = rels.part("numbering", folder);
+    let parts = Parts {
+        styles: beside("styles.xml".into()),
+        numbered: numbering.is_some(),
+        numbering: numbering.unwrap_or_else(|| beside("numbering.xml".into())),
+        rels_name,
+        main,
+    };
+    (parts, rels)
 }
 
 fn read_part(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<String> {
@@ -525,14 +645,27 @@ struct Parsed {
     page_size: Option<Range<usize>>,
     /// The file's own style ids, which differ in localised versions of Word.
     style_ids: HashMap<&'static str, String>,
+    layouts: Layouts,
+    numbering: Numbering,
+    /// Opening tags of the links the editor shows, and where they lead.
+    links: HashMap<String, String>,
+    /// Character styles that only make links look like links.
+    link_styles: HashSet<String>,
     kept: BTreeSet<&'static str>,
 }
 
 struct Reader<'x> {
     xml: &'x str,
     styles: HashMap<String, &'static str>,
-    /// Bold, italic and underline that come from a named style.
+    /// Bold, italic and the like that come from a named style.
     looks: HashMap<String, Run>,
+    layouts: Layouts,
+    numbering: Numbering,
+    /// Targets outside the file, by relationship id.
+    external: &'x HashMap<String, String>,
+    links: HashMap<String, String>,
+    link_styles: HashSet<String>,
+    linked: usize,
     kept: BTreeSet<&'static str>,
     paras: Vec<Para>,
     atoms: usize,
@@ -578,8 +711,24 @@ impl Reader<'_> {
                 "r" => self.run(c, base, wraps, out),
                 "pPr" | "proofErr" | "sdtPr" | "sdtEndPr" | "smartTagPr" => {}
                 "hyperlink" => {
-                    let inner = wrapped(self.open_tag(c), "</w:hyperlink>");
-                    self.atoms(c, base, &inner, out);
+                    let tag = self.open_tag(c);
+                    let mut linked = base.clone();
+                    let target = c.attribute((R, "id")).and_then(|id| self.external.get(id));
+                    let url = target.map(|t| match c.attribute((W, "anchor")) {
+                        Some(anchor) => format!("{t}#{anchor}"),
+                        None => t.clone(),
+                    });
+                    match url.filter(|u| safe_link(u)) {
+                        Some(url) => {
+                            linked.link = Some(url.clone());
+                            self.links.insert(tag.clone(), url);
+                        }
+                        None => {
+                            self.kept.insert("links within the file or to other files");
+                        }
+                    }
+                    let inner = wrapped(tag, "</w:hyperlink>");
+                    self.atoms(c, &linked, &inner, out);
                 }
                 "ins" => {
                     self.kept.insert("tracked changes");
@@ -619,23 +768,23 @@ impl Reader<'_> {
             return;
         }
         let mut start = base.clone();
-        if let Some(look) = props
-            .and_then(|p| child(p, "rStyle"))
-            .and_then(val)
-            .and_then(|id| self.looks.get(id))
-        {
+        let style = props.and_then(|p| child(p, "rStyle")).and_then(val);
+        // A link's own style is how links look, not formatting of the text.
+        let style = style.filter(|&id| base.link.is_none() || !self.link_styles.contains(id));
+        if let Some(look) = style.and_then(|id| self.looks.get(id)) {
             start.b |= look.b;
             start.i |= look.i;
             start.u |= look.u;
+            start.s |= look.s;
+            start.v = look.v.clone().or(start.v);
         }
         let format = apply_props(&start, props);
+        self.linked += format.link.as_ref().map_or(0, String::len);
+        self.too_much |= self.linked > MOST_LINKED;
+        if self.too_much {
+            return;
+        }
         if let Some(p) = props {
-            if flag(p, "strike") == Some(true) || flag(p, "dstrike") == Some(true) {
-                self.kept.insert("strikethrough");
-            }
-            if child(p, "vertAlign").is_some() {
-                self.kept.insert("superscript and subscript");
-            }
             if flag(p, "vanish") == Some(true) {
                 self.kept.insert("hidden text (shown here)");
             }
@@ -692,18 +841,30 @@ impl Reader<'_> {
                 let mut style = "p";
                 let mut align = None;
                 let mut base = Run::default();
+                let style_id = props.and_then(|p| child(p, "pStyle")).and_then(val);
+                let (list, indent, line) =
+                    self.layouts
+                        .shown(&Layout::read(props), style_id, &self.numbering);
                 if let Some(p) = props {
-                    if let Some(id) = child(p, "pStyle").and_then(val) {
+                    if let Some(id) = style_id {
                         style = self.styles.get(id).copied().unwrap_or("p");
                         if style == "p" {
                             base = self.looks.get(id).cloned().unwrap_or_default();
                         }
                     }
-                    if child(p, "numPr").is_some() {
-                        self.kept.insert("list bullets and numbering");
+                    let ind = child(p, "ind").filter(|_| list.is_none());
+                    if ind.is_some_and(|i| {
+                        ["firstLine", "right", "end"]
+                            .iter()
+                            .any(|&n| i.attribute((W, n)).is_some_and(|v| v != "0"))
+                    }) {
+                        self.kept.insert("first-line and right indents");
                     }
-                    if child(p, "ind").is_some() {
-                        self.kept.insert("indents");
+                    if child(p, "spacing")
+                        .and_then(|s| s.attribute((W, "lineRule")))
+                        .is_some_and(|r| r != "auto")
+                    {
+                        self.kept.insert("exact line spacing");
                     }
                     align = match child(p, "jc").and_then(val) {
                         Some("center") => Some("center".into()),
@@ -715,12 +876,15 @@ impl Reader<'_> {
                 let mut atoms = Vec::new();
                 self.atoms(node, &base, &Rc::default(), &mut atoms);
                 let mut runs: Vec<Run> = Vec::new();
+                let mut shared: Option<&Rc<Run>> = None;
                 for atom in &atoms {
                     let Piece::Char(c) = atom.piece else {
                         continue;
                     };
+                    let same = shared.is_some_and(|f| Rc::ptr_eq(f, &atom.format));
+                    shared = Some(&atom.format);
                     match runs.last_mut() {
-                        Some(last) if key(last) == key(&atom.format) => last.text.push(c),
+                        Some(last) if same || last.same_format(&atom.format) => last.text.push(c),
                         _ => runs.push(Run {
                             text: c.into(),
                             ..Run::clone(&atom.format)
@@ -737,6 +901,9 @@ impl Reader<'_> {
                     block: Block {
                         style: style.into(),
                         align,
+                        list,
+                        indent,
+                        line,
                         runs,
                     },
                 });
@@ -759,19 +926,43 @@ impl Reader<'_> {
     }
 }
 
-/// Bold, italic, underlined, size in half points, font.
-type Look = (bool, bool, bool, Option<u32>, Option<String>);
+/// Bold, italic, underlined, struck through, superscript (or else subscript),
+/// size, font, and the link's hash: an address copied for every character would
+/// use up the memory.
+type Look = (
+    bool,
+    bool,
+    bool,
+    bool,
+    Option<bool>,
+    Option<u32>,
+    Option<String>,
+    Option<u64>,
+);
 
 fn key(r: &Run) -> Look {
-    (r.b, r.i, r.u, r.size.map(f32::to_bits), r.font.clone())
+    let script = r.v.as_deref().map(|v| v == "sup");
+    let link = r.link.as_deref().filter(|l| safe_link(l)).map(|l| {
+        let mut hash = DefaultHasher::new();
+        l.hash(&mut hash);
+        hash.finish()
+    });
+    let size = r.size.map(f32::to_bits);
+    (r.b, r.i, r.u, r.s, script, size, r.font.clone(), link)
 }
 
-fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
+fn parse(body_xml: &str, styles_xml: &str, numbering_xml: &str, rels: &Rels) -> Result<Parsed> {
     let mut settings = Settings::default();
     let mut reader = Reader {
         xml: body_xml,
         styles: HashMap::new(),
         looks: HashMap::new(),
+        layouts: Layouts::default(),
+        numbering: Numbering::read(numbering_xml),
+        external: &rels.external,
+        links: HashMap::new(),
+        link_styles: HashSet::new(),
+        linked: 0,
         kept: BTreeSet::new(),
         paras: Vec::new(),
         atoms: 0,
@@ -785,13 +976,21 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
             .and_then(|d| child(d, "rPrDefault"))
             .and_then(|d| child(d, "rPr"));
         let mut base = apply_props(&Run::default(), defaults);
+        reader.layouts = Layouts::read(root);
+        let layouts = &reader.layouts;
+        reader
+            .numbering
+            .follow_links(|id| layouts.of(Some(id)).list);
         for style in root.children().filter(|n| n.has_tag_name((W, "style"))) {
             let Some(id) = style.attribute((W, "styleId")) else {
                 continue;
             };
             let name = child(style, "name").and_then(val).unwrap_or(id);
-            if child(style, "pPr").is_some_and(|p| child(p, "numPr").is_some()) {
-                reader.kept.insert("list bullets and numbering");
+            if ["hyperlink", "internet link", "internetlink"]
+                .iter()
+                .any(|n| name.eq_ignore_ascii_case(n))
+            {
+                reader.link_styles.insert(id.to_string());
             }
             if let Some(kind) = kind_from_name(name) {
                 reader.styles.insert(id.to_string(), kind);
@@ -804,6 +1003,8 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
                     b: look.b,
                     i: look.i,
                     u: look.u,
+                    s: look.s,
+                    v: look.v,
                     ..Run::default()
                 };
                 reader.looks.insert(id.to_string(), look);
@@ -862,6 +1063,10 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
         section,
         page_size,
         style_ids,
+        layouts: reader.layouts,
+        numbering: reader.numbering,
+        links: reader.links,
+        link_styles: reader.link_styles,
         kept: reader.kept,
     })
 }
@@ -870,10 +1075,11 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
 /// (it is all still there when saved as Word again).
 pub fn read(bytes: &[u8], title: &str) -> Result<(Doc, Vec<String>)> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).context("this is not a .docx file")?;
-    let (main, styles) = parts(&mut zip);
-    let body_xml = read_part(&mut zip, &main).context("this is not a Word document")?;
-    let styles = read_part(&mut zip, &styles).unwrap_or_default();
-    let mut parsed = parse(&body_xml, &styles)?;
+    let (parts, rels) = parts(&mut zip);
+    let body_xml = read_part(&mut zip, &parts.main).context("this is not a Word document")?;
+    let styles = read_part(&mut zip, &parts.styles).unwrap_or_default();
+    let numbering = read_part(&mut zip, &parts.numbering).unwrap_or_default();
+    let mut parsed = parse(&body_xml, &styles, &numbering, &rels)?;
     if zip
         .file_names()
         .any(|n| n.starts_with("word/header") || n.starts_with("word/footer"))
@@ -884,6 +1090,7 @@ pub fn read(bytes: &[u8], title: &str) -> Result<(Doc, Vec<String>)> {
         title: title.to_string(),
         settings: parsed.settings,
         blocks: parsed.paras.into_iter().map(|p| p.block).collect(),
+        fields: FIELDS,
         ..Doc::default()
     };
     Ok((doc, parsed.kept.into_iter().map(String::from).collect()))
@@ -907,14 +1114,14 @@ enum Token {
 /// Formatting as the editor reports it: what only repeats the document's own
 /// font or size is left out.
 fn shown(run: &Run, style: &str, s: &Settings) -> Look {
-    let mut format = run.clone();
-    if format.font.as_deref() == Some(s.font.as_str()) {
-        format.font = None;
+    let mut look = key(run);
+    if look.6.as_deref() == Some(s.font.as_str()) {
+        look.6 = None;
     }
-    if style == "p" && format.size == Some(s.size) {
-        format.size = None;
+    if style == "p" && run.size == Some(s.size) {
+        look.5 = None;
     }
-    key(&format)
+    look
 }
 
 fn plain(c: char) -> char {
@@ -929,6 +1136,10 @@ fn plain(c: char) -> char {
 struct Shape {
     style: String,
     align: Option<String>,
+    /// Numbered or not, and the level.
+    list: Option<(bool, u8)>,
+    indent: Option<u8>,
+    line: Option<u32>,
     text: Vec<(char, Look)>,
 }
 
@@ -941,6 +1152,9 @@ fn shape(block: &Block, s: &Settings) -> Shape {
     Shape {
         style: block.style.clone(),
         align: block.align.clone(),
+        list: block.list.as_ref().map(|l| (l.kind == "number", l.level)),
+        indent: block.indent,
+        line: block.line.map(f32::to_bits),
         text,
     }
 }
@@ -981,6 +1195,11 @@ struct OutPara {
     verbatim: bool,
     props: Props,
     pieces: Vec<Out>,
+    /// The block it shows, for its list; `None` when it shows none.
+    block: Option<usize>,
+    /// The list it was in, or the one of the paragraph it was copied from.
+    own_list: Option<u32>,
+    state: State,
 }
 
 fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<Rc<str>>) -> String {
@@ -1049,18 +1268,21 @@ fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<Rc<str>>) -> String {
 }
 
 /// Properties that hide or move text; newly typed text must not pick them up.
-const UNSEEN: &[&str] = &[
-    "vanish",
-    "specVanish",
-    "webHidden",
+const UNSEEN: &[&str] = &["vanish", "specVanish", "webHidden", "rPrChange"];
+/// Properties the editor controls itself.
+const EDITABLE: &[&str] = &[
+    "rStyle",
+    "rFonts",
+    "b",
+    "bCs",
+    "i",
+    "iCs",
+    "u",
+    "sz",
+    "szCs",
     "strike",
     "dstrike",
     "vertAlign",
-    "rPrChange",
-];
-/// Properties the editor controls itself.
-const EDITABLE: &[&str] = &[
-    "rStyle", "rFonts", "b", "bCs", "i", "iCs", "u", "sz", "szCs",
 ];
 
 /// Formatting for text the file did not have in this form: that of `near`
@@ -1073,6 +1295,7 @@ fn new_props(
     style: &str,
     base: &Run,
     s: &Settings,
+    link_styles: &HashSet<String>,
 ) -> Props {
     let mut props = near.map(|a| Props::clone(&a.props)).unwrap_or_default();
     if !inside {
@@ -1080,13 +1303,42 @@ fn new_props(
     }
     let format = shown(run, style, s);
     if near.is_none_or(|a| shown(&a.format, style, s) != format) {
+        let linked_look = props.iter().any(|(n, xml)| {
+            n == "rStyle" && attr(xml, "w:val").is_some_and(|id| link_styles.contains(id))
+        });
+        let new_link = near.is_none_or(|a| a.format.link != run.link);
+        // A double line stays double while the text stays struck through.
+        let struck = |(n, _): &(String, String)| n == "strike" || n == "dstrike";
+        let line: Props = props
+            .iter()
+            .filter(|p| run.s && struck(p))
+            .cloned()
+            .collect();
         props.retain(|(n, _)| !EDITABLE.contains(&n.as_str()));
         props.extend(own_run_props(run));
+        if !line.is_empty() {
+            props.retain(|p| !struck(p));
+            props.extend(line);
+        }
+        if run.link.is_some() && (linked_look || new_link) {
+            let id = link_styles.iter().min().map_or("Hyperlink", String::as_str);
+            props.push((
+                "rStyle".into(),
+                format!(r#"<w:rStyle w:val="{}"/>"#, esc(id)),
+            ));
+        }
         // Switch off what the paragraph's style would otherwise switch on.
         for (on, wanted, name, off) in [
             (base.b, run.b, "b", r#"<w:b w:val="0"/>"#),
             (base.i, run.i, "i", r#"<w:i w:val="0"/>"#),
             (base.u, run.u, "u", r#"<w:u w:val="none"/>"#),
+            (base.s, run.s, "strike", r#"<w:strike w:val="0"/>"#),
+            (
+                base.v.is_some(),
+                run.v.is_some(),
+                "vertAlign",
+                r#"<w:vertAlign w:val="baseline"/>"#,
+            ),
         ] {
             if on && !wanted {
                 props.push((name.into(), off.into()));
@@ -1097,7 +1349,7 @@ fn new_props(
 }
 
 /// Paragraph properties of `para`, brought up to date with `block`.
-fn paragraph_props(para: &Para, block: &Block, style: Option<&str>) -> Props {
+fn paragraph_props(para: &Para, block: &Block, style: Option<&str>, layouts: &Layouts) -> Props {
     let mut props = para.props.clone();
     if block.style != para.block.style {
         props.retain(|(n, _)| !matches!(n.as_str(), "pStyle" | "outlineLvl" | "numPr"));
@@ -1113,6 +1365,7 @@ fn paragraph_props(para: &Para, block: &Block, style: Option<&str>) -> Props {
         let v = jc(block.align.as_deref()).unwrap_or("left");
         props.push(("jc".into(), format!(r#"<w:jc w:val="{v}"/>"#)));
     }
+    lay_out(&mut props, block, Some(&para.block), layouts);
     props
 }
 
@@ -1132,6 +1385,10 @@ fn fresh_props(block: &Block, style: Option<&str>) -> Props {
 
 struct Body {
     xml: String,
+    /// What `numbering.xml` has to gain.
+    numbering: Option<String>,
+    /// Whether a link was written that the file did not have.
+    linked: bool,
     /// Things worth telling her about.
     notes: BTreeSet<&'static str>,
 }
@@ -1147,6 +1404,8 @@ struct Builder<'a> {
     /// The original paragraph whose first part has just been split off.
     split: Option<usize>,
     notes: BTreeSet<&'static str>,
+    rels: &'a mut Rels,
+    linked: bool,
 }
 
 impl Builder<'_> {
@@ -1154,6 +1413,43 @@ impl Builder<'_> {
         let kind = style_id(&block.style)?;
         let own = self.parsed.style_ids.get(block.style.as_str());
         Some(own.cloned().unwrap_or_else(|| kind.to_string()))
+    }
+
+    /// `wraps` with the link that `url` asks for. Links the editor does not
+    /// show stay unless another one takes their place.
+    fn linked(
+        &mut self,
+        wraps: &Rc<Wraps>,
+        url: Option<&str>,
+        near: [Option<&Atom>; 2],
+    ) -> Rc<Wraps> {
+        let links = &self.parsed.links;
+        let now = wraps.iter().find_map(|w| links.get(&*w.0));
+        let url = url.filter(|u| safe_link(u));
+        if now.map(String::as_str) == url {
+            return wraps.clone();
+        }
+        let mut wraps = Wraps::clone(wraps);
+        wraps.retain(|(tag, close)| match url {
+            Some(_) => *close != "</w:hyperlink>",
+            None => !links.contains_key(&**tag),
+        });
+        if let Some(url) = url {
+            // The neighbours' own tag, with its tooltip and the like.
+            let same = near.iter().flatten().flat_map(|a| a.wraps.iter());
+            let tag = same
+                .filter(|w| links.get(&*w.0).is_some_and(|u| u == url))
+                .map(|w| w.0.clone())
+                .next()
+                .unwrap_or_else(|| {
+                    self.linked = true;
+                    link_tag(&self.rels.link(url)).into()
+                });
+            // A link may hold an insertion, not the other way round.
+            let at = wraps.iter().position(|w| w.1 == "</w:ins>");
+            wraps.insert(at.unwrap_or(wraps.len()), (tag, "</w:hyperlink>"));
+        }
+        Rc::new(wraps)
     }
 
     fn in_table(&self, para: usize) -> bool {
@@ -1194,7 +1490,8 @@ impl Builder<'_> {
                     let a = Out::of(a);
                     p.content == a.content && p.props == a.props
                 });
-            let mut props = paragraph_props(para, block, style.as_deref());
+            let mut props = paragraph_props(para, block, style.as_deref(), &parsed.layouts);
+            let kept = block.style == para.block.style && block.list == para.block.list;
             // The second half of a split does not start a new page again.
             if self.split.take() == Some(n) {
                 props.retain(|(name, _)| name != "pageBreakBefore");
@@ -1205,6 +1502,9 @@ impl Builder<'_> {
                 verbatim: same,
                 props,
                 pieces,
+                block: Some(b),
+                own_list: list_of(&para.props, &parsed.layouts).0,
+                state: if kept { State::Kept } else { State::Changed },
             });
             return;
         }
@@ -1212,7 +1512,7 @@ impl Builder<'_> {
         // Splitting a paragraph: both halves look like it, and a section break
         // stays with the last one.
         if mid && at < paras.len() {
-            let mut props = paragraph_props(&paras[at], block, style.as_deref());
+            let mut props = paragraph_props(&paras[at], block, style.as_deref(), &parsed.layouts);
             props.retain(|(n, _)| !matches!(n.as_str(), "sectPr" | "pPrChange"));
             if self.split.replace(at) == Some(at) {
                 props.retain(|(n, _)| n != "pageBreakBefore");
@@ -1223,6 +1523,9 @@ impl Builder<'_> {
                 verbatim: false,
                 props,
                 pieces,
+                block: Some(b),
+                own_list: list_of(&paras[at].props, &parsed.layouts).0,
+                state: State::New,
             });
             return;
         }
@@ -1230,20 +1533,28 @@ impl Builder<'_> {
         // as Enter does in Word.
         let prev = at.checked_sub(1).map(|i| (i, &paras[i]));
         let next = paras.get(at);
-        let like = |p: &Para| p.block.style == block.style;
-        let model = prev
-            .filter(|(_, p)| like(p))
-            .map(|(i, p)| (p, Some(i)))
-            .or_else(|| next.filter(|p| like(p)).map(|p| (p, None)));
+        let like = |p: &&Para| p.block.style == block.style;
+        let alike = |p: &&Para| like(p) && p.block.list == block.list;
+        let before_it = prev.map(|(_, p)| p);
+        let model = before_it
+            .filter(alike)
+            .or_else(|| next.filter(alike))
+            .or_else(|| before_it.filter(like))
+            .or_else(|| next.filter(like));
+        let own_list = model.and_then(|p| list_of(&p.props, &parsed.layouts).0);
         let props = match model {
-            Some((para, _)) => {
-                let mut props = paragraph_props(para, block, style.as_deref());
+            Some(para) => {
+                let mut props = paragraph_props(para, block, style.as_deref(), &parsed.layouts);
                 props.retain(|(n, _)| {
                     !matches!(n.as_str(), "sectPr" | "pageBreakBefore" | "pPrChange")
                 });
                 props
             }
-            None => fresh_props(block, style.as_deref()),
+            None => {
+                let mut props = fresh_props(block, style.as_deref());
+                lay_out(&mut props, block, None, &parsed.layouts);
+                props
+            }
         };
         // It belongs inside a table only when it is between two cells of one,
         // or right after a paragraph of one with more to come.
@@ -1259,6 +1570,9 @@ impl Builder<'_> {
             verbatim: false,
             props,
             pieces,
+            block: Some(b),
+            own_list,
+            state: State::New,
         });
     }
 
@@ -1275,13 +1589,17 @@ impl Builder<'_> {
         let mut mark_atoms: Vec<&Atom> = Vec::new();
         for n in paras.clone() {
             let para = &parsed.paras[n];
+            // Worked out once for characters that share their formatting.
+            let mut last: Option<(&Rc<Run>, Look)> = None;
             for (i, atom) in para.atoms.iter().enumerate() {
                 match atom.piece {
                     Piece::Char(c) => {
-                        old.push(Token::Char(
-                            plain(c),
-                            shown(&atom.format, &para.block.style, s),
-                        ));
+                        let look = match &last {
+                            Some((f, look)) if Rc::ptr_eq(f, &atom.format) => look.clone(),
+                            _ => shown(&atom.format, &para.block.style, s),
+                        };
+                        last = Some((&atom.format, look.clone()));
+                        old.push(Token::Char(plain(c), look));
                         from.push((n, i));
                         marks.push(Vec::new());
                     }
@@ -1352,6 +1670,7 @@ impl Builder<'_> {
         };
         // Made once for each stretch of typed text that shares it.
         let mut typed: Option<(*const Atom, bool, *const Run, Rc<Props>)> = None;
+        let mut linked: Option<(*const Run, Rc<Wraps>, Rc<Wraps>)> = None;
         // Whether the paragraph being built already holds original characters.
         let mut started = false;
 
@@ -1443,6 +1762,15 @@ impl Builder<'_> {
                     (_, Some(a), Some(z)) if a.wraps == z.wraps => a.wraps.clone(),
                     _ => Rc::default(),
                 };
+                let ptr = std::ptr::from_ref(run);
+                let wraps = match &linked {
+                    Some((r, from, to)) if *r == ptr && Rc::ptr_eq(from, &wraps) => to.clone(),
+                    _ => {
+                        let to = self.linked(&wraps, run.link.as_deref(), [before, after]);
+                        linked = Some((ptr, wraps, to.clone()));
+                        to
+                    }
+                };
                 // A new paragraph takes after the text around it.
                 let letter = |a: &&Atom| matches!(a.piece, Piece::Char(_));
                 let near = twin.or(before).or(after).or_else(|| {
@@ -1466,7 +1794,9 @@ impl Builder<'_> {
                         props.clone()
                     }
                     _ => {
-                        let props = Rc::new(new_props(near, inside, run, &block.style, &base, s));
+                        let styles = &parsed.link_styles;
+                        let props =
+                            Rc::new(new_props(near, inside, run, &block.style, &base, s, styles));
                         typed = Some((key, inside, run, props.clone()));
                         props
                     }
@@ -1494,7 +1824,7 @@ impl Builder<'_> {
     }
 }
 
-fn rebuild(doc: &Doc, parsed: &Parsed) -> Body {
+fn rebuild(doc: &Doc, parsed: &Parsed, rels: &mut Rels, numbering: Option<&str>) -> Result<Body> {
     let s = &parsed.settings;
     let xml = parsed.body_xml.as_str();
     let mut b = Builder {
@@ -1505,6 +1835,8 @@ fn rebuild(doc: &Doc, parsed: &Parsed) -> Body {
         section: None,
         split: None,
         notes: BTreeSet::new(),
+        rels,
+        linked: false,
     };
 
     // First match whole unchanged paragraphs, then look inside what is left.
@@ -1543,7 +1875,39 @@ fn rebuild(doc: &Doc, parsed: &Parsed) -> Body {
             verbatim: false,
             props: Props::new(),
             pieces,
+            block: None,
+            own_list: None,
+            state: State::Kept,
         });
+    }
+
+    // Which list each paragraph that is new or changed belongs to.
+    let mut lists = Lists::new(&parsed.numbering);
+    let list_at = |p: &OutPara| p.block.and_then(|n| doc.blocks[n].list.as_ref());
+    let mut items: Vec<Item> = b
+        .out
+        .iter()
+        .map(|p| Item {
+            list: list_at(p),
+            own: p.own_list,
+            state: p.state,
+            chosen: None,
+        })
+        .collect();
+    lists.assign(&mut items);
+    let chosen: Vec<Option<u32>> = items.iter().map(|i| i.chosen).collect();
+    for (para, chosen) in b.out.iter_mut().zip(chosen) {
+        let (Some(list), Some(at)) = (chosen, list_at(para)) else {
+            continue;
+        };
+        let level = at.level.min(8);
+        let (had, had_level) = list_of(&para.props, &parsed.layouts);
+        let moved =
+            para.state != State::Kept && (had != Some(list) || had_level.unwrap_or(0) != level);
+        if moved {
+            set_list(&mut para.props, list, level, &parsed.layouts);
+            para.verbatim = false;
+        }
     }
 
     let mut used = BTreeSet::new();
@@ -1654,15 +2018,20 @@ fn rebuild(doc: &Doc, parsed: &Parsed) -> Body {
         }
         out.push_str(&sect);
     }
-    Body {
+    let numbering = lists
+        .part(numbering)
+        .context("the lists of this file cannot be added to")?;
+    Ok(Body {
         xml: out,
+        numbering,
+        linked: b.linked,
         notes: b.notes,
-    }
+    })
 }
 
 /// The original styles, plus any heading style it lacks and a changed font or
 /// size for normal text.
-fn updated_styles(original: &str, doc: &Doc, parsed: &Parsed) -> Option<String> {
+fn updated_styles(original: &str, doc: &Doc, parsed: &Parsed, linked: bool) -> Option<String> {
     let xml = parse_xml(original).ok()?;
     let root = xml.root_element();
     if root.lookup_prefix(W) != Some("w") {
@@ -1673,6 +2042,7 @@ fn updated_styles(original: &str, doc: &Doc, parsed: &Parsed) -> Option<String> 
         .into_iter()
         .filter(|&k| !parsed.style_ids.contains_key(k) && doc.blocks.iter().any(|b| b.style == k))
         .map(|k| heading_style(k, &doc.settings))
+        .chain((linked && parsed.link_styles.is_empty()).then(|| LINK_STYLE.to_string()))
         .collect();
     let end = out.rfind("</w:styles>")?;
     out.insert_str(end, &added);
@@ -1706,87 +2076,86 @@ fn updated_styles(original: &str, doc: &Doc, parsed: &Parsed) -> Option<String> 
     Some(out)
 }
 
-/// A style sheet for a file that came without one, so that headings stay
-/// headings, along with the two entries that declare it.
-fn added_styles(
-    zip: &mut ZipArchive<Cursor<&[u8]>>,
-    doc: &Doc,
-    main: &str,
-    styles_name: &str,
-) -> Result<HashMap<String, String>> {
-    let (folder, file) = main.rsplit_once('/').unwrap_or(("", main));
-    let rels_name = format!("{folder}/_rels/{file}.rels")
-        .trim_start_matches('/')
-        .to_string();
-    let insert = |xml: &str, end: &str, entry: &str| -> Result<String> {
-        let at = xml.rfind(end).context("unreadable package")?;
-        Ok(format!("{}{entry}{}", &xml[..at], &xml[at..]))
-    };
-    let rels = read_part(zip, &rels_name).unwrap_or_else(|_| {
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_string()
-    });
-    let types = read_part(zip, "[Content_Types].xml")?;
-    Ok(HashMap::from([
-        (styles_name.to_string(), styles_xml(&doc.settings)),
-        (
-            rels_name,
-            insert(
-                &rels,
-                "</Relationships>",
-                r#"<Relationship Id="rIdVocalInkStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
-            )?,
-        ),
-        (
-            "[Content_Types].xml".to_string(),
-            insert(
-                &types,
-                "</Types>",
-                &format!(
-                    r#"<Override PartName="/{styles_name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#
-                ),
-            )?,
-        ),
-    ]))
-}
-
 fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     let mut zip = ZipArchive::new(Cursor::new(original))?;
-    let (main, styles_name) = parts(&mut zip);
-    let body_xml = read_part(&mut zip, &main)?;
-    let styles = read_part(&mut zip, &styles_name).unwrap_or_default();
-    let parsed = parse(&body_xml, &styles)?;
-    let prefix_ok = parse_xml(&body_xml)?.root_element().lookup_prefix(W) == Some("w");
-    anyhow::ensure!(prefix_ok, "unusual namespace prefix");
-
-    let body = rebuild(doc, &parsed);
-    let document = format!(
-        "{}{}{}",
-        &body_xml[..parsed.body.start],
-        body.xml,
-        &body_xml[parsed.body.end..]
+    let (parts, mut rels) = parts(&mut zip);
+    let main = &parts.main;
+    let body_xml = read_part(&mut zip, main)?;
+    let styles = read_part(&mut zip, &parts.styles).unwrap_or_default();
+    let numbering = read_part(&mut zip, &parts.numbering).ok();
+    let parsed = parse(
+        &body_xml,
+        &styles,
+        numbering.as_deref().unwrap_or_default(),
+        &rels,
+    )?;
+    let xml = parse_xml(&body_xml)?;
+    let root = xml.root_element();
+    anyhow::ensure!(
+        root.lookup_prefix(W) == Some("w"),
+        "unusual namespace prefix"
     );
+
+    // A document from before these fields must not remove them from its file.
+    let mut doc = Cow::Borrowed(doc);
+    if doc.fields < FIELDS {
+        let file: Vec<Block> = parsed.paras.iter().map(|p| p.block.clone()).collect();
+        carry(&mut doc.to_mut().blocks, &file);
+    }
+    let doc = &*doc;
+    let body = rebuild(doc, &parsed, &mut rels, numbering.as_deref())?;
+    let mut head = body_xml[..parsed.body.start].to_string();
+    // New links are written with this prefix.
+    if body.linked && root.lookup_namespace_uri(Some("r")) != Some(R) {
+        anyhow::ensure!(
+            root.lookup_namespace_uri(Some("r")).is_none(),
+            "unusual namespace prefix"
+        );
+        let at = head
+            .find("<w:document")
+            .context("unusual namespace prefix")?;
+        head.insert_str(at + "<w:document".len(), &format!(r#" xmlns:r="{R}""#));
+    }
+    let document = format!("{head}{}{}", body.xml, &body_xml[parsed.body.end..]);
     parse_xml(&document).context("the rebuilt file would be damaged")?;
-    let new_styles = updated_styles(&styles, doc, &parsed);
+
+    // Parts that change or are new.
+    let mut changed: HashMap<String, String> = HashMap::from([(main.clone(), document)]);
+    let mut overrides = String::new();
     let headings = doc.blocks.iter().any(|b| style_id(&b.style).is_some());
-    let missing = headings && zip.index_for_name(&styles_name).is_none();
-    let mut added = if missing {
-        added_styles(&mut zip, doc, &main, &styles_name)?
-    } else {
-        HashMap::new()
-    };
+    if zip.index_for_name(&parts.styles).is_some() {
+        if let Some(new) = updated_styles(&styles, doc, &parsed, body.linked) {
+            changed.insert(parts.styles.clone(), new);
+        }
+    } else if headings || body.linked {
+        // Without a style sheet headings would not stay headings.
+        changed.insert(parts.styles.clone(), styles_xml(&doc.settings));
+        rels.add_part("styles", "styles.xml");
+        overrides += &declared(&parts.styles, STYLES_TYPE);
+    }
+    if let Some(new) = body.numbering {
+        if !parts.numbered {
+            rels.add_part("numbering", &format!("/{}", parts.numbering));
+        }
+        if zip.index_for_name(&parts.numbering).is_none() {
+            overrides += &declared(&parts.numbering, NUMBERING_TYPE);
+        }
+        changed.insert(parts.numbering.clone(), new);
+    }
+    if let Some(new) = rels.changed() {
+        changed.insert(parts.rels_name.clone(), new);
+    }
+    if !overrides.is_empty() {
+        let name = "[Content_Types].xml";
+        let types = read_part(&mut zip, name)?;
+        let types = insert_last(&types, "Types", &overrides).context("unreadable package")?;
+        changed.insert(name.to_string(), types);
+    }
 
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..zip.len() {
         let file = zip.by_index_raw(i)?;
-        let changed = added.remove(file.name());
-        let replacement = if file.name() == main {
-            Some(&document)
-        } else if file.name() == styles_name {
-            new_styles.as_ref()
-        } else {
-            changed.as_ref()
-        };
-        match replacement {
+        match changed.remove(file.name()) {
             Some(data) => {
                 out.start_file(file.name(), SimpleFileOptions::default())?;
                 out.write_all(data.as_bytes())?;
@@ -1794,7 +2163,9 @@ fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
             None => out.raw_copy_file(file)?,
         }
     }
-    // Parts the original did not have at all.
+    // Parts the original did not have at all, in a fixed order.
+    let mut added: Vec<_> = changed.into_iter().collect();
+    added.sort();
     for (name, data) in added {
         out.start_file(name, SimpleFileOptions::default())?;
         out.write_all(data.as_bytes())?;
@@ -1820,6 +2191,7 @@ pub fn write(doc: &Doc, original: Option<&[u8]>) -> Result<(Vec<u8>, Vec<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::List;
 
     /// A Word file whose body is `body`.
     fn package(body: &str) -> Vec<u8> {
@@ -1882,8 +2254,8 @@ mod tests {
     fn block(style: &str, runs: Vec<Run>) -> Block {
         Block {
             style: style.into(),
-            align: None,
             runs,
+            ..Block::default()
         }
     }
 
@@ -1963,6 +2335,7 @@ mod tests {
             ("word/document.xml", document.as_str()),
             ("word/styles.xml", styles.as_str()),
             ("word/header1.xml", "<header/>"),
+            ("[Content_Types].xml", "<Types></Types>"),
         ] {
             zip.start_file(name, SimpleFileOptions::default()).unwrap();
             zip.write_all(data.as_bytes()).unwrap();
@@ -1993,9 +2366,7 @@ mod tests {
         let (mut doc, _) = read(&file, "t").unwrap();
         // Change a word after the footnote mark, edit a table cell, then press
         // Enter at the end (the browser copies the paragraph's mark).
-        let runs = &mut doc.blocks[1].runs;
-        let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
-        *runs = vec![run(&joined.replace("ran", "slept"))];
+        retype(&mut doc.blocks[1], "ran", "slept");
         doc.blocks[3].runs = vec![run("RIGHT")];
         let mut added = doc.blocks[4].clone();
         added.runs = vec![run("And after.")];
@@ -2036,6 +2407,13 @@ mod tests {
             .unwrap_or_else(|| panic!("{text}: {xml}"))
     }
 
+    /// Changes words as typing does: the formatting around them stays.
+    fn retype(block: &mut Block, from: &str, to: &str) {
+        let run = block.runs.iter_mut().find(|r| r.text.contains(from));
+        let run = run.unwrap_or_else(|| panic!("{from}"));
+        run.text = run.text.replace(from, to);
+    }
+
     fn text_of(block: &Block) -> String {
         block.runs.iter().map(|r| r.text.as_str()).collect()
     }
@@ -2044,7 +2422,7 @@ mod tests {
     fn a_fix_followed_by_a_longer_new_paragraph() {
         let file = word_file();
         let (mut doc, _) = read(&file, "t").unwrap();
-        doc.blocks[1].runs = vec![run(&text_of(&doc.blocks[1]).replace("The ", "Teh "))];
+        retype(&mut doc.blocks[1], "The ", "Teh ");
         let long = "A much longer paragraph than the one before it, typed after pressing Enter.";
         doc.blocks.insert(2, block("p", vec![run(long)]));
         let (xml, _) = save(&doc, &file);
@@ -2059,8 +2437,8 @@ mod tests {
     fn two_edits_in_one_paragraph_keep_what_lies_between() {
         let file = word_file();
         let (mut doc, _) = read(&file, "t").unwrap();
-        let text = text_of(&doc.blocks[1]).replace("The ", "A ") + " of May";
-        doc.blocks[1].runs = vec![run(&text)];
+        retype(&mut doc.blocks[1], "The ", "A ");
+        doc.blocks[1].runs.push(run(" of May"));
         let (xml, _) = save(&doc, &file);
         assert!(
             xml.contains(r#"<w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">red fox"#),
@@ -2205,5 +2583,337 @@ mod tests {
         let styles = part(&saved, "word/styles.xml");
         assert!(styles.contains("heading 2") && styles.contains(r#"w:ascii="Arial""#));
         assert!(notes.iter().any(|n| n.contains("footnote")), "{notes:?}");
+    }
+
+    fn zipped(parts: &[(&str, String)]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in parts {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(data.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn rels_xml(entries: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{entries}</Relationships>"#
+        )
+    }
+
+    /// Written by hand as Word writes it: numbering from a list style and from
+    /// the paragraph, a definition standing for another, links of every kind,
+    /// a double strikethrough and an exact line height.
+    fn listed_file() -> Vec<u8> {
+        let p = |props: &str, runs: &str| format!("<w:p><w:pPr>{props}</w:pPr>{runs}</w:p>");
+        let t = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+        let num = |id, level| {
+            format!(r#"<w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{id}"/></w:numPr>"#)
+        };
+        let styled = r#"<w:pStyle w:val="ListNumber"/>"#;
+        let body = [
+            p("", &format!(
+                r#"<w:hyperlink r:id="rId7" w:history="1" w:tooltip="tip"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>web</w:t></w:r></w:hyperlink>{}<w:hyperlink w:anchor="_Toc1"><w:r><w:t>inside</w:t></w:r></w:hyperlink>{}<w:hyperlink r:id="rId8"><w:r><w:t>disk</w:t></w:r></w:hyperlink><w:r><w:rPr><w:dstrike/></w:rPr><w:t xml:space="preserve"> gone</w:t></w:r>"#,
+                t(" and "), t(" and ")
+            )),
+            p(styled, &t("first")),
+            p(styled, &t("second")),
+            p(&format!("{styled}{}", num(5, 1)), &t("nested")),
+            p(r#"<w:spacing w:line="300" w:lineRule="exact"/><w:ind w:left="1440" w:firstLine="360"/>"#, &t("between")),
+            p(&num(6, 0), &t("restarted")),
+            p(&num(7, 0), &t("dotted")),
+        ]
+        .concat();
+        let document = format!(
+            r#"<?xml version="1.0"?><w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}</w:body></w:document>"#
+        );
+        let styles = format!(
+            r#"<?xml version="1.0"?><w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="ListBase"><w:name w:val="List Base"/><w:pPr><w:numPr><w:numId w:val="5"/></w:numPr></w:pPr></w:style><w:style w:type="paragraph" w:styleId="ListNumber"><w:name w:val="List Number"/><w:basedOn w:val="ListBase"/></w:style><w:style w:type="numbering" w:styleId="Dots"><w:name w:val="Dots"/><w:pPr><w:numPr><w:numId w:val="8"/></w:numPr></w:pPr></w:style><w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:u w:val="single"/></w:rPr></w:style></w:styles>"#
+        );
+        let lvl = |level, format: &str| {
+            format!(
+                r#"<w:lvl w:ilvl="{level}"><w:start w:val="1"/><w:numFmt w:val="{format}"/></w:lvl>"#
+            )
+        };
+        let numbering = format!(
+            r#"<?xml version="1.0"?><w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="0">{}{}</w:abstractNum><w:abstractNum w:abstractNumId="1"><w:numStyleLink w:val="Dots"/></w:abstractNum><w:abstractNum w:abstractNumId="2"><w:styleLink w:val="Dots"/>{}</w:abstractNum><w:num w:numId="5"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="6"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num><w:num w:numId="7"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="8"><w:abstractNumId w:val="2"/></w:num></w:numbering>"#,
+            lvl(0, "upperRoman"),
+            lvl(1, "bullet"),
+            lvl(0, "bullet"),
+        );
+        let link = |id, target| {
+            format!(
+                r#"<Relationship Id="{id}" Type="{R}/hyperlink" Target="{target}" TargetMode="External"/>"#
+            )
+        };
+        let rels = rels_xml(&format!(
+            r#"{}{}<Relationship Id="rId2" Type="{R}/numbering" Target="numbering.xml"/>"#,
+            link("rId7", "http://localhost/a/"),
+            link("rId8", "file:/etc/passwd")
+        ));
+        zipped(&[
+            ("word/document.xml", document),
+            ("word/styles.xml", styles),
+            ("word/numbering.xml", numbering),
+            ("word/_rels/document.xml.rels", rels),
+        ])
+    }
+
+    fn list(kind: &str, level: u8) -> Option<List> {
+        Some(List {
+            kind: kind.into(),
+            level,
+        })
+    }
+
+    fn paragraphs(xml: &str) -> Vec<&str> {
+        let body = &xml[xml.find("<w:body>").unwrap() + 8..xml.find("</w:body>").unwrap()];
+        body.split_inclusive("</w:p>").collect()
+    }
+
+    #[test]
+    fn lists_and_links_of_a_word_file_are_shown() {
+        let (doc, kept) = read(&listed_file(), "t").unwrap();
+        let lists: Vec<_> = doc.blocks.iter().map(|b| b.list.clone()).collect();
+        assert_eq!(
+            lists,
+            [
+                None,
+                list("number", 0),
+                list("number", 0),
+                list("bullet", 1),
+                None,
+                list("number", 0),
+                list("bullet", 0),
+            ]
+        );
+        assert_eq!((doc.blocks[4].indent, doc.blocks[4].line), (Some(2), None));
+        let runs = &doc.blocks[0].runs;
+        assert_eq!(runs[0].link.as_deref(), Some("http://localhost/a/"));
+        // The underline of the link's style is not formatting of the text.
+        assert!(!runs[0].u);
+        assert_eq!(runs.iter().filter(|r| r.link.is_some()).count(), 1);
+        assert!(runs.last().unwrap().s);
+        for note in ["exact line spacing", "first-line", "links within"] {
+            assert!(kept.iter().any(|k| k.contains(note)), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn saving_lists_and_links_unchanged_keeps_every_byte() {
+        for file in [listed_file(), sample("lists.docx")] {
+            let (doc, _) = read(&file, "t").unwrap();
+            let (saved, notes) = write(&doc, Some(&file)).unwrap();
+            assert!(notes.is_empty());
+            for name in [
+                "word/document.xml",
+                "word/styles.xml",
+                "word/numbering.xml",
+                "word/_rels/document.xml.rels",
+            ] {
+                assert_eq!(part(&saved, name), part(&file, name), "{name}");
+            }
+        }
+    }
+
+    fn sample(name: &str) -> Vec<u8> {
+        let path = format!("{}/tests/samples/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read(path).unwrap()
+    }
+
+    /// A file written by LibreOffice.
+    #[test]
+    fn changing_one_paragraph_leaves_the_others_byte_for_byte() {
+        let file = sample("lists.docx");
+        let (original, _) = read(&file, "t").unwrap();
+        let before = part(&file, "word/document.xml");
+        for changed in 0..original.blocks.len() {
+            let mut doc = original.clone();
+            doc.blocks[changed].runs.last_mut().unwrap().text += " more";
+            let (xml, _) = save(&doc, &file);
+            let pairs = paragraphs(&before).into_iter().zip(paragraphs(&xml));
+            let different: Vec<usize> = pairs
+                .enumerate()
+                .filter(|(_, (a, b))| a != b)
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(different, [changed]);
+            let (back, _) = read(&write(&doc, Some(&file)).unwrap().0, "t").unwrap();
+            assert_eq!(back.blocks, doc.blocks, "{changed}");
+        }
+    }
+
+    #[test]
+    fn a_changed_link_or_mark_keeps_what_is_around_it() {
+        let file = listed_file();
+        let (mut doc, _) = read(&file, "t").unwrap();
+        // Typing inside a link stays in it; striking is kept as it was.
+        retype(&mut doc.blocks[0], "web", "website");
+        retype(&mut doc.blocks[0], " gone", " long gone");
+        let (xml, _) = save(&doc, &file);
+        assert!(xml.contains(r#"<w:hyperlink r:id="rId7" w:history="1" w:tooltip="tip">"#));
+        assert_eq!(xml.matches("<w:hyperlink").count(), 3, "{xml}");
+        assert!(xml.contains("<w:dstrike/>"), "{xml}");
+        // Another address, and one more link.
+        doc.blocks[0].runs[0].link = Some("http://localhost/b?a=1&b=2".into());
+        doc.blocks[4].runs[0].link = Some("mailto:b@localhost".into());
+        let (saved, _) = write(&doc, Some(&file)).unwrap();
+        let rels = part(&saved, "word/_rels/document.xml.rels");
+        assert!(rels.contains("http://localhost/b?a=1&amp;b=2"), "{rels}");
+        assert!(rels.contains("mailto:b@localhost"), "{rels}");
+        assert_eq!(read(&saved, "t").unwrap().0.blocks, doc.blocks);
+        // No link any more: its look goes, the internal link stays.
+        doc.blocks[0].runs[0].link = None;
+        let (xml, _) = save(&doc, &file);
+        let first = paragraphs(&xml)[0];
+        assert!(
+            !first.contains("rId7") && !first.contains("Hyperlink\""),
+            "{first}"
+        );
+        assert!(first.contains(r#"w:anchor="_Toc1""#), "{first}");
+    }
+
+    #[test]
+    fn lists_are_changed_without_touching_the_others() {
+        let file = listed_file();
+        let (original, _) = read(&file, "t").unwrap();
+        let before = part(&file, "word/document.xml");
+        let mut doc = original.clone();
+        // A new item, one taken out of its style's list, one moved a level
+        // down and a new list after ordinary text.
+        let mut added = doc.blocks[1].clone();
+        added.runs = vec![run("added")];
+        doc.blocks[2].list = None;
+        doc.blocks.insert(2, added);
+        doc.blocks[6].list = list("bullet", 1);
+        doc.blocks.push(block("p", vec![run("text")]));
+        let mut new = block("p", vec![run("new list")]);
+        new.list = list("number", 0);
+        doc.blocks.push(new);
+        let (saved, _) = write(&doc, Some(&file)).unwrap();
+        assert_eq!(read(&saved, "t").unwrap().0.blocks, doc.blocks);
+        let xml = part(&saved, "word/document.xml");
+        assert!(paragraph_with(&xml, ">restarted<").contains(r#"<w:numId w:val="6"/>"#));
+        for untouched in [0, 1, 3, 4, 6] {
+            let p = paragraphs(&before)[untouched];
+            assert!(xml.contains(p), "{untouched}: {xml}");
+        }
+        // The new item needs nothing of its own: its style numbers it.
+        assert!(!paragraph_with(&xml, ">added<").contains("numPr"), "{xml}");
+        assert!(paragraph_with(&xml, ">second<").contains(r#"<w:numId w:val="0"/>"#));
+        // The new list looks like VocalInk's and leaves the old definitions.
+        let numbering = part(&saved, "word/numbering.xml");
+        let old = part(&file, "word/numbering.xml");
+        assert!(numbering.contains("56490002") && numbering.contains("startOverride"));
+        for definition in old.split_inclusive("</w:abstractNum>").take(3) {
+            let definition = definition.split_once("<w:abstractNum ").unwrap().1;
+            assert!(numbering.contains(definition), "{numbering}");
+        }
+        assert!(numbering.rfind("<w:abstractNum ") < numbering.find("<w:num "));
+        // Saving again adds no second definition.
+        let mut again = read(&saved, "t").unwrap().0;
+        again.blocks.push(block("p", vec![run("text")]));
+        let mut third = block("p", vec![run("third")]);
+        third.list = list("number", 0);
+        again.blocks.push(third);
+        let (twice, _) = write(&again, Some(&saved)).unwrap();
+        assert_eq!(
+            part(&twice, "word/numbering.xml")
+                .matches("56490002")
+                .count(),
+            1
+        );
+        assert_eq!(read(&twice, "t").unwrap().0.blocks, again.blocks);
+    }
+
+    #[test]
+    fn a_file_without_lists_gets_what_they_need() {
+        let file = word_file();
+        let (mut doc, _) = read(&file, "t").unwrap();
+        doc.blocks[3].list = list("bullet", 0);
+        doc.blocks[1].runs[0].link = Some("http://localhost/a".into());
+        doc.blocks[0].indent = Some(1);
+        doc.blocks[0].line = Some(2.0);
+        let (saved, _) = write(&doc, Some(&file)).unwrap();
+        for name in ["word/numbering.xml", "word/_rels/document.xml.rels"] {
+            parse_xml(&part(&saved, name)).unwrap();
+        }
+        assert!(part(&saved, "word/styles.xml").contains(r#"w:styleId="Hyperlink""#));
+        assert!(part(&saved, "word/document.xml").contains("xmlns:r="));
+        assert_eq!(read(&saved, "t").unwrap().0.blocks, doc.blocks);
+    }
+
+    #[test]
+    fn a_document_from_before_removes_nothing_from_its_file() {
+        let file = listed_file();
+        let (mut doc, _) = read(&file, "t").unwrap();
+        let was = doc.blocks.clone();
+        doc.fields = 0;
+        for block in &mut doc.blocks {
+            (block.list, block.indent, block.line) = (None, None, None);
+            for run in &mut block.runs {
+                (run.s, run.link) = (false, None);
+            }
+        }
+        for i in [0, 1, 3, 6] {
+            doc.blocks[i].runs.push(run(" x"));
+        }
+        // Split an item.
+        doc.blocks[2].runs = vec![run("sec")];
+        doc.blocks.insert(3, block("p", vec![run("ond")]));
+        let (saved, _) = write(&doc, Some(&file)).unwrap();
+        let (back, _) = read(&saved, "t").unwrap();
+        let lists =
+            |blocks: &[Block]| -> Vec<_> { blocks.iter().map(|b| b.list.clone()).collect() };
+        let mut expected = lists(&was);
+        expected.insert(3, list("number", 0));
+        assert_eq!(lists(&back.blocks), expected);
+        let xml = part(&saved, "word/document.xml");
+        assert!(
+            xml.contains("<w:dstrike/>") && xml.contains("rId7"),
+            "{xml}"
+        );
+    }
+
+    #[test]
+    fn circles_and_floods_of_definitions_end() {
+        let style = |id: &str, based: &str| {
+            format!(
+                r#"<w:style w:type="paragraph" w:styleId="{id}"><w:basedOn w:val="{based}"/></w:style>"#
+            )
+        };
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W}">{}{}<w:style w:type="numbering" w:styleId="S"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>"#,
+            style("A", "B"),
+            style("B", "A")
+        );
+        let definitions: String = (0..20_000)
+            .map(|n| format!(r#"<w:abstractNum w:abstractNumId="{n}"><w:numStyleLink w:val="S"/></w:abstractNum><w:num w:numId="{n}"><w:abstractNumId w:val="{n}"/></w:num>"#))
+            .collect();
+        let numbering = format!(r#"<w:numbering xmlns:w="{W}">{definitions}</w:numbering>"#);
+        let body = r#"<w:p><w:pPr><w:pStyle w:val="A"/><w:numPr><w:ilvl w:val="4000000000"/><w:numId w:val="1"/></w:numPr><w:ind w:left="99999999999"/></w:pPr></w:p>"#;
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#);
+        let file = zipped(&[
+            ("word/document.xml", document),
+            ("word/styles.xml", styles),
+            ("word/numbering.xml", numbering),
+        ]);
+        let (doc, _) = read(&file, "t").unwrap();
+        assert_eq!(doc.blocks[0].list, None);
+
+        // An address that every one of many stretches would copy.
+        let target = format!("http://localhost/a/{}", "a".repeat(2000));
+        let runs = "<w:r><w:t>a</w:t></w:r>".repeat(10_000);
+        let document = format!(
+            r#"<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body><w:p><w:hyperlink r:id="x">{runs}</w:hyperlink></w:p></w:body></w:document>"#
+        );
+        let rels = rels_xml(&format!(
+            r#"<Relationship Id="x" Type="{R}/hyperlink" Target="{target}" TargetMode="External"/>"#
+        ));
+        let file = zipped(&[
+            ("word/document.xml", document),
+            ("word/_rels/document.xml.rels", rels),
+        ]);
+        let error = read(&file, "t").unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error}");
     }
 }

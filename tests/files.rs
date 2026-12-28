@@ -236,6 +236,40 @@ fn a_word_file_with_footnotes_survives_many_saves() {
     );
 }
 
+/// The sample was written by LibreOffice.
+#[cfg(target_os = "linux")]
+#[test]
+fn lists_and_links_stay_when_one_sentence_changes() {
+    let server = start();
+    let file = server.data().join("lists.docx");
+    let sample = fs::read(Path::new(SAMPLES).join("lists.docx")).unwrap();
+    fs::write(&file, &sample).unwrap();
+    let mut doc = open(&server, &file);
+    assert_eq!(
+        doc["blocks"][4]["list"],
+        json!({ "kind": "bullet", "level": 1 })
+    );
+    assert_eq!(
+        doc["blocks"][1]["runs"][1]["link"],
+        "https://example.org/guide"
+    );
+    type_after(&mut doc, "Walk in", " quietly");
+    put(&server, &doc);
+    ok(save(&server, &doc));
+    let written = fs::read(&file).unwrap();
+    for name in ["word/numbering.xml", "word/_rels/document.xml.rels"] {
+        assert_eq!(part(&written, name), part(&sample, name), "{name}");
+    }
+    let before = part(&sample, "word/document.xml");
+    let after = part(&written, "word/document.xml");
+    let changed = before
+        .split("</w:p>")
+        .zip(after.split("</w:p>"))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(changed, 1, "{after}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn what_another_program_wrote_is_taken_over() {

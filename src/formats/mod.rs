@@ -4,11 +4,15 @@
 
 mod convert;
 pub mod docx;
+mod layout;
 mod looks;
 mod markdown;
+mod numbering;
+mod package;
 mod text;
+mod upgrade;
 
-use crate::doc::{Doc, Mode};
+use crate::doc::{Doc, Mode, FIELDS};
 use anyhow::{bail, Result};
 
 /// A file turned into a document, and what the user should know about it.
@@ -54,6 +58,17 @@ pub const FORMATS: &[Format] = &[
     convert::HTML,
 ];
 
+/// Brings a document stored by an older version up to date: the formatting that
+/// version could not show is taken from the document's file.
+pub fn upgrade(doc: &mut Doc, format: &Format, original: &[u8]) -> Result<()> {
+    if doc.mode == Mode::Rich {
+        let file = (format.open)(original, &doc.title)?.doc;
+        upgrade::carry(&mut doc.blocks, &file.blocks);
+    }
+    doc.fields = FIELDS;
+    Ok(())
+}
+
 pub fn by_id(id: &str) -> Option<&'static Format> {
     FORMATS.iter().find(|f| f.id == id)
 }
@@ -85,7 +100,7 @@ pub fn for_file(name: &str) -> Result<&'static Format> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::{Block, Run};
+    use crate::doc::{Block, List, Run};
 
     fn block(style: &str, runs: &[(&str, bool, bool)]) -> Block {
         let run = |&(text, b, i): &(&str, bool, bool)| Run {
@@ -96,8 +111,8 @@ mod tests {
         };
         Block {
             style: style.into(),
-            align: None,
             runs: runs.iter().map(run).collect(),
+            ..Block::default()
         }
     }
 
@@ -197,6 +212,177 @@ mod tests {
 
         let garbage = [0u8, 159, 146, 150, 0, 1, 2, 3, 255, 0, 7];
         assert!((format.open)(&garbage, "t").is_err(), "{id}: garbage");
+    }
+
+    /// Every kind of the newer formatting.
+    fn formatted() -> Doc {
+        let run = |text: &str| Run {
+            text: text.into(),
+            ..Run::default()
+        };
+        let plain = |runs| Block {
+            style: "p".into(),
+            runs,
+            ..Block::default()
+        };
+        let item = |kind: &str, level, text: &str| Block {
+            list: Some(List {
+                kind: kind.into(),
+                level,
+            }),
+            ..plain(vec![run(text)])
+        };
+        let marked = vec![
+            run("a "),
+            Run {
+                s: true,
+                ..run("struck")
+            },
+            run(" H"),
+            Run {
+                v: Some("sub".into()),
+                ..run("2")
+            },
+            run(" x"),
+            Run {
+                v: Some("sup".into()),
+                ..run("3")
+            },
+            run(" "),
+            Run {
+                link: Some("http://localhost/a/c".into()),
+                ..run("link")
+            },
+        ];
+        Doc {
+            title: "t".into(),
+            fields: FIELDS,
+            blocks: vec![
+                plain(marked),
+                item("bullet", 0, "one"),
+                item("bullet", 1, "two"),
+                item("number", 0, "three"),
+                item("number", 1, "four"),
+                item("number", 0, "five"),
+                plain(vec![run("plain")]),
+                item("number", 0, "again"),
+                Block {
+                    indent: Some(2),
+                    ..plain(vec![run("indented")])
+                },
+                Block {
+                    line: Some(2.0),
+                    ..plain(vec![run("double")])
+                },
+            ],
+            ..Doc::default()
+        }
+    }
+
+    /// Lists, indents, double spacing and the marks of each character.
+    fn layout(doc: &Doc) -> Vec<String> {
+        doc.blocks
+            .iter()
+            .map(|b| {
+                let chars: String = b
+                    .runs
+                    .iter()
+                    .flat_map(|r| {
+                        let marks = format!(
+                            "{}{}{}",
+                            if r.s { "s" } else { "" },
+                            r.v.as_deref().unwrap_or(""),
+                            r.link.as_deref().unwrap_or("")
+                        );
+                        r.text.chars().map(move |c| format!("{c}{marks} "))
+                    })
+                    .collect();
+                let double = b.line.filter(|&l| l > 1.9);
+                format!("{:?} {:?} {double:?} {chars}", b.list, b.indent)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn newer_formatting_survives_every_rich_format() {
+        std::thread::scope(|threads| {
+            for format in FORMATS.iter().filter(|f| f.mode == Mode::Rich) {
+                threads.spawn(move || {
+                    if let Err(why) = (format.available)() {
+                        eprintln!("SKIPPED {}: {why}", format.id);
+                        return;
+                    }
+                    // What textutil carries of this is not known.
+                    if cfg!(target_os = "macos") && format.id != "docx" {
+                        return;
+                    }
+                    let doc = formatted();
+                    let saved = (format.save)(&doc, None).unwrap();
+                    let back = (format.open)(&saved.bytes, "t").unwrap().doc;
+                    assert_eq!(layout(&back), layout(&doc), "{}", format.id);
+                    let again = (format.save)(&back, Some(&saved.bytes)).unwrap();
+                    let third = (format.open)(&again.bytes, "t").unwrap().doc;
+                    assert_eq!(layout(&third), layout(&doc), "{} saved twice", format.id);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn plain_text_keeps_list_marks_and_addresses() {
+        let saved = (text::PLAIN.save)(&formatted(), None).unwrap();
+        assert_eq!(
+            String::from_utf8(saved.bytes).unwrap(),
+            "a struck H2 x3 link (http://localhost/a/c)\n- one\n    - two\n1. three\n    1. four\n2. five\nplain\n1. again\nindented\ndouble\n"
+        );
+    }
+
+    #[test]
+    fn markdown_keeps_lists_links_and_marks() {
+        let doc = formatted();
+        let saved = (markdown::FORMAT.save)(&doc, None).unwrap();
+        let text = String::from_utf8(saved.bytes.clone()).unwrap();
+        assert!(
+            text.starts_with("a ~~struck~~ H<sub>2</sub> x<sup>3</sup> [link](http://localhost/a/c)\n\n- one\n    - two\n1. three\n    1. four\n2. five\n\nplain\n\n1. again\n"),
+            "{text}"
+        );
+        let opened = (markdown::FORMAT.open)(&saved.bytes, "t").unwrap().doc;
+        let back = markdown::as_rich(&opened);
+        let without_layout = |d: &Doc| {
+            let mut d = d.clone();
+            d.blocks
+                .iter_mut()
+                .for_each(|b| (b.indent, b.line) = (None, None));
+            layout(&d)
+        };
+        assert_eq!(without_layout(&back), without_layout(&doc));
+    }
+
+    #[test]
+    fn an_older_document_gets_what_its_file_has() {
+        let doc = formatted();
+        let word = (docx::FORMAT.save)(&doc, None).unwrap().bytes;
+        // As an older version stored it, then one paragraph changed.
+        let mut old = doc.clone();
+        old.fields = 0;
+        for block in &mut old.blocks {
+            (block.list, block.indent, block.line) = (None, None, None);
+            for run in &mut block.runs {
+                (run.s, run.v, run.link) = (false, None, None);
+            }
+        }
+        old.blocks[0].runs = vec![Run {
+            text: "a struck H2 x3 new link".into(),
+            b: true,
+            ..Run::default()
+        }];
+        upgrade(&mut old, &docx::FORMAT, &word).unwrap();
+        assert_eq!(old.fields, FIELDS);
+        assert_eq!(layout(&old)[1..], layout(&doc)[1..]);
+        let first = &old.blocks[0].runs;
+        assert!(first.iter().all(|r| r.b));
+        assert!(first.iter().any(|r| r.text == "struck" && r.s));
+        assert!(first.iter().any(|r| r.text == "link" && r.link.is_some()));
     }
 
     #[test]
