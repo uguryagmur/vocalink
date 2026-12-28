@@ -4,6 +4,7 @@
 
 mod convert;
 pub mod docx;
+mod looks;
 mod markdown;
 mod text;
 

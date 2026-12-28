@@ -119,7 +119,7 @@ jobs:
         continue-on-error: true
         run: |
           curl -s -m 200 -b "$COOKIE" -H 'x-vocalink: 1' --data-binary @hello.wav \
-            "localhost:8740/api/transcribe?doc=$DOC&engine=apple&lang=en" | tee apple.json
+            "localhost:8740/api/transcribe?doc=$DOC&engine=apple&lang=en&once=1" | tee apple.json
           echo
           if ! grep -qi 'brown fox' apple.json; then
             echo "::warning title=Apple dictation did not work::$(head -c 300 apple.json)"

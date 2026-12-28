@@ -22,6 +22,7 @@ No test downloads anything or contacts the internet.
 | `tests/ui/run.py` | the page in a browser with the real server; models and voice are faked |
 | `tests/ui/editor.py` | the editor alone; `editor.py speed` measures it and runs alone |
 | `tests/ui/voice.py` | every action by voice, dictation, reading, with the real editor and faked models. `--write-tools` rewrites `experiments/assistant/tools.json` from `ui/js/actions.js` |
+| `tests/ui/joined.py` | the real page with the real voice modules, only the models faked: closing while words are on their way, cards, the network question |
 | `tests/e2e/run.py` | nothing faked but the microphone: dictation, a spoken instruction done and undone, a story sentence that only sounds like one, Word round trip, deleting a model, the content policy |
 | `tests/site/run.py` | the website: loads nothing from outside, works without JavaScript, suggests the same models as the program |
 | `tests/security.rs`, `tests/security/` | nothing can leave the computer (below) |
@@ -46,5 +47,5 @@ assistant of the catalog is in the models folder.
 
 On a Mac the watcher, loopback and strace tests do not exist; the Mac build
 checks the probes and the running program's sockets with `lsof`
-(`.github/workflows/mac.yml`). Apple's dictation may ask macOS to fetch Apple's
-language data; macOS does that itself, outside this program's sandbox.
+(`.github/workflows/mac.yml`). Apple's language data is fetched by macOS
+itself, outside this program's sandbox, and only after the user agreed.

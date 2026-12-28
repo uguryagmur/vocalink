@@ -241,6 +241,13 @@ def test_no_to_the_network(open_page):
     p.button("Not now")
     p.js("job")
     equal("not asked: the words are written", p.texts(), ["One. Two. Delete the end."])
+    p.js("() => void (window.job = app.assistant.handle({docId: app.docs.current.id, lang: 'en', text: 'VocalInk, tidy up.', raw: 'VocalInk, tidy up'}))")
+    asks(p, "words.example")
+    p.button("Not now")
+    p.js("job")
+    equal("surely an instruction: not written unasked", p.texts(), ["One. Two. Delete the end."])
+    press(p, "Write it instead")
+    p.wait("app.editor.blocks()[0].runs[0].text.includes('idy up')")
 
     p.js("app.prefs.set('engine', 'cloud')")
     refuse = lambda r: r.fulfill(**OFFLINE)

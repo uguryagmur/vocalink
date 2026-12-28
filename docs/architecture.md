@@ -185,7 +185,7 @@ app.on(event, fn); app.emit(event, detail);   // "document" (another is shown), 
 // "dictation": {state: "idle" | "listening" | "thinking", level: 0..1, heard}; level comes often while
 // listening, heard is the last passage. "reading": {on, paused}. Fields without news are left out.
 
-app.message(text, { kind, actions: [{ label, run }], sticky })   // toast; kind: "info" | "done" | "error"; returns { close() }
+app.message(text, { kind, actions: [{ label, run, keep }], sticky })   // toast; `keep`: it stays after the button; kind: "info" | "done" | "error"; returns { close() }
 app.ask({ title, text, buttons: [{ label, value, kind }], input })   // -> value (or {value, input}), null when dismissed
 app.allowNetwork(host, why)      // -> "once" | "always" | null; says that the service sees the IP address
 app.withNetwork(host, why, fn)   // fn(once); on the error "offline" asks, then runs fn again
@@ -199,8 +199,11 @@ app.docs.setTitle(id, title); app.docs.change({ font, size, page, landscape, lan
 
 app.dictation.on; app.dictation.start(); app.dictation.stop(); app.dictation.toggle();
 app.reading.on; app.reading.start(scopeOrRanges); app.reading.pause(); app.reading.skip(by); app.reading.stop();
+app.dictation.pending(id, except); app.dictation.finished(id);   // passages of a document on their way; wait for them
 app.assistant.model              // a model id, "cloud", or "" when there is none
 app.assistant.write(instruction, text)   // -> new text
+await app.quietVoice(id, own)    // stops listening and waits until the words of document `id` (or all) are written;
+                                 // false: the user stays. `own` is the passage that asks for it, which is not waited for
 app.show(panel)                  // "palette", "find", "settings", "settings/models", "library", "versions", "shortcuts", "setup"
 app.run(id, args)                // runs an action, shows what it says, or its error
 ```
@@ -237,6 +240,7 @@ action({
   voice: { description: "...", parameters: { /* JSON schema */ } },  // optional: the assistant may use it
   when: (app) => true,                // optional: available now?
   variants: [{ title, keys, args }],  // optional: more keys, each running it with arguments
+  on: "text",                         // or "document": what the voice's Undo has to check
   confirm: (app, args) => "Close it?",   // optional: asked first when it comes from the voice; "" for no question
   revert: (app, args) => () => {},    // optional: how the voice takes back what is no change of the text
   run: async (app, args) => "Removed 3 sentences",   // says what happened; throws a message for the user

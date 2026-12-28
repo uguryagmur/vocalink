@@ -266,6 +266,8 @@ export function createAssistant(app) {
     }
     // Not allowed to ask: the words are not lost for that.
     if (!reply) {
+      // What was surely an instruction is only written when the user says so.
+      if (forced) return show(passage, words, "Not done, because nothing was sent to the assistant.");
       app.message("Nothing was sent to the assistant, so this was written as dictation.");
       return writeInto(docId, text);
     }

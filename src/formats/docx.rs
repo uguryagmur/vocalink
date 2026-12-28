@@ -6,7 +6,7 @@
 //! it is carried over, untouched paragraphs byte for byte, and only the text
 //! she changed is rewritten. The imported file itself is never modified.
 
-use super::{markdown::as_rich, Format, Opened, Saved};
+use super::{looks::SCALES, markdown::as_rich, Format, Opened, Saved};
 use crate::doc::{page_twips, Block, Doc, Mode, Run, Settings};
 use anyhow::{Context, Result};
 use roxmltree::Node;
@@ -334,12 +334,13 @@ fn page_size_xml(s: &Settings) -> String {
 
 /// Sizes are relative to normal text, matching the editor's stylesheet.
 fn heading_style(kind: &str, s: &Settings) -> String {
-    let (id, name, level, scale, center) = match kind {
-        "title" => ("Title", "Title", None, 2.2, true),
-        "h1" => ("Heading1", "heading 1", Some(0), 1.7, false),
-        "h2" => ("Heading2", "heading 2", Some(1), 1.4, false),
-        _ => ("Heading3", "heading 3", Some(2), 1.15, false),
+    let (id, name, level, center) = match kind {
+        "title" => ("Title", "Title", None, true),
+        "h1" => ("Heading1", "heading 1", Some(0), false),
+        "h2" => ("Heading2", "heading 2", Some(1), false),
+        _ => ("Heading3", "heading 3", Some(2), false),
     };
+    let scale = SCALES.iter().find(|s| s.0 == kind).map_or(1.0, |s| s.1);
     let size = (s.size * scale * 2.0).round() as u32;
     let outline = level.map_or(String::new(), |l| format!(r#"<w:outlineLvl w:val="{l}"/>"#));
     let jc = if center {

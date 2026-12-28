@@ -178,6 +178,8 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - ggml's Metal backend can crash at exit; workers free the model, then `_exit`.
 - macOS menus take ⌘Z before the page sees it: undo is wired in `window.rs`.
 - Cookies are shared between ports of localhost; ours has the port in its name.
+- `textutil` on a Mac drops named styles: `formats/looks.rs` writes headings by
+  their look and recognises them again.
 - The app's window has no `confirm()`, `prompt()` or `alert()`: use `app.ask`.
 - A Mac does not report the release of a key pressed together with ⌘.
 - The speech engine is built for the processor of the build machine by default. For

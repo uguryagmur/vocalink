@@ -3,7 +3,7 @@
 //! with it; elsewhere LibreOffice. Both work offline, on a private copy, with a
 //! time limit.
 
-use super::{docx, markdown, Format, Opened, Saved};
+use super::{docx, looks, markdown, Format, Opened, Saved};
 use crate::{doc::Doc, doc::Mode, store::now_ms, worker};
 use anyhow::{bail, Context, Result};
 use std::{
@@ -38,6 +38,8 @@ pub const RTF: Format = converted!("rtf", "Rich Text", &["rtf"]);
 pub const HTML: Format = converted!("html", "Web page", &["html", "htm"]);
 
 const TEXTUTIL: &str = "/usr/bin/textutil";
+/// textutil knows no named styles, so headings would come back as normal text.
+const DROPS_STYLES: bool = cfg!(target_os = "macos");
 
 fn soffice() -> Option<PathBuf> {
     worker::program("soffice").or_else(|| worker::program("libreoffice"))
@@ -74,7 +76,10 @@ fn open(format: &str, bytes: &[u8], title: &str) -> Result<Opened> {
     if !looks_right(format, bytes) {
         bail!("this file is damaged or is not what its name says");
     }
-    let (doc, notes) = docx::read(&convert(bytes, format, "docx")?, title)?;
+    let (mut doc, notes) = docx::read(&convert(bytes, format, "docx")?, title)?;
+    if DROPS_STYLES {
+        doc = looks::recognised(doc);
+    }
     Ok(Opened { doc, notes })
 }
 
@@ -84,7 +89,11 @@ fn save(format: &str, name: &str, doc: &Doc, original: Option<&[u8]>) -> Result<
         .filter(|bytes| !bytes.is_empty())
         .map(|bytes| convert(bytes, format, "docx"))
         .transpose()?;
-    let (word, mut notes) = docx::write(&markdown::as_rich(doc), base.as_deref())?;
+    let mut doc = markdown::as_rich(doc).into_owned();
+    if DROPS_STYLES {
+        doc = looks::spelled_out(doc);
+    }
+    let (word, mut notes) = docx::write(&doc, base.as_deref())?;
     notes.push(format!(
         "saved as {name}: some layout, footnotes or pictures may be lost"
     ));

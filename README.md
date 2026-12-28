@@ -65,9 +65,9 @@ Where the app's word is not enough:
 
 - **Apple dictation and the Mac's voices** are Apple's. VocalInk starts them
   without network access, but macOS may do the actual listening and speaking in
-  its own system services, which the app cannot fence in. Apple dictation may
-  also have macOS fetch Apple's language data the first time. If that matters,
-  dictate with a local model.
+  its own system services, which the app cannot fence in. Apple's language data
+  is fetched only after VocalInk has asked you. If that matters, dictate with a
+  local model.
 
 After the models are downloaded you can prove it: turn Wi-Fi off and everything
 still works. A free firewall such as [LuLu](https://objective-see.org/products/lulu.html)
