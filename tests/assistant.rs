@@ -1,0 +1,216 @@
+//! The assistant's two routes, with a shell script in the place of the model
+//! program, and the real program with a real model when one is there.
+
+mod common;
+
+use common::{send, Temp, BIN};
+use serde_json::{json, Value};
+use std::{path::Path, sync::Arc};
+use vocalink::{assistant::Assistant, models, web};
+
+const TOOLS: &str = include_str!("../experiments/assistant/tools.json");
+const MODEL: &str = "qwen3.5-4b";
+
+fn tools() -> Value {
+    serde_json::from_str(TOOLS).unwrap()
+}
+
+/// The server, with `script` as the model file: the "program" that loads it is
+/// the shell.
+#[cfg(unix)]
+struct Server {
+    port: u16,
+    _runtime: tokio::runtime::Runtime,
+    dir: Temp,
+}
+
+#[cfg(unix)]
+impl Server {
+    fn start(script: &str) -> Server {
+        let dir = Temp::new();
+        let spec = models::spec(MODEL).unwrap();
+        let models = models::Models::new(dir.0.join("models"));
+        let file = models.path(spec);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // A file of the right size counts as downloaded.
+        std::fs::write(&file, script).unwrap();
+        let handle = std::fs::File::options().write(true).open(&file).unwrap();
+        handle.set_len(spec.files[0].bytes).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = Arc::new(web::App {
+            store: vocalink::store::Store::open(&dir.0).unwrap(),
+            models,
+            stt: vocalink::worker::Stt::start(dir.0.join("models")),
+            assistant: Assistant::new(Some("/bin/sh".into())),
+            settings: vocalink::settings::Settings::open(&dir.0),
+            net: vocalink::net::Net::new(false),
+            dialogs: Box::new(vocalink::dialogs::None),
+            port,
+            exports: dir.0.clone(),
+            token: "secret".into(),
+            quit: Default::default(),
+        });
+        runtime.spawn(async move { axum::serve(listener, web::router(app)).await });
+        Server {
+            port,
+            _runtime: runtime,
+            dir,
+        }
+    }
+
+    fn post(&self, path: &str, body: &Value) -> (u16, Value) {
+        let host = format!("Host: localhost:{}", self.port);
+        let cookie = format!("Cookie: vocalink-{}=secret", self.port);
+        let headers = [
+            host.as_str(),
+            cookie.as_str(),
+            "x-vocalink: 1",
+            "Content-Type: application/json",
+        ];
+        let reply = send(
+            self.port,
+            "POST",
+            path,
+            &headers,
+            body.to_string().as_bytes(),
+        );
+        (reply.status, reply.json())
+    }
+
+    fn heard(&self, utterance: &str, model: &str) -> (u16, Value) {
+        let body = json!({ "utterance": utterance, "lang": "en", "model": model,
+            "tools": tools(), "context": { "before": "b".repeat(5000), "secret": "x" } });
+        self.post("/api/assistant", &body)
+    }
+
+    /// What the program was asked.
+    fn asked(&self) -> String {
+        std::fs::read_to_string(self.dir.0.join("asked")).unwrap_or_default()
+    }
+}
+
+/// Answers each question with the next of `answers`, and remembers it.
+#[cfg(unix)]
+fn script(answers: &[&str]) -> String {
+    let mut out = String::from("echo '{\"ready\":true}'\nasked=\"$(dirname \"$0\")/../asked\"\n");
+    for answer in answers {
+        out += &format!(
+            "read -r line || exit 0\nprintf '%s\\n' \"$line\" >> \"$asked\"\necho '{answer}'\n"
+        );
+    }
+    out + "read -r line\nexit 0\n"
+}
+
+#[test]
+#[cfg(unix)]
+fn only_calls_that_fit_the_tools_reach_the_page() {
+    let server = Server::start(&script(&[
+        r#"{"calls":[{"tool":"shell","args":{}},{"tool":"save","args":{}}]}"#,
+        r#"{"calls":[]}"#,
+    ]));
+    let (status, reply) = server.heard("Save.", MODEL);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["calls"], json!([{ "tool": "save", "args": {} }]));
+    assert!(reply["warning"].is_string(), "{reply}");
+    let (_, reply) = server.heard("He saved her.", MODEL);
+    assert_eq!(reply, json!({ "calls": [], "warning": null }));
+    // Only the contract's fields, cut to size, go to the program.
+    let asked = server.asked();
+    assert!(asked.contains(&"b".repeat(600)) && !asked.contains(&"b".repeat(601)));
+    assert!(!asked.contains("secret"), "{asked}");
+    // A long passage is dictation without asking.
+    let (_, reply) = server.heard(&"word ".repeat(500), MODEL);
+    assert_eq!(reply["calls"], json!([]));
+    assert_eq!(server.asked().lines().count(), 2);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_dead_helper_leaves_the_words_to_be_written() {
+    let server = Server::start("echo '{\"ready\":true}'\nexit 0\n");
+    let (status, reply) = server.heard("Delete the last sentence.", MODEL);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["calls"], json!([]));
+    let warning = reply["warning"].as_str().unwrap();
+    assert!(warning.contains("did not work"), "{warning}");
+}
+
+#[test]
+#[cfg(unix)]
+fn writing_and_what_it_refuses() {
+    let server = Server::start(&script(&[r#"{"text":"Shorter."}"#, r#"{"text":"  "}"#]));
+    let write = |instruction: &str, text: &str, model: &str| {
+        let body =
+            json!({ "instruction": instruction, "text": text, "lang": "en", "model": model });
+        server.post("/api/assistant/write", &body)
+    };
+    assert_eq!(
+        write("shorter", "A long one.", MODEL),
+        (200, json!({ "text": "Shorter." }))
+    );
+    // An empty answer must not replace the passage.
+    for (instruction, text, model) in [
+        ("shorter", "A long one.", MODEL),
+        ("", "x", MODEL),
+        ("shorter", &"x".repeat(6001), MODEL),
+        ("shorter", "x", "whisper-large-v3"),
+        ("shorter", "x", "qwen3.5-9b"),
+    ] {
+        let (status, reply) = write(instruction, text, model);
+        assert_eq!(status, 400, "{reply}");
+        assert!(reply["error"].is_string());
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn the_cloud_is_not_asked_without_leave() {
+    let server = Server::start("exit 0\n");
+    let (status, reply) = server.heard("Save.", "cloud");
+    // With cloud services built the refusal is "offline"; without them they
+    // say that they are missing, and the words stay.
+    match status {
+        403 => assert_eq!(reply["code"], "offline"),
+        _ => assert_eq!(reply["calls"], json!([]), "{reply}"),
+    }
+}
+
+#[test]
+fn a_real_model_tells_an_instruction_from_the_story() {
+    let spec = models::spec(MODEL).unwrap();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("data/models")
+        .join(spec.files[0].name());
+    let program = Path::new(BIN).with_file_name("vocalink-assistant");
+    if !model.is_file() || !program.is_file() {
+        eprintln!("SKIPPED the assistant with a real model: none in data/models, or not built");
+        return;
+    }
+    let assistant = Assistant::new(Some(program));
+    let decide = |utterance| {
+        assistant
+            .decide(&model, "en", utterance, &tools(), &json!({}))
+            .unwrap()
+    };
+    let calls = decide("Remove the last three sentences.");
+    assert_eq!(calls[0]["tool"], "delete", "{calls}");
+    assert_eq!(calls[0]["args"]["target"]["count"], 3, "{calls}");
+    assert_eq!(
+        decide("Remove the last three sentences, said the editor."),
+        json!([])
+    );
+    let text = assistant
+        .write(
+            &model,
+            "en",
+            "replace the word cat with the word dog",
+            "The cat slept.",
+            &json!({}),
+        )
+        .unwrap();
+    assert!(text.contains("dog"), "{text}");
+}

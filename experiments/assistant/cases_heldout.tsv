@@ -1,0 +1,97 @@
+# HELD OUT: written before the prompt. Never used to choose anything.
+# lang <TAB> heard <TAB> wanted ("-" = dictation). Notation: see run.py.
+en	Get rid of the last two paragraphs.	delete target=paragraph:last/final:2
+en	Erase the next sentence.	delete target=sentence:next
+en	okay um now please take out the last sentence	delete target=sentence:last
+en	Scratch that.	delete target=dictated:last/current || undo
+en	Change Margaret to Margot everywhere.	replace find=Margaret with=Margot
+en	Rewrite the last paragraph so it sounds more tense.	rewrite target=paragraph:last/current instruction=*
+en	Could you translate this paragraph into German?	rewrite target=paragraph:current instruction=*
+en	Write me a short opening line about a lighthouse in winter.	compose instruction=*
+en	Put the last sentence in italics.	format target=sentence:last mark=italic
+en	Make this line a heading.	style target=line:current style=heading1/heading2/heading3
+en	Center the first paragraph.	align target=paragraph:first to=center
+en	Move this paragraph to the very end.	move target=paragraph:current to=end
+en	Can you select the next three words	select target=word:next:3
+en	Take me to the beginning of the document.	go_to target=document:all/current/first edge=before || go_to target=paragraph:first edge=before || go_to target=paragraph:first
+en	Undo the last three changes.	undo count=3
+en	Read the last paragraph back to me.	read_aloud target=paragraph:last/current
+en	How many words have I written so far?	count_words target=document:all || count_words
+en	Open the document called travel notes.	open_document name="travel notes"
+en	Delete the sentence about the dog and save.	delete target=sentence:*:1:dog; save
+en	Remove the last three words, no, make that four.	delete target=word:last:4
+en	Remove the last three sentences, said the editor.	-
+en	Delete everything, she whispered.	-
+en	I told him to stop reading.	-
+en	Make it bold? No.	-
+en	He asked me to close the document and go to bed.	-
+en	Undo what you did to my sister, he shouted.	-
+en	Save yourself, the captain cried, and she ran.	-
+en	The first paragraph of his will mentioned the cat.	-
+en	Nobody could erase the last three years from her memory.	-
+en	Stop. Please stop. I can't listen anymore.	-
+en	Read me the last page, grandpa, she begged.	-
+en	How many words does a man need to say goodbye?	-
+en	The sergeant told us to move the last truck to the end of the line.	-
+en	"Change the name on the door," Margaret said.	-
+en	Open the window and let some air in.	-
+en	We had to rewrite the whole contract before Friday.	-
+en	Select the ripest tomatoes and cut them in half.	-
+en	Go back to the beginning, the old man said, and tell it properly this time.	-
+en	Title or no title, he was still the same fool.	-
+en	Write to me, she said at the station.	-
+tr	Son iki cümleyi sil.	delete target=sentence:last/final:2
+tr	tamam şimdi lütfen son paragrafı kaldır	delete target=paragraph:last/final
+tr	Her yerde Ahmet'i Mehmet yap.	replace find=Ahmet with=Mehmet
+tr	Bu paragrafı daha resmi bir dille yeniden yaz.	rewrite target=paragraph:current instruction=*
+tr	Sonbahar hakkında kısa bir giriş yazar mısın?	compose instruction=*
+tr	Son cümleyi kalın yap.	format target=sentence:last mark=bold
+tr	İlk paragrafı ortala.	align target=paragraph:first to=center
+tr	Son yaptığını geri al.	undo
+tr	Son paragrafı bana oku.	read_aloud target=paragraph:last/current
+tr	Okumayı durdur.	stop_reading
+tr	Belgeyi kaydet.	save
+tr	Yeni bir belge aç.	new_document
+tr	Kaç kelime yazdım?	count_words target=document:all || count_words
+tr	Her şeyi sil, diye fısıldadı kadın.	-
+tr	Ona okumayı bırakmasını söyledim.	-
+tr	Kapıyı aç, dedi annesi.	-
+tr	Son üç yılı hafızasından silemiyordu.	-
+tr	Dükkanı kapatıp eve döndük.	-
+tr	Yeni bir sayfa açmanın zamanı gelmişti.	-
+tr	Beni kurtar, diye bağırdı adam.	-
+tr	Kalın bir kitap okuyordu.	-
+tr	Kaç kelime gerekir bir vedaya?	-
+tr	Geri al o sözünü, dedi öfkeyle.	-
+tr	Mektubu baştan yazmak zorunda kaldı.	-
+tr	Dur artık, daha fazla dinleyemem.	-
+de	Lösche die letzten zwei Sätze.	delete target=sentence:last/final:2
+de	Mach den ersten Absatz fett.	format target=paragraph:first mark=bold
+de	Lies mir den letzten Absatz vor.	read_aloud target=paragraph:last/current
+de	Formuliere diesen Satz höflicher.	rewrite target=sentence:current instruction=*
+de	Bitte speichern.	save
+de	Lösch alles, flüsterte sie.	-
+de	Er bat mich, das Fenster zu öffnen.	-
+de	Wir mussten den ganzen Vertrag neu schreiben.	-
+de	Hör auf zu lesen, sagte die Mutter streng.	-
+de	Der letzte Absatz seines Briefes war kurz.	-
+es	Borra el último párrafo.	delete target=paragraph:last/final
+es	Deshaz eso.	undo || delete target=dictated:last/current
+es	Escribe una breve descripción de una tormenta.	compose instruction=*
+es	Pon la última frase en cursiva.	format target=sentence:last mark=italic
+es	¿Cuántas palabras tiene el documento?	count_words target=document:all || count_words
+es	Bórralo todo, susurró ella.	-
+es	Le pedí que dejara de leer.	-
+es	Guarda el secreto, le dijo su padre.	-
+es	Abrió el documento y empezó a llorar.	-
+es	Cambia tu vida antes de que sea tarde, decía el cartel.	-
+fr	Supprime la dernière phrase.	delete target=sentence:last/final
+fr	Mets le titre au centre.	align target=*:*:* to=center
+fr	Enregistre le document.	save
+fr	Réécris ce paragraphe au passé.	rewrite target=paragraph:current instruction=*
+fr	Arrête la dictée.	stop_dictating
+fr	Efface tout, murmura-t-elle.	-
+fr	Je lui ai dit d'arrêter de lire.	-
+fr	Ouvre la porte, cria son frère.	-
+fr	La dernière phrase du roman me hantait.	-
+fr	Il fallait tout recommencer depuis le début.	-

@@ -1,0 +1,851 @@
+[
+ {
+  "name": "delete",
+  "description": "Delete part of the text.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    }
+   },
+   "required": [
+    "target"
+   ]
+  }
+ },
+ {
+  "name": "replace",
+  "description": "Change a word or name into another, everywhere.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "find": {
+     "type": "string"
+    },
+    "with": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "find",
+    "with"
+   ]
+  }
+ },
+ {
+  "name": "rewrite",
+  "description": "Change existing text as told: rephrase, shorten, translate, correct.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "instruction": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "target",
+    "instruction"
+   ]
+  }
+ },
+ {
+  "name": "compose",
+  "description": "Write new text at the cursor because the user asks for it, e.g. \"write a short poem about rain\".",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "instruction": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "instruction"
+   ]
+  }
+ },
+ {
+  "name": "format",
+  "description": "Make text bold, italic, underlined, or plain again.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "mark": {
+     "enum": [
+      "bold",
+      "italic",
+      "underline",
+      "plain"
+     ]
+    }
+   },
+   "required": [
+    "target",
+    "mark"
+   ]
+  }
+ },
+ {
+  "name": "style",
+  "description": "Make a paragraph a title, a heading or normal text.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "style": {
+     "enum": [
+      "title",
+      "heading1",
+      "heading2",
+      "heading3",
+      "normal"
+     ]
+    }
+   },
+   "required": [
+    "target",
+    "style"
+   ]
+  }
+ },
+ {
+  "name": "align",
+  "description": "Align paragraphs.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "to": {
+     "enum": [
+      "left",
+      "center",
+      "right",
+      "justify"
+     ]
+    }
+   },
+   "required": [
+    "target",
+    "to"
+   ]
+  }
+ },
+ {
+  "name": "move",
+  "description": "Move text to the start or end of the document, or one place up or down.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "to": {
+     "enum": [
+      "start",
+      "end",
+      "up",
+      "down"
+     ]
+    }
+   },
+   "required": [
+    "target",
+    "to"
+   ]
+  }
+ },
+ {
+  "name": "select",
+  "description": "Select text.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    }
+   },
+   "required": [
+    "target"
+   ]
+  }
+ },
+ {
+  "name": "go_to",
+  "description": "Put the cursor before or after part of the text. The end of the document: after it.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "edge": {
+     "enum": [
+      "before",
+      "after"
+     ]
+    }
+   },
+   "required": [
+    "target"
+   ]
+  }
+ },
+ {
+  "name": "insert_text",
+  "description": "Type exactly these words, when the user says \"write the word ...\" or \"type ...\".",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ]
+  }
+ },
+ {
+  "name": "undo",
+  "description": "Undo the last changes.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "count": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "redo",
+  "description": "Redo what was undone.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "count": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "read_aloud",
+  "description": "Read part of the text to the user.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    }
+   },
+   "required": [
+    "target"
+   ]
+  }
+ },
+ {
+  "name": "stop_reading",
+  "description": "Stop reading aloud.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "stop_dictating",
+  "description": "Stop listening: the user is done dictating.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "new_document",
+  "description": "Start a new, empty document.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "open_document",
+  "description": "Open a document or file.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "save",
+  "description": "Save the document.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "close_document",
+  "description": "Close the document.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "switch_document",
+  "description": "Go to another open document, by its name, or \"next\" or \"previous\".",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ]
+  }
+ },
+ {
+  "name": "find",
+  "description": "Search the text for a word and show where it is.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ]
+  }
+ },
+ {
+  "name": "set_language",
+  "description": "Change the language the user dictates in.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "language": {
+     "enum": [
+      "en",
+      "tr"
+     ]
+    }
+   },
+   "required": [
+    "language"
+   ]
+  }
+ },
+ {
+  "name": "count_words",
+  "description": "Say how many words there are.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "answer",
+  "description": "Answer a question the user asks you about the text.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "text"
+   ]
+  }
+ }
+]
