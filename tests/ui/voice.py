@@ -17,7 +17,7 @@ from playwright.sync_api import sync_playwright
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path[:0] = [str(HERE), str(HERE / "voice")]
-from run import BINARY, check, equal, failed, start_server  # noqa: E402
+from run import BINARY, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
 from editor import block  # noqa: E402
 from harness import Page  # noqa: E402
 from sound import speech_like, wav  # noqa: E402
@@ -924,6 +924,18 @@ def test_a_noise_keeps_the_offer(open_page):
     p.close()
 
 
+def test_spoken_punctuation_alone(open_page):
+    p = open_page()
+    p.open("The night was long.")
+    p.fake.calls.append(answer(heard("new paragraph", call("new_document"))))
+    p.hear("\u2029", raw="new paragraph")
+    equal("no model is asked what its words mean", len(p.fake.calls), 1)
+    p.fake.calls.clear()
+    p.hear("The morning was cold.", raw="the morning was cold")
+    equal("the break is written", p.texts(), ["The night was long.", "The morning was cold."])
+    p.close()
+
+
 def test_every_doubt_is_offered(open_page):
     p = open_page()
     first = call("delete", target=target("word", containing="Two"))
@@ -1216,7 +1228,7 @@ def main():
                 "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
                 f"--use-file-for-fake-audio-capture={tmp / 'mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
             if write:
-                page = Page(browser, f"http://localhost:{port}/?k={key}")
+                page = Page(browser, f"{address(port)}/?k={key}")
                 TOOLS.write_text(json.dumps(page.js("actions.tools(app)"), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
                 print("wrote", TOOLS)
                 tests = []
@@ -1225,10 +1237,11 @@ def main():
                 opened = []
 
                 def open_page():
-                    opened.append(Page(browser, f"http://localhost:{port}/?k={key}"))
+                    opened.append(Page(browser, f"{address(port)}/?k={key}"))
                     return opened[-1]
 
                 try:
+                    reset_prefs(port, key)
                     test(open_page)
                 except Exception as e:
                     check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")

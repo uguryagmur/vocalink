@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from run import BINARY, SCREENS, check, equal, failed, start_server  # noqa: E402
+from run import BINARY, SCREENS, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
 
 # What the shell would give: the colours and a place that scrolls.
 PAGE = """<!doctype html><meta charset="utf-8"><title>Editor test</title>
@@ -117,7 +117,7 @@ class Page:
 
     def close(self):
         check("no script errors", not self.errors, self.errors)
-        outside = [u for u in self.requests if "localhost" not in u and not u.startswith("data:")]
+        outside = [u for u in self.requests if "127.0.0.1" not in u and not u.startswith("data:")]
         equal("nothing is loaded from outside", outside, [])
         self.context.close()
 
@@ -1193,10 +1193,11 @@ def main():
                 opened = []
 
                 def open_page():
-                    opened.append(Page(browser, f"http://localhost:{port}/?k={key}"))
+                    opened.append(Page(browser, f"{address(port)}/?k={key}"))
                     return opened[-1]
 
                 try:
+                    reset_prefs(port, key)
                     test(open_page)
                 except Exception as e:
                     check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")

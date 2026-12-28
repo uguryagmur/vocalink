@@ -55,7 +55,8 @@ fn serve(path: &str, q8: bool) -> Result<()> {
     if !std::path::Path::new(path).is_file() {
         bail!("no model file at {path}");
     }
-    let backend = LlamaBackend::builder().with_void_logging(true).init()?;
+    let mut backend = LlamaBackend::init()?;
+    backend.void_logs();
     let model = LlamaModel::load_from_file(
         &backend,
         path,

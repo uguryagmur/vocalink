@@ -438,7 +438,8 @@ export function createAssistant(app) {
     }
     const forced = instruction || woken !== null;
     // Spoken punctuation alone, and a quotation still open, are the story.
-    if (off() || !/[\p{L}\p{N}]/u.test(words) || (!forced && here && app.editor.quoteOpen())) return writeInto(docId, text);
+    const wordless = (s) => !/[\p{L}\p{N}]/u.test(s);
+    if (off() || wordless(words) || (!forced && (wordless(text) || (here && app.editor.quoteOpen())))) return writeInto(docId, text);
     const { mode } = app.docs.tabs.find((d) => d.id === docId) || {};
     const own = expand(app.settings.phrases, lang, forced ? words : text, mode);
     if (own !== null) return here ? run(passage, words, [{ tool: "insert_text", args: { text: own } }]) : writeInto(docId, own);

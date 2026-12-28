@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from run import BINARY, SCREENS, check, equal, failed, start_server  # noqa: E402
+from run import BINARY, SCREENS, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
 
 BLOCK = 'flowchart LR\n  a["Ayşe<br>the pilot"] -->|"mother of"| b["Deniz"]'
 DOC = f"# Family\n\n```mermaid\n{BLOCK}\n```\n\nThe end."
@@ -102,7 +102,7 @@ class Page:
 
     def close(self):
         check("no script errors", not self.errors, self.errors)
-        outside = [u for u in self.requests if not u.startswith(("http://localhost", "data:", "blob:"))]
+        outside = [u for u in self.requests if not u.startswith(("http://127.0.0.1", "data:", "blob:"))]
         equal("nothing is loaded from outside", outside, [])
         self.context.close()
 
@@ -325,10 +325,11 @@ def main():
                 opened = []
 
                 def open_page():
-                    opened.append(Page(browser, f"http://localhost:{port}/?k={key}"))
+                    opened.append(Page(browser, f"{address(port)}/?k={key}"))
                     return opened[-1]
 
                 try:
+                    reset_prefs(port, key)
                     test(open_page)
                 except Exception as e:
                     check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")

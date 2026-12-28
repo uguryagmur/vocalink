@@ -1376,8 +1376,8 @@ def test_settings_models(open_page):
 def test_model_advice(open_page):
     p = open_page()
     why = "Understands long instructions better than the others and answers in your language, but needs more memory."
-    p.fake.assistant = [{**model("helper-best", "Best helper", 3_000_000_000), "licence": "LFM Open License 1.0", "why": why},
-                        model("helper-small", "Small helper", 1_500_000_000, downloaded=True)]
+    p.fake.assistant = [{**model("helper-best", "Best helper", 3_000_000_000), "licence": "LFM Open License 1.0", "why": why, "right": 89},
+                        {**model("helper-small", "Small helper", 1_500_000_000, downloaded=True), "right": 79}]
     p.fake.recommended = "helper-best"
     p.reload()
     p.ready()

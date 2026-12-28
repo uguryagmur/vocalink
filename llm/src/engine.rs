@@ -138,7 +138,7 @@ impl<'a> Engine<'a> {
 
     /// The highest score any of `ids` has after token `place` of the last batch.
     pub fn score(&self, place: usize, ids: &[LlamaToken]) -> f32 {
-        let logits = self.context.logits_ith(place as i32);
+        let logits = self.context.get_logits_ith(place as i32);
         ids.iter()
             .map(|t| logits[t.0 as usize])
             .fold(f32::NEG_INFINITY, f32::max)

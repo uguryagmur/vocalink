@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "voice")]
 import run  # noqa: E402
 import harness  # noqa: E402
-from run import BINARY, WRITE, check, equal, failed, model, start_server  # noqa: E402
+from run import BINARY, WRITE, address, check, equal, failed, model, reset_prefs, start_server  # noqa: E402
 from sound import speech_like, wav  # noqa: E402
 
 Base = run.Fake
@@ -706,10 +706,11 @@ def main():
                 opened = []
 
                 def open_page():
-                    opened.append(run.Page(browser, f"http://localhost:{port}/?k={key}"))
+                    opened.append(run.Page(browser, f"{address(port)}/?k={key}"))
                     return opened[-1]
 
                 try:
+                    reset_prefs(port, key)
                     test(open_page)
                 except Exception as e:
                     check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")

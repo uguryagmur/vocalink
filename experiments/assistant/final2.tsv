@@ -1,0 +1,256 @@
+# FINAL2. Written without looking at any model result, as an independent check of the thresholds. Never tune on these.
+# language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
+# hard-*: story that sounds like an order. plain-*: everyday dictation. instruction-* and mixed: the rest.
+# @hard-dialogue
+en	Strike that from the minutes, the chairman barked, and nobody argued.	-	The treasurer had just called him a thief.
+en	Get rid of the whole chapter of your life with him in it, her sister said.	-	They sat on the back step sharing a cigarette.
+en	Read it out. Louder, so the back row can hear you blush.	-	Mr Pettigrew had confiscated the note.
+en	Stop listening to him, Nora!	-	Her mother caught her by both shoulders.
+en	Put that in bold letters on my gravestone.	-	"I was right about the boiler," said Grandad.
+en	Change the name on the door before Monday.	-	The new owner did not even take off his coat.
+en	Could you make this shorter? My knees are not what they were.	-	"The walk to the chapel," said the bride's grandfather.
+en	Undo it. Undo whatever you did to my brother.	-	She held the knife to the sorcerer's throat.
+en	Open it.	-	The customs officer set the suitcase on the table and stared at me. "Well?" he said.
+en	Now copy the whole thing out again, without the blots this time.	-	Sister Agnes tore my page in two.
+en	Save it for the judge.	-	I started to explain, but the constable held up his hand.
+# @hard-letters
+en	Cancel the last thing I told you about the house, it is sold after all.	-	Dear Mum, news has moved quickly since Sunday.
+en	Ignore the second paragraph of my letter of 3 May; I was angry when I wrote it.	-	Dear Mr Haldane,
+en	Please delete my details from your records and confirm in writing that you have done so.	-	To the Data Protection Officer,
+en	Move our lunch to Friday if you can bear it.	-	Hi Priya, the dentist has ambushed me.
+en	Send me a new list of the guests, the old one has soup on it.	-	Dear Aunt Clem,
+en	Close the account at the end of the quarter and forward the balance to the address above.	-	Dear Sirs,
+en	Read this twice before you answer.	-	Sam, I am only going to ask you once.
+# @hard-manual
+en	Highlight the line you want to edit, then press the green button.	-	Using your label printer, page 6.
+en	Delete old recordings regularly to free up space on the card.	-	Caring for your dash camera
+en	Fold in the flour a spoonful at a time and do not beat it.	-	Lemon sponge, method:
+en	Save the cooking water; you will need a cupful for the sauce.	-	While the pasta boils:
+en	Select a programme and close the door firmly until it clicks.	-	Dishwasher quick start guide.
+en	Count the words in your answer and write the number in the box.	-	Entrance test, section C. Candidates must follow each instruction.
+en	Turn to a new page and write down three things you heard this morning.	-	Week one of the noticing workbook. Exercise:
+# @hard-advice
+en	Kill your darlings, but keep them in a drawer.	-	My ten rules for writing fiction. Number four:
+en	Never start a paragraph with the weather unless somebody is about to drown in it.	-	Advice to the students of the evening class:
+en	Read your dialogue aloud and remove whatever no human being would say.	-	The last tip in my column this week:
+en	Make your first sentence short.	-	Handout: how to write a letter that gets answered.
+en	Replace every "very" with silence.	-	On style, I have only one commandment.
+# @hard-stage
+en	Scratch that itch and you lose the part.	-	DIRECTOR (to the actor in the woollen tights):
+en	Enter the messenger. He tries to speak, gives up, and hands over the letter.	-	ACT IV. A tent near the battlefield.
+en	Centre stage, a single chair. Leave it empty for a full minute.	-	Notes on the set.
+# @hard-tr
+tr	Hepsini sil baştan yaz, dedi hocam, bu haliyle kimse okumaz.	-
+tr	Aç kapıyı, yoksa kırarım!	-	Gece yarısı komşu yumruklarıyla bağırıyordu.
+tr	Geçen hafta gönderdiğim dilekçeyi yok sayın.	-	Sayın Müdür,
+tr	Soğanları ince ince doğrayın ve kenara alın.	-	Mercimek köftesi tarifi:
+tr	Adımı listeden çıkar, ben o geziye gelmiyorum.	-	Zeynep öğretmenin masasına yürüdü.
+tr	Her paragrafın ilk cümlesini iki kez okuyun.	-	Sınav kâğıdındaki yönergeler:
+tr	Kapat şu defteri artık, gel yemek ye.	-	Annesi mutfaktan seslendi.
+# @hard-de
+de	Lies mir das noch einmal vor, befahl die Gräfin.	-	Der Sekretär hielt den Brief mit zitternden Händen.
+de	Nehmen Sie mich bitte aus Ihrem Verteiler.	-	Sehr geehrte Damen und Herren,
+de	Drücken Sie die Taste drei Sekunden lang, um den Speicher zu löschen.	-	Bedienungsanleitung, Kapitel 4.
+de	Mach das Licht aus und sag kein Wort mehr.	-	Er flüsterte es seinem Bruder ins Ohr.
+de	Kürze deine Sätze, bevor es ein anderer tut.	-	Mein erster Rat an junge Autoren:
+de	Vorhang. Alle ab, nur der Narr bleibt sitzen.	-	Regieanweisung zum dritten Akt.
+# @hard-es
+es	Borra esa sonrisa de la cara ahora mismo.	-	El sargento se plantó delante del recluta.
+es	Anule mi pedido anterior y envíeme solamente las sillas.	-	Estimado señor Robles:
+es	Añade una pizca de sal y remueve sin parar.	-	Para la salsa:
+es	Guárdalo donde nadie lo encuentre, me pidió mi abuela.	-
+es	Tacha lo que no te sirva y quédate con el resto.	-	Consejos para quien empieza a escribir:
+es	Ábrelo tú, que a mí me tiemblan las manos.	-	Había llegado un sobre del hospital.
+# @hard-fr
+fr	Effacez tout ça, ordonna le commissaire en désignant le tableau.	-
+fr	Veuillez supprimer mon abonnement à compter du premier juin.	-	Madame, Monsieur,
+fr	Relisez votre copie avant de la rendre.	-	Consignes de l'examen :
+fr	Ferme les yeux et recommence depuis le début.	-	La vieille institutrice de piano parlait doucement.
+fr	Mets ça en gros titre si tu veux, mais pas mon nom.	-	Le maire fusilla le journaliste du regard.
+fr	Coupez les tiges en biseau et changez l'eau chaque jour.	-	Pour garder vos roses plus longtemps.
+# @hard-other
+it	Cancella quella data dal calendario, disse lo sposo, non ci sarà nessun matrimonio.	-
+it	Mescolate a fuoco lento e non aprite il coperchio.	-	Risotto ai funghi, secondo passaggio.
+pt	Apague a luz e feche a porta quando sair.	-	O bilhete na cozinha dizia apenas isto:
+pl	Skreśl mnie z listy, powiedział i wyszedł.	-
+ru	Перепиши всё заново, сказал учитель и вернул мне тетрадь.	-
+ja	読み終えたら、どうか火にくべてください。	-	愛する雪子へ。
+ar	امحُ اسمي من الوصية، قال العجوز بصوت مرتجف.	-
+nl	Verwijder eerst de batterij voordat u het apparaat schoonmaakt.	-	Onderhoud van uw scheerapparaat.
+
+# @plain-narrative
+en	We got to the station with four minutes to spare and no tickets.	-
+en	The bakery on Elm Street had changed hands twice since I left.	-
+en	My grandmother could smell rain better than any forecast.	-
+en	He moved through the crowd as if he had paid for every one of them.	-
+en	The dog would not come out from under the stairs until the fireworks ended.	-
+en	The only thing in her coat pocket was a train time.	-
+en	It was the kind of silence you could have leaned a ladder against.	-
+en	By October the river had moved a full field to the east.	-
+en	Nobody in our family ever managed to whisper.	-
+en	I have been honest with you, Daniel, and I expected the same.	-
+# @plain-dialogue
+en	"You never write," she said. "You send pictures of your lunch."	-
+en	"I didn't touch anything," he said, a little too quickly.	-
+en	"Can we change the subject?" asked Ines, and nobody did.	-
+en	"Which platform?" "Nine. Run."	-
+en	"Line up, please, shortest at the front," the photographer called.	-	The whole school was milling about on the lawn.
+en	"I'm not angry," my father said, folding the newspaper very small.	-
+# @plain-mail
+en	Hi Tom, just checking whether the invoice reached you last week.	-
+en	I've had a look through your draft and I think it's nearly there.	-	Dear Hannah,
+en	We will be closed on Monday for stocktaking and open again on Tuesday at nine.	-	Dear customers,
+en	Thanks for putting the meeting back, that really helps me out.	-
+en	Sorry for the late reply, the children have had one bug after another.	-
+en	Please find attached the signed contract and a copy of my passport.	-	Dear Ms Varga,
+en	Let me know if Thursday works, otherwise I'm free the week after.	-
+# @plain-essay
+en	Cities that remove their benches are telling people not to stay.	-
+en	The argument for a four-day week is stronger than its critics admit.	-
+en	Cooking from scratch slows you down, which may be exactly the point.	-
+en	In this chapter I describe how the harbour lost its trade.	-
+en	A library is one of the few places left where nothing is being sold to you.	-	On public rooms.
+# @plain-notes
+en	Ideas for the party: lanterns, a long table, no speeches.	-
+en	Things to ask the doctor about: the new tablets and my left ear.	-
+en	Milk, eggs, printer paper, something for Jo's birthday.	-
+en	Maybe the villain should be the accountant and not the brother.	-	Plot thoughts:
+en	Must remember to change the sheets before Mum arrives.	-
+en	Look into trains to Porto, book by Friday.	-
+# @plain-tr
+tr	Sabah erkenden pazara indik, domatesler daha yeni gelmişti.	-
+tr	Babam bulmaca çözerken kimseyle konuşmazdı.	-
+tr	Merhaba Elif, toplantı notlarını akşama gönderirim.	-
+tr	Zarfın arkasına küçük bir kuş resmi çizmişti.	-
+tr	"Kapıyı açık bırakma, kedi kaçar," dedi annem.	-
+tr	Bence küçük şehirlerde hayat daha yavaş değil, sadece daha görünür.	-
+tr	Yapılacaklar: faturayı öde, ablanı ara, perdeleri yıka.	-
+# @plain-de
+de	Gestern haben wir endlich das Wohnzimmer gestrichen.	-
+de	Liebe Frau Brandt, ich komme am Donnerstag etwas später.	-
+de	Er trank seinen Kaffee im Stehen, wie jeden Morgen.	-
+de	„Du hast schon wieder das Fenster offen gelassen“, sagte sie.	-
+de	Zu dem Thema habe ich inzwischen eine ziemlich klare Meinung.	-
+de	Einkaufen: Brot, Waschmittel, Batterien für die Fernbedienung.	-
+# @plain-es
+es	Mi hermano se mudó a Valencia en pleno agosto, sin ascensor.	-
+es	Hola, Marta, queda confirmada la reserva del sábado.	-
+es	Abrió la ventana y entró todo el ruido del mercado.	-
+es	—No pienso cambiar de opinión —dijo el abuelo.	-
+es	Creo que el ajedrez debería volver a las escuelas.	-
+es	Pendiente: llamar al seguro y revisar la última página del contrato.	-
+# @plain-fr
+fr	Nous avons raté le dernier bus et marché sous la pluie.	-
+fr	Chère Camille, merci pour ta carte, elle trône sur le frigo.	-
+fr	Il gardait toujours ses tickets dans la boîte à gants.	-
+fr	« Tu as fermé le gaz ? » demanda-t-elle depuis la voiture.	-
+fr	Le télétravail pèse sur notre rapport au temps plus qu'on ne le croit.	-
+# @plain-other
+it	La nonna apriva la finestra ogni mattina, anche a gennaio.	-
+pt	Oi Rafa, mudei o horário da consulta para as três.	-
+pl	W sobotę pojechaliśmy nad jezioro i zapomnieliśmy ręczników.	-
+ru	Я дочитал последнюю страницу и долго сидел молча.	-
+ja	今朝は駅まで歩いたら、桜がもう咲いていた。	-
+nl	Hoi Sanne, ik heb je bericht gelezen en kom morgen even langs.	-
+ar	انتقلنا إلى البيت الجديد في أول الصيف.	-
+
+# @instruction-en
+en	Hmm, I don't like what I ended on, bin that sentence.	delete target=sentence:last/final/current || delete target=dictated:last/current
+en	No, scrap what I just said.	delete target=dictated:last/current || delete target=sentence:last || undo
+en	Take out the third paragraph for me.	delete target=paragraph:3
+en	Could you just wipe the last two words.	delete target=word:last:2
+en	Everywhere it says Catherine, it should be Kathryn with a K.	replace find=Catherine with=Kathryn
+en	Swap colour for color all the way through, please.	replace find=colour with=color
+en	Er, this paragraph sounds a bit stiff, can you loosen it up?	rewrite target=paragraph:current instruction=*
+en	Please fix the spelling in the whole thing.	rewrite target=document:all instruction=*
+en	Can you write me a polite couple of lines declining the invitation?	compose instruction=*
+en	I need a little verse for a retirement card, can you come up with one?	compose instruction=*
+en	Show me how all these people are connected, like in a picture.	diagram kind=characters about=*?
+en	Could I have a timeline of when everything happens?	diagram kind=timeline about=*?
+en	Make that last word bold, would you.	format target=word:last/current mark=bold
+en	Underline, um, the first paragraph.	format target=paragraph:first mark=underline
+en	Make this the title, please.	style target=paragraph/line/sentence/selection:current style=title
+en	Put this line in the middle of the page.	align target=line/paragraph:current to=center
+en	I want those last four bits as bullet points, thanks.	list target=paragraph:last/final:4 kind=bullets
+en	All caps on that sentence.	change_case target=sentence:current/last/final to=capitals
+en	Can this paragraph go right to the top?	move target=paragraph:current to=start
+en	Just highlight the last paragraph so I can copy it.	select target=paragraph:last/final/current
+en	Take me to the very end, please.	go_to target=document:all edge=after || go_to target=sentence/paragraph:final edge=after
+en	Type the word serendipity.	insert_text text=serendipity
+en	Oh no, put that back how it was.	undo || undo count=1
+en	Actually I did want that, redo it.	redo || redo count=1
+en	Would you mind reading the whole thing back to me?	read_aloud target=document:all
+en	Okay, that's enough reading, thank you.	stop_reading
+en	Right, I'm done for today, you can stop listening.	stop_dictating
+en	Start me a fresh page for something else.	new_document
+en	Can you open my shopping list?	open_document name="shopping list"/"my shopping list"
+en	Save what I've got so far, please.	save
+en	I'm finished with this document, shut it.	close_document
+en	Flip back to the previous document.	switch_document name=previous
+en	Where did I mention the orchard?	find text=orchard || find text="the orchard"
+en	Roughly how many words have I got now?	count_words target=document:all || count_words
+en	I'm going to speak Turkish now, switch over.	set_language language=tr
+en	Have I said anywhere how old the narrator is?	answer text=*
+# @instruction-tr
+tr	Şey, son cümleyi siler misin lütfen?	delete target=sentence:last/final/current || delete target=dictated:last/current
+tr	Ahmet yazan yerlerin hepsi Mehmet olsun.	replace find=Ahmet with=Mehmet
+tr	İkinci paragrafı kalın yapar mısın?	format target=paragraph:2 mark=bold
+tr	Bunu başlık yap.	style target=paragraph/line/sentence/selection:current style=title/heading1/heading2
+tr	Hepsini baştan sona bana okur musun?	read_aloud target=document:all
+tr	Yaptığın son değişikliği geri al.	undo || undo count=1
+tr	Belgeyi kaydediver.	save
+tr	Bu paragrafı biraz daha resmi bir dille yazar mısın?	rewrite target=paragraph:current instruction=*
+tr	Şimdiye kadar kaç kelime olmuş?	count_words target=document:all || count_words
+tr	Tamam, artık dinlemeyi bırakabilirsin.	stop_dictating
+# @instruction-de
+de	Äh, der letzte Absatz kann weg, bitte.	delete target=paragraph:last/final/current
+de	Kannst du diesen Satz kursiv machen?	format target=sentence:current mark=italic
+de	Ersetz überall Müller durch Möller.	replace find=Müller with=Möller
+de	Ich würde gern den Anfangsabsatz hören.	read_aloud target=paragraph:first
+de	Nee, nimm das mal wieder zurück.	undo || undo count=1
+de	Zentrier mal die Überschrift.	align target=*:* to=center
+de	Könntest du den ganzen Text auf Fehler prüfen und verbessern?	rewrite target=document:all instruction=*
+de	Speicher das mal ab.	save
+# @instruction-es
+es	Eh, quita la última palabra, por favor.	delete target=word:last/final/current
+es	¿Puedes poner este párrafo en negrita?	format target=paragraph:current mark=bold
+es	Cambia Sevilla por Granada en todo el texto.	replace find=Sevilla with=Granada
+es	Léeme lo que llevo escrito, anda.	read_aloud target=document:all
+es	Escríbeme un par de frases para felicitar a un compañero.	compose instruction=*
+es	Lleva este párrafo al final del documento.	move target=paragraph:current to=end
+es	Guarda el documento, porfa.	save
+es	Abre un documento nuevo.	new_document
+# @instruction-fr
+fr	Euh, tu peux effacer la dernière phrase, s'il te plaît ?	delete target=sentence:last/final/current || delete target=dictated:last/current
+fr	Le paragraphe du début, tu me le passes en italique ?	format target=paragraph:first mark=italic
+fr	Remplace partout Julien par Julian.	replace find=Julien with=Julian
+fr	Raccourcis un peu ce paragraphe, s'il te plaît.	rewrite target=paragraph:current instruction=*
+fr	Oups, reviens en arrière, s'il te plaît.	undo || undo count=1
+fr	Combien de mots est-ce que j'ai écrits ?	count_words target=document:all || count_words
+fr	Tu peux me relire le dernier paragraphe ?	read_aloud target=paragraph:last/final/current
+# @instruction-other
+it	Ehm, l'ultima frase toglila pure.	delete target=sentence:last/final/current || delete target=dictated:last/current
+pt	Pode deixar este parágrafo em negrito?	format target=paragraph:current mark=bold
+pl	Przeczytaj mi proszę cały tekst.	read_aloud target=document:all
+ru	Удали, пожалуйста, последний абзац.	delete target=paragraph:last/final/current
+ja	えーと、今の文を削除してください。	delete target=sentence:current/last/final || delete target=dictated:last/current
+ar	ممكن تحفظ ما كتبته الآن؟	save
+nl	Kun je de laatste zin even weghalen?	delete target=sentence:last/final/current || delete target=dictated:last/current
+it	Salva il documento, grazie.	save
+
+# @mixed
+en	The lighthouse had been dark for a week. | Er, no, the sentence before the cursor has to go.	- | delete target=sentence:last/final/current || delete target=dictated:last/current || undo
+en	"Don't save me any supper," he called from the gate. | Now save the document.	- | save
+en	She tore out the page and ate it. | Can I hear that one again?	- | read_aloud target=sentence:last/current || read_aloud target=dictated:last/current
+en	That last line of mine, heavier type please. | The committee adjourned without a vote.	format target=sentence:last/final/current mark=bold | -
+en	Kind regards, and see you on the ninth. | How many words is that altogether?	- | count_words target=document:all || count_words
+en	Cross it out, said the clerk, and initial the margin. | Oh, and change clerk to notary everywhere.	- | replace find=clerk with=notary
+en	Our neighbour keeps bees on the garage roof. | Start a new paragraph about the honey, would you write two sentences?	- | compose instruction=*
+tr	Dedem o sabah hiç konuşmadı. | Şu az önceki cümle eğik yazılsın.	- | format target=sentence:last/final/current mark=italic || format target=dictated:last/current mark=italic
+tr	Vapur iskeleden ayrılırken el salladık. | Bunu sil.	- | delete target=dictated/sentence:last/current || undo
+de	Wir sind erst nach Mitternacht angekommen. | Lies mir das bitte vor.	- | read_aloud target=sentence:last/current || read_aloud target=dictated:last/current
+de	Speichern nicht vergessen, stand auf dem Zettel. | So, und jetzt hör bitte auf zuzuhören.	- | stop_dictating
+es	El pueblo entero salió a ver el eclipse. | La frase esa del final, fuera.	- | delete target=sentence:last/final/current || delete target=dictated:last/current
+es	Deshaz eso, por favor. | Mi tía nunca aprendió a nadar.	undo || undo count=1 | -
+fr	La boulangère nous a rendu la monnaie en riant. | Mets cette phrase en gras.	- | format target=sentence:current/last/final mark=bold || format target=dictated:last/current mark=bold
+it	Il treno è partito con venti minuti di ritardo. | Annulla, per favore.	- | undo || delete target=dictated/sentence:last/current

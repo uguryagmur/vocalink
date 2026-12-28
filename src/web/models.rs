@@ -55,6 +55,7 @@ fn entry(app: &App, m: &ModelSpec) -> Value {
     json!({
         "id": m.id, "name": m.name, "bytes": m.bytes(), "memory": m.memory,
         "licence": m.licence, "names": m.names, "note": m.note,
+        "right": m.right, "retired": m.retired,
         "downloaded": app.models.downloaded(m), "progress": done, "error": error,
     })
 }
