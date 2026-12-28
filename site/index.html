@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VocalInk: talk to write, free and on your own computer</title>
-<meta name="description" content="A free, open-source writing app for Mac and Linux. Speak and it writes, say what to change, and hear it read back. It runs on your own computer.">
+<meta name="description" content="A free, open-source writing app for Mac, Windows and Linux. Speak and it writes, say what to change, and hear it read back. It runs on your own computer.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://uguryagmur.github.io/vocalink/">
 <meta property="og:title" content="VocalInk: talk to write">
-<meta property="og:description" content="A free, open-source writing app for Mac and Linux that runs on your own computer.">
+<meta property="og:description" content="A free, open-source writing app for Mac, Windows and Linux that runs on your own computer.">
 <meta property="og:image" content="https://uguryagmur.github.io/vocalink/img/social.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -30,6 +30,7 @@
   </a>
   <nav aria-label="Page">
     <a href="#speak">What it does</a>
+    <a href="#look">Pictures</a>
     <a href="#private">Privacy</a>
     <a href="#install">Install</a>
     <a href="#questions">Questions</a>
@@ -44,15 +45,33 @@
     <svg class="big-nib" viewBox="848 188 304 548" aria-hidden="true"><use href="img/mark.svg#mark"/></svg>
     <h1 id="hero-title">Say it.<br>It’s <span class="inked">written.
       <svg viewBox="0 0 300 30" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 20C60 8 118 7 164 13S250 24 296 9"/></svg></span></h1>
-    <p class="lead">VocalInk is a free writing app for Mac and Linux: talk to write, say what to change, and hear it read back, all on your own computer.</p>
+    <p class="lead">VocalInk is a free writing app for Mac, Windows and Linux: talk to write, say what to change, and hear it read back, all on your own computer.</p>
 
     <div class="get" id="download">
-      <p class="buttons">
-        <a class="button" data-system="mac" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-macos-arm64.zip">Download for Mac<small>Apple Silicon, macOS 26 or later</small></a>
-        <a class="button" data-system="linux" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.tar.gz">Download for Linux<small>x86_64, opens in your browser</small></a>
-      </p>
-      <p class="other-system" hidden>There is no ready download for this system. VocalInk runs on Macs with Apple Silicon and on Linux, where you can also <a href="https://github.com/uguryagmur/vocalink#readme">build it from source</a>. There is no Windows or phone version.</p>
-      <p class="small">Free, GPL-3.0-or-later. No account. <button type="button" class="link all-systems" hidden>Show all downloads</button></p>
+      <div class="system" data-system="mac">
+        <p class="system-name">Mac</p>
+        <p class="buttons">
+          <a class="button" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-macos-arm64.zip">Download for Mac<small>Apple Silicon, macOS 26 or later</small></a>
+        </p>
+      </div>
+      <div class="system" data-system="windows">
+        <p class="system-name">Windows</p>
+        <p class="buttons">
+          <a class="button" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-windows-x64-setup.exe">Download for Windows<small>Installer, Windows 10 and 11</small></a>
+          <a class="button second" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-windows-x64.zip">Zip file<small>No installing</small></a>
+        </p>
+      </div>
+      <div class="system" data-system="linux">
+        <p class="system-name">Linux</p>
+        <p class="buttons">
+          <a class="button" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.deb">Download .deb<small>Ubuntu, Debian, Mint</small></a>
+          <a class="button second" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.rpm">Download .rpm<small>Fedora and others</small></a>
+          <a class="button second" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.tar.gz">Download .tar.gz<small>Any Linux, one user</small></a>
+        </p>
+      </div>
+      <p class="other-system" hidden>VocalInk is for computers: Macs with Apple Silicon, and Windows or Linux with a 64-bit Intel or AMD processor. There is no phone or tablet version.</p>
+      <p class="small">A download does not work? A system’s files can arrive later than the others: see <a href="https://github.com/uguryagmur/vocalink/releases">all releases</a>.</p>
+      <p class="small">Free, GPL-3.0-or-later. No account. <a href="#install">How to install</a> · <a href="https://github.com/uguryagmur/vocalink/releases/latest/download/SHA256SUMS">Checksums</a> <button type="button" class="link all-systems" hidden>Show all downloads</button></p>
     </div>
   </div>
 
@@ -73,10 +92,10 @@
 </section>
 
 <figure class="shot">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="img/app-dark.png">
-    <img src="img/app-light.png" alt="The VocalInk window: a chapter on a page, open documents in tabs above it, and the round microphone button below." width="1280" height="820" loading="lazy">
-  </picture>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="img/app-dark.webp">
+      <img src="img/app-light.webp" alt="The VocalInk window: a chapter of a novel on a page, open documents in tabs above it, and the round microphone button below." width="1100" height="720" loading="lazy">
+    </picture>
 </figure>
 
 <section class="chapter" id="speak" aria-labelledby="speak-title">
@@ -84,8 +103,9 @@
   <div class="body">
     <p class="big">Press Dictate and talk. Your words appear each time you pause.</p>
     <p>In English and Turkish you can speak the punctuation: “comma”, “new paragraph”, “begin quote … end quote”, or “scratch that” to take back what you just said. In other languages the speech model sets punctuation itself. A word of your story is not removed unless it was clearly a command.</p>
-    <p>Then listen. It reads a sentence, a paragraph or a whole chapter back to you, so your ear catches what your eye skipped. Mac voices come with macOS; on Linux the voice (espeak-ng) sounds robotic.</p>
-    <p>Every recording is stored before it is turned into text, so a sentence is not lost when something goes wrong.</p>
+    <p>Then listen. It reads a sentence, a paragraph or a whole chapter back to you, so your ear catches what your eye skipped. It uses the voices of macOS or Windows; on Linux the voice (espeak-ng) sounds robotic.</p>
+    <p>Already have a recording? Drop a sound file, such as a WAV or MP3, on the window and it is written down into a new document. A small picture at the word count shows what you wrote today and in the last two weeks.</p>
+    <p>Every recording is stored before it is turned into text, so a sentence is not lost when something goes wrong. It is deleted a day after its words were written (you can choose longer), or after 30 days if it could not be written down.</p>
   </div>
 </section>
 
@@ -102,8 +122,46 @@
       <li>“Move this paragraph up.”</li>
       <li>“Read the last paragraph to me.”</li>
       <li>“How many words is this?”</li>
+      <li>“Make these a numbered list.”</li>
+      <li>“Draw the characters.”</li>
     </ul>
-    <p>Whatever a spoken instruction did is one Undo away, with “Write it instead” next to it in case you meant the words. The AI changes your text only when you ask. A small model can misunderstand, which is why Undo is always there.</p>
+    <p>Text and an instruction can come in one breath: “He closed the door. Delete the last sentence.” When it is not clear whether you meant an instruction, your words are written and a card offers “Do it instead”.</p>
+    <p>A rewrite is shown first, old words struck through and new ones marked, and counts only when you say “use it”. You can also make commands of your own: “When I say <i>my sign-off</i>, write …”.</p>
+    <p>Whatever a spoken instruction did is one Undo away, with “Write it instead” next to it in case you meant the words. The AI changes your text only when you ask. A small model can misunderstand, which is why Undo is always there. These instructions need the second model, which understands them; a few simple ones work without it in English and Turkish.</p>
+  </div>
+</section>
+
+<section class="look" id="look" aria-labelledby="look-title">
+  <h2 id="look-title">Have a look</h2>
+  <div class="gallery">
+    <figure>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="img/app-start-dark.webp">
+      <img src="img/app-start-light.webp" alt="The start page: templates such as letter, novel chapter and contract, and recent documents as small paper cards." width="1100" height="720" loading="lazy">
+    </picture>
+      <figcaption>Start from a letter, a chapter, meeting notes, a contract or a blog post, or go back to what you wrote last.</figcaption>
+    </figure>
+    <figure>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="img/app-lists-dark.webp">
+      <img src="img/app-lists-light.webp" alt="A page with a numbered list, a list inside it, a heading and bullets." width="1100" height="720" loading="lazy">
+    </picture>
+      <figcaption>Lists, links and the rest of what a letter or a brief needs.</figcaption>
+    </figure>
+    <figure>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="img/app-diagram-dark.webp">
+      <img src="img/app-diagram-light.webp" alt="A character map in a Markdown document: who raises, loves, employs and distrusts whom." width="1100" height="720" loading="lazy">
+    </picture>
+      <figcaption>Say “draw the characters” in a Markdown document and get a map of who is who. Also story flows, timelines and mind maps. Check it: a model can get a relation wrong.</figcaption>
+    </figure>
+    <figure>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="img/app-offer-dark.webp">
+      <img src="img/app-offer-light.webp" alt="A card under the text: “Remove that last sentence.” was written. Do it instead: Remove the last sentence." width="947" height="500" loading="lazy">
+    </picture>
+      <figcaption>When in doubt your words are written, and one click does what you meant.</figcaption>
+    </figure>
   </div>
 </section>
 
@@ -120,7 +178,8 @@
       <li>Plain text <span>.txt</span></li>
       <li>Web page <span>.html</span></li>
     </ul>
-    <p>VocalInk keeps an untouched copy of the original file. Changes are stored within a second, and delete means “move to the trash”. Some layout cannot be held by every format; the app tells you when saving leaves something out. On Linux, .doc, .odt, .rtf and .html need LibreOffice.</p>
+    <p>VocalInk keeps an untouched copy of the original file. Changes are stored within a second, and delete means “move to the trash”. Some layout cannot be held by every format; the app tells you when saving leaves something out. On Linux, .doc, .odt, .rtf and .html need LibreOffice. On Windows these four cannot be opened yet: save them as .docx first.</p>
+    <p>The keys you know from Word work: lists, links, strikethrough, line spacing, change case and more, and a switch gives the few that differ Word’s meaning. Lists and links are kept in Word files and Markdown.</p>
   </div>
 </section>
 
@@ -145,13 +204,13 @@
     <p class="big">The AI runs on your computer. The network switch is off until you turn it on.</p>
     <dl class="facts">
       <dt>AI models on your computer</dt>
-      <dd>Each runs in its own process that cuts itself off from the network before it loads anything. If that fails, it does not start.</dd>
+      <dd>Each runs in its own process that is cut off from the network by the operating system before it loads anything (on Windows, in an app container). If that fails, it does not start.</dd>
       <dt>The only download</dt>
       <dd>The models, when you ask for them, from huggingface.co. The app says who will see your IP address before the first connection. No telemetry, no update check.</dd>
       <dt>Online AI, only if you want it</dt>
       <dd>You can use a service such as OpenAI or Anthropic with your own key. Then your speech or your text is sent to that service, it sees your IP address, and it may charge you. It is off unless you set it up.</dd>
       <dt>What the app cannot promise</dt>
-      <dd>Apple’s dictation and voices are Apple’s: macOS may do that work in its own system services. On Linux the editor is a page in your browser, so the browser’s extensions can read it.</dd>
+      <dd>Apple’s dictation and voices are Apple’s: macOS may do that work in its own system services. Where VocalInk cannot open its own window (Linux without WebKitGTK, Windows without WebView2), it opens in your web browser, whose extensions can read the page.</dd>
     </dl>
   </div>
 </section>
@@ -167,6 +226,7 @@
       <p><label for="language">Language</label> <select id="language"></select></p>
       <fieldset><legend>Computer</legend>
         <label><input type="radio" name="system" value="mac" checked> Mac</label>
+        <label><input type="radio" name="system" value="windows"> Windows</label>
         <label><input type="radio" name="system" value="linux"> Linux</label>
       </fieldset>
     </form>
@@ -200,8 +260,9 @@
 <section class="chapter" id="install" aria-labelledby="install-title">
   <h2 id="install-title">How to install</h2>
   <div class="body">
-    <h3 id="install-mac">On a Mac (Apple Silicon, macOS 26 or 27)</h3>
-    <p>The app is not signed with a paid Apple certificate, because it costs money every year. So macOS asks you to allow it, once.</p>
+    <p class="big">The downloads are not signed with a paid certificate, so your computer asks you once whether you trust them.</p>
+    <p class="small">Signing costs money every year, and VocalInk is free. The warning does not mean that something was found. Only go on with a file you downloaded from this page or from the project’s releases.</p>
+    <h3 id="install-mac">On a Mac (Apple Silicon, macOS 26 or later)</h3>
     <ol>
       <li><a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-macos-arm64.zip">Download the zip file</a> and open it.</li>
       <li>Drag <b>VocalInk</b> into your Applications folder and open it.</li>
@@ -210,12 +271,25 @@
       <li>Next to the line about VocalInk, click <b>Open Anyway</b>, then confirm with your password or Touch ID.</li>
       <li>Allow the microphone when asked, then download the models inside the app.</li>
     </ol>
+    <h3 id="install-windows">On Windows (10 or 11, 64-bit)</h3>
+    <ol>
+      <li><a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-windows-x64-setup.exe">Download the installer</a> and run it. Your browser may first ask whether to keep the file.</li>
+      <li>A blue window may say <b>Windows protected your PC</b>. Click <b>More info</b>, then <b>Run anyway</b>.</li>
+      <li>Follow the installer; no administrator password is needed.</li>
+      <li>Open VocalInk from the Start menu and download the models inside the app.</li>
+    </ol>
+    <p>The <a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-windows-x64.zip">zip file</a> needs no installing: unpack it and double-click <code>vocalink.exe</code>. You need a processor from about 2013 or later (AVX2).</p>
     <h3 id="install-linux">On Linux (x86_64)</h3>
-    <p>You need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 or newer) and a processor with AVX2 (most from 2013 on).</p>
+    <p>You need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 or newer) and a processor with AVX2 (most from 2013 on). Your system may warn that the package is not from its own store.</p>
+    <p>Ubuntu, Debian, Mint: download the <a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.deb">.deb</a> and, in its folder:</p>
+    <pre tabindex="0"><code>sudo apt install ./VocalInk-linux-x86_64.deb</code></pre>
+    <p>Fedora: download the <a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.rpm">.rpm</a>, then:</p>
+    <pre tabindex="0"><code>sudo dnf install ./VocalInk-linux-x86_64.rpm</code></pre>
+    <p>Any other, for you only and without a password, from the <a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.tar.gz">.tar.gz</a>:</p>
     <pre tabindex="0"><code>tar -xzf VocalInk-linux-x86_64.tar.gz
 cd VocalInk-linux-x86_64
 ./install.sh</code></pre>
-    <p>This installs for you only, without a password. Open VocalInk from your applications menu; it appears in your browser. Optional: zenity or kdialog (file windows), espeak-ng (reading aloud), LibreOffice (more file types).</p>
+    <p>Then open VocalInk from your applications menu. Its own window needs WebKitGTK 4.1; without it, it opens in your browser. Optional: zenity or kdialog (file windows), espeak-ng (reading aloud), LibreOffice (more file types).</p>
     <p class="small">To check a download, compare it with <a href="https://github.com/uguryagmur/vocalink/releases/latest/download/SHA256SUMS">SHA256SUMS</a>.</p>
   </div>
 </section>
@@ -225,10 +299,10 @@ cd VocalInk-linux-x86_64
   <div class="body faq">
     <details><summary>Does it work without the internet?</summary><p>Yes. Once the app and its models are downloaded, you can turn Wi-Fi off.</p></details>
     <details><summary>How big are the downloads?</summary><p>The app is small. The models are large, from about half a gigabyte to several gigabytes each; the picker above shows them. You download a model once and can delete it again.</p></details>
-    <details><summary>Will it get my words wrong?</summary><p>Sometimes, like any dictation. Read it, or listen to it, before you send it. Your recordings are kept, and the names box helps some models spell names.</p></details>
-    <details><summary>Where is my writing?</summary><p>In a folder called VocalInk in your home folder, plus the files you chose to save. Back it up like anything you care about.</p></details>
-    <details><summary>Is there a Windows or phone version?</summary><p>No.</p></details>
-    <details><summary>Why does macOS warn me?</summary><p>Apple shows that warning for apps whose maker has not paid for its developer programme. You can read the source and build the app yourself if you prefer.</p></details>
+    <details><summary>Will it get my words wrong?</summary><p>Sometimes, like any dictation. Read it, or listen to it, before you send it. Correct a name and VocalInk offers to remember it, which helps some models spell it next time.</p></details>
+    <details><summary>Where is my writing?</summary><p>In a folder called VocalInk in your home folder (on Windows, your user folder), plus the files you chose to save. Back it up like anything you care about.</p></details>
+    <details><summary>Is there a phone or tablet version?</summary><p>No. VocalInk runs on Macs, Windows and Linux computers.</p></details>
+    <details><summary>Why does my computer warn me?</summary><p>Apple and Microsoft show a warning for programs whose maker has not paid for a certificate. You can read the source and build the app yourself if you prefer. <a href="#install">How to go on</a>.</p></details>
     <details><summary>Something is broken. Where do I say so?</summary><p>On the <a href="https://github.com/uguryagmur/vocalink/issues">issues page</a> on GitHub.</p></details>
   </div>
 </section>

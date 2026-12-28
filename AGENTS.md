@@ -1,7 +1,8 @@
 # VocalInk: rules for everyone who changes it, people and AI agents
 
 VocalInk is a free, offline writing app: talk to write, listen to what you wrote.
-A Rust program serves a page to its own window (macOS) or the browser (Linux).
+A Rust program serves a page to its own window (the browser where it cannot
+make one). It runs on macOS, Windows and Linux.
 Users are not technical: authors, lawyers, anybody. `docs/architecture.md` has
 the exact interfaces between the parts; read it before touching one.
 
@@ -13,11 +14,13 @@ of those tests is wrong until the owner says otherwise.
 1. **Nothing leaves the computer unasked**: no text, no voice, no IP address. The
    network switch is off by default. Whoever would see the IP address is named
    before the first connection. No telemetry, no update check, no web fonts.
-2. **AI models cannot reach the internet.** They run in child processes that cut
-   themselves off before loading anything, and do not start if that fails.
+2. **AI models cannot reach the internet.** They run in child processes that are
+   cut off before loading anything (on Windows: an AppContainer without network
+   rights), prove it, and do not start if that fails.
 3. **No word is lost.** Recordings are stored before they are transcribed, changes
    within a second, files with an untouched copy of the original. Delete means
-   trash.
+   trash. A recording is deleted a day after its words were delivered (a
+   setting), one that failed after 30 days.
 4. **A word of the text is never removed on weak evidence**, and everything a
    voice command or the AI did is one Undo away, with "Write it instead" next to it.
 5. **AI changes text only when told to.** Dictation is never "improved" silently.
@@ -29,14 +32,18 @@ of those tests is wrong until the owner says otherwise.
     src/formats/     file formats: one file each, one line in FORMATS
     src/models/      catalog.rs (what exists), fit.rs (what suits), download.rs
     src/speech/      stt.rs, tts.rs, commands.rs (spoken punctuation)
+    src/doc.rs       what a document is; diagram.rs: a filled form to Mermaid
     src/net.rs       the only door to the internet; gives out permits
     src/cloud.rs     AI services with the user's own key, through net.rs
-    src/worker.rs    child processes; sandbox.rs cuts their network
+    src/worker.rs    child processes; sandbox.rs, sandbox/ cut their network
+    src/window.rs    the app's window; window/ per system, bin/: Linux's own program
     src/assistant.rs client of the language model process (crate llm/)
     src/store.rs     the library on disk; settings.rs; dialogs.rs; hardware.rs
-    ui/js/           the page: core/, editor/, voice/, shell/, actions.js
+    ui/js/           the page: core/, editor/, voice/, shell/, actions.js + actions/
     site/            the website (GitHub Pages)
-    linux/, mac/     packages, the app bundle, Apple's dictation helper
+    linux/, mac/,    packages, installers, the app bundle, Apple's dictation helper
+    windows/
+    .github/         builds and releases (docs/releasing.md)
     experiments/     measurements behind decisions, with their data
     tests/           see tests/README.md
 
@@ -87,7 +94,9 @@ A format that is only text needs just an extension in `formats/text.rs`.
 
 ## Adding an action, also for the voice
 
-One `action({...})` in `ui/js/actions.js` or a file it imports. With `voice`, the
+One `action({...})` in a file of `ui/js/actions/` (by subject), its id in `ORDER`
+in `ui/js/actions.js` and in `GROUPS` there. After a key changes, run
+`python tests/site/run.py --write-shortcuts`. With `voice`, the
 assistant may use it: write the description for a small model (what it does, when
 to use it, one example) and keep the parameters few and typed. Give common
 instructions a pattern in `ui/js/voice/phrases/` so they work without a model. Add
@@ -96,6 +105,29 @@ sentences that must not.
 
 Actions that reach outside the document (close, delete, save elsewhere) ask first
 when they come from the voice.
+
+## Adding a formatting field
+
+A new property of a run or block: in `src/doc.rs` (left out when it has no
+effect), and raise `doc::FIELDS`, so that documents stored by an older version
+are upgraded from their file (`formats::upgrade`) and saving never removes what
+they did not know. Then `editor/schema.js` and `convert.js`, and every format;
+paragraphs nobody changed stay byte for byte.
+
+## Adding a diagram kind
+
+`Kind` in `src/diagram.rs`: its instruction, the schema of the form and the
+Mermaid text written from it, with hostile names in the tests. The model only
+fills the form; it never writes Mermaid. Then the `diagram` tool in `ui/js/actions/`
+and the template in `voice/diagram.js`. `ui/vendor/mermaid.min.js` has its
+checksum in a test; pictures are shown as `<img>` only.
+
+## Adding a system
+
+A network cut with proof in `sandbox.rs` first: without it no helper starts. Then
+folders in `main.rs`, window, dialogs and voice, a package script in its own
+folder, a job in `release.yml` with the security tests, its file names in
+`docs/releasing.md`, the website and `tests/site/run.py`.
 
 ## Adding a language
 
@@ -166,8 +198,8 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
   run side by side. Timing checks run alone, at the end of `test.sh`.
 - Several agents at once: one git worktree each, files owned by one of them, the
   contract in `docs/architecture.md` agreed first.
-- Release: raise the version in `Cargo.toml`, push a tag `vX.Y.Z`; GitHub builds the
-  apps and the website offers them.
+- Release: raise the version in `Cargo.toml`, write its `CHANGELOG.md` section and
+  merge `main` into `release` (`docs/releasing.md`); the website links the latest.
 
 ## Traps
 
@@ -180,6 +212,15 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - Cookies are shared between ports of localhost; ours has the port in its name.
 - `textutil` on a Mac drops named styles: `formats/looks.rs` writes headings by
   their look and recognises them again.
+- Windows: an AppContainer may read almost nothing, so each file a helper needs
+  is opened to it (`sandbox::allow_read`) before it starts; it cannot write. A
+  UDP "send" succeeds there: the proof is that nothing comes back.
+- Linux: WebKitGTK is only in the second program `vocalink-window` (cargo feature
+  `window`), so that `vocalink` starts without it. The microphone needs
+  GStreamer's "good" plugins.
+- CMake caches keep old absolute paths when the folder is moved or copied:
+  `cargo clean --release -p llama-cpp-sys-2` (or the crate that fails).
+- Sub-agents stop after 90 minutes: cut their work to 70.
 - The app's window has no `confirm()`, `prompt()` or `alert()`: use `app.ask`.
 - A Mac does not report the release of a key pressed together with ⌘.
 - The speech engine is built for the processor of the build machine by default. For
@@ -188,8 +229,9 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
   the test files.
 - Every download carries the licences of what is built in: `tools/third-party.py`
   collects them and fails for a new dependency without one. Add vendored code to `OURS`.
-- GitHub's Macs can take long to get. `tests/mac-types.sh` checks on Linux whether the
-  Mac code compiles (part of `./test.sh`, once `rustup target add aarch64-apple-darwin`).
+- GitHub's Macs are scarce and can take a day to get; releases do not wait for
+  them. `tests/mac-types.sh` checks on Linux whether the Mac code
+  compiles (part of `./test.sh`, once `rustup target add aarch64-apple-darwin`).
 - GitHub's test machine has 2 cores: a browser test must wait for what it needs
   (`p.wait`), never for a time. Try it with `taskset -c 0-2`.
 

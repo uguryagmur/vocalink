@@ -6,32 +6,36 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 
 // ---------------------------------------------------------------- downloads
 
-/** "mac", "linux" or "" for a system there is no download for. A browser cannot
-    tell an Intel Mac from an Apple one, so the button says which it needs. */
+/** "mac", "windows", "linux" or "" for a system there is no download for. A
+    browser cannot tell an Intel Mac from an Apple one, so the button says which
+    it needs. */
 function system() {
   const agent = navigator.userAgent;
   // An iPad says it is a Mac; only it has a touch screen.
-  if (/Android|iPhone|iPad|Windows|CrOS/.test(agent) || navigator.maxTouchPoints > 1 && /Mac/.test(agent)) return "";
+  if (/Android|iPhone|iPad|CrOS/.test(agent) || navigator.maxTouchPoints > 1 && /Mac/.test(agent)) return "";
+  if (/Windows/.test(agent)) return "windows";
   if (/Macintosh|Mac OS X/.test(agent)) return "mac";
   return /Linux (x86_64|amd64)/i.test(agent) ? "linux" : "";
 }
 
 function downloads() {
   const mine = system();
-  const buttons = $$(".button[data-system]");
+  const groups = $$(".system");
   const all = $(".all-systems");
-  for (const button of buttons) {
-    button.hidden = button.dataset.system !== mine;
-    button.classList.toggle("only", !button.hidden);
+  for (const group of groups) {
+    group.hidden = group.dataset.system !== mine;
+    group.classList.toggle("only", !group.hidden);
   }
   $(".other-system").hidden = mine !== "";
   all.hidden = false;
   all.onclick = () => {
-    for (const button of buttons) {
-      button.hidden = false;
-      button.classList.remove("only");
+    for (const group of groups) {
+      group.hidden = false;
+      group.classList.remove("only");
     }
     all.hidden = true;
+    // The button is gone: the keyboard goes on at the first download.
+    $(".system .button").focus();
   };
 }
 
@@ -228,7 +232,7 @@ async function picker() {
   for (const language of languages) {
     select.add(new Option(language.name, language.code));
   }
-  if (system() === "linux") form.querySelector('[value="linux"]').checked = true;
+  if (system()) form.querySelector(`[value="${system()}"]`).checked = true;
   const size = (model) => `${(model.bytes / 1e9).toFixed(1)} GB to download`;
 
   function show() {

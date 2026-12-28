@@ -86,8 +86,11 @@ h1 { font-size: clamp(3.4rem, 13vw, 6.5rem); letter-spacing: -.025em; line-heigh
 }
 .button small { font-weight: 400; font-size: .8rem; }
 .button:hover { color: var(--paper); translate: 1px 1px; box-shadow: 3px 3px 0 var(--accent); }
-.button + .button { background: transparent; color: var(--ink); }
-.button.only { background: var(--ink); color: var(--paper); }
+.button.second { background: transparent; color: var(--ink); }
+.system-name { margin: 1.2rem 0 0; font: 600 .8rem var(--sans); color: var(--soft); text-transform: uppercase; letter-spacing: .08em; }
+.system .buttons { margin: .5rem 0 1rem; }
+.only .system-name { display: none; }
+.only .buttons { margin-top: 1.8rem; }
 button { font: inherit; color: inherit; cursor: pointer; }
 .link { background: none; border: 0; padding: 0; text-decoration: underline; }
 .quiet { font: .875rem var(--sans); background: none; border: 1px solid var(--soft); border-radius: 2rem; padding: .35rem 1rem; }
@@ -121,7 +124,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 figcaption { display: flex; gap: 1rem; align-items: flex-start; justify-content: space-between; margin-top: 1.4rem; font: .85rem/1.5 var(--sans); color: var(--soft); }
 
 .shot { margin: 0; }
-.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 4rem; }
+.shot img, .gallery img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+.shot { max-width: 68rem; margin: 0 auto 4rem; }
+.look { padding: clamp(3.5rem, 8vw, 6.5rem) 0; border-top: 1px solid var(--line); }
+.look h2 { margin-bottom: 2rem; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr)); gap: 2.5rem 2rem; }
+.gallery figure { margin: 0; min-width: 0; }
+.gallery img { box-shadow: 8px 8px 0 var(--line); }
+.gallery figcaption { display: block; margin-top: 1.4rem; font-size: .95rem; }
 
 /* ---------------------------------------------------------------- chapters */
 .chapter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem 4rem; padding: clamp(3.5rem, 8vw, 6.5rem) 0; border-top: 1px solid var(--line); scroll-margin-top: 1rem; }
@@ -159,7 +169,7 @@ code { font: .9em var(--mono); }
 .picker select { font: inherit; padding: .35rem .5rem; max-width: 100%; background: var(--sheet); color: var(--ink); border: 1px solid var(--soft); border-radius: 4px; }
 .picker fieldset { border: 0; padding: 0; margin: 0 0 1.4rem; font: 1rem var(--sans); }
 .picker legend { float: left; margin-right: 1rem; }
-.picker fieldset label { margin-right: 1rem; }
+.picker fieldset label { margin-right: 1rem; white-space: nowrap; }
 .picker input[type=radio] { accent-color: var(--accent-ink); }
 .picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .picks > div { background: var(--sheet); border: 1px solid var(--line); border-top: 4px solid var(--accent); padding: 1.1rem 1.2rem .4rem; }
