@@ -206,6 +206,10 @@ export function createAssistant(app) {
     return true;
   }
 
+  // A card's button takes its turn like a passage: nothing said later is
+  // written while it asks or waits for the model.
+  const press = (job) => () => app.dictation.inTurn(job);
+
   // The card of an instruction. It keeps what was said within reach until it is
   // written after all, or closed by hand.
   // `calls`: not carried out yet. `copy`: writing did not work. `back`: what
@@ -221,7 +225,7 @@ export function createAssistant(app) {
         if (busy) return;
         busy = true;
         try {
-          await run();
+          await press(run)();
         } finally {
           busy = false;
         }
@@ -234,8 +238,11 @@ export function createAssistant(app) {
     if (back === undefined && undo) back = async () => (await takeBack(undo)) && undone();
     const actions = [];
     if (back) actions.push(button("Undo", async () => void await back(card)));
+    // The page as the card found it: "this" meant something there.
+    const seen = calls && stateOf(app).doc;
     if (calls) actions.push(button("Do it now", async () => {
       if (app.docs.current?.id !== passage.docId) return warn("Show that document first");
+      if (!stateOf(app).doc.eq(seen)) return warn("The page was changed since, so nothing was done");
       card.close();
       await run(passage, words, calls);
     }));
@@ -319,7 +326,8 @@ export function createAssistant(app) {
         }
         // Whatever happens, the words stay within reach.
         if (why && why !== "Nothing was written.") show({ ...passage, text: step.text }, step.text, "Could not be written: " + sentence(why), { copy: true });
-        else if (step.maybe && job.log.length > at) doubt = { i, at };
+        // The first of several: taking it goes on with what follows, and offers the next.
+        else if (step.maybe && job.log.length > at) doubt ||= { i, at };
       }
     }
     card(job, report(job.done, job.failed));
@@ -364,23 +372,25 @@ export function createAssistant(app) {
   function offer(job, { i, at }) {
     const { text, maybe, heard } = job.steps[i];
     const after = stateOf(app).doc;
+    // Not always where the passage was spoken: "new document" moves on.
+    const shown = job.target, written = job.log[at].id;
     let taken = false;
     const refuse = (why) => {
       warn(why);
       return false;
     };
     const mine = {
-      passage: job.passage,
+      docId: shown,
       take: async () => {
         if (taken) return;
         // False: refused, so that a spoken "yes" is written like any words.
-        if (app.docs.current?.id !== job.passage.docId) return refuse("Show that document first");
+        if (app.docs.current?.id !== shown) return refuse("Show that document first");
         if (!stateOf(app).doc.eq(after)) return refuse("The page was changed since, so nothing was done");
         taken = true;
         mine.card.close();
         if (offered === mine) offered = null;
         if (!await rewind(job, at)) return;
-        job.target = job.passage.docId;
+        job.target = written;
         job.done = [];
         job.failed = "";
         job.steps[i] = { calls: maybe, heard, instead: text };
@@ -389,7 +399,7 @@ export function createAssistant(app) {
     };
     mine.card = app.message(`“${heard}” was written.`, {
       // Closed by hand: a later "yes, do it" is only words.
-      kind: "info", sticky: true, dismissed: () => offered === mine && (offered = null), actions: [{ label: `Do it instead: ${would(maybe)}`, keep: true, run: mine.take }],
+      kind: "info", sticky: true, dismissed: () => offered === mine && (offered = null), actions: [{ label: `Do it instead: ${would(maybe)}`, keep: true, run: press(mine.take) }],
     });
     offered = mine;
   }
@@ -401,6 +411,8 @@ export function createAssistant(app) {
   async function handle(passage) {
     const { text = "", raw = text, action, warning, docId, lang, instruction } = passage;
     warn(warning);
+    // A cough or noise is not the next thing said: the offer stays.
+    if (!action && !/[\p{L}\p{N}\n\u2029]/u.test(text)) return writeInto(docId, text);
     const here = docId === app.docs.current?.id;
     const woken = intent.wake(raw);
     const words = (woken ?? raw).trim();
@@ -409,7 +421,7 @@ export function createAssistant(app) {
     const waiting = offered;
     offered = null;
     // Inside a quotation "yes, do it" belongs to the story.
-    if (answered === "yes" && waiting?.passage.docId === docId && !app.editor.quoteOpen() && !/["“”„«»]/.test(text)) {
+    if (answered === "yes" && waiting?.docId === docId && !app.editor.quoteOpen() && !/["“”„«»]/.test(text)) {
       if (await waiting.take() === false) await writeInto(docId, text);
       return;
     }

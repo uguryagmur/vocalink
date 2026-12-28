@@ -639,6 +639,24 @@ def test_names(open_page):
 
 # ------------------------------------------------------------------ settings
 
+def test_better_assistant_hint(open_page):
+    hint = "A better assistant is available for your computer."
+    # (what is used, its share of passages wholly right, retired, whether the hint comes)
+    for used, right, retired, said in (("e2b", 79, False, True), ("close", 87, True, False),
+                                       ("unmeasured", None, False, False), ("old", None, True, True)):
+        p = open_page()
+        p.fake.assistant = [{**model("best-" + used, "Best", 3000, downloaded=False), "right": 89, "retired": False},
+                            {**model(used, "Used", 2000, downloaded=True), "right": right, "retired": retired}]
+        p.fake.recommended = "best-" + used
+        p.context.request.patch(p.base + "/api/settings", headers=WRITE, data={"setup_done": True})
+        p.reload()
+        p.ready()
+        p.js("app.refreshEngines()")
+        equal(f"hint when {used} ({right}) is used and 89 is recommended", hint in p.toasts(), said)
+        p.close()
+
+
+
 def test_voice_settings(open_page):
     p = open_page()
     new(p, "Start.")

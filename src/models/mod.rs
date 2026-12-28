@@ -82,6 +82,9 @@ pub struct ModelSpec {
     /// The smallest computer (GB of memory) it is recommended for, after the
     /// table in AGENTS.md.
     pub from_gb: u64,
+    /// Assistants: the per cent of passages handled wholly right on the held-out
+    /// cases (experiments/assistant/RESULTS.md). `None`: not measured.
+    pub right: Option<u8>,
 }
 
 impl ModelSpec {

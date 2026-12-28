@@ -11,6 +11,8 @@ const CLOSING = /^[.,;:!?…)\]}”’»]/;
 const OPENING = /([\s([{“‘«—-]|(^|\s)["'])$/;
 // Sentence punctuation, and such a mark at the end of a text, maybe inside quotes.
 const MARKS = /^[.,;:!?…]+/;
+// Japanese and Chinese punctuation takes the room of a space itself.
+const WIDE = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]$/;
 const END_MARKS = /([.,;:!?…]+)([”’"'»)\]]*)$/;
 
 // The text of the paragraph before and after a place, line breaks included.
@@ -81,8 +83,8 @@ export function insertDictated(session, view, text) {
       const remove = spaces + old.length;
       if (remove) tr.delete(head - remove, head);
       previous = previous.slice(0, previous.length - old.length);
-      const space = previous && !CLOSING.test(part) && !part.startsWith("—") && !OPENING.test(previous);
-      const glued = i === parts.length - 1 && !OPENING.test(part) && /^[\p{L}\p{N}“]/u.test(after(tr.selection.$head));
+      const space = previous && !CLOSING.test(part) && !part.startsWith("—") && !OPENING.test(previous) && !WIDE.test(previous);
+      const glued = i === parts.length - 1 && !OPENING.test(part) && !WIDE.test(part) && /^[\p{L}\p{N}“]/u.test(after(tr.selection.$head));
       const at = tr.selection.head;
       from = Math.min(from, at);
       tr.insert(at, schema.text((space ? " " : "") + part + (glued ? " " : ""), marks || tr.doc.resolve(at).marks()));

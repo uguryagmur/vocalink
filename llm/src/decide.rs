@@ -66,7 +66,8 @@ fn margins(architecture: &str, parameters: u64) -> Margins {
 const SECOND: f32 = 0.5;
 
 /// A sentence after an instruction is taken as going on with it only when the
-/// first question says so by this much.
+/// first question says so by this much. Such a sentence is never carried out on
+/// the strength of the one before: "Start a new document. Chapter one."
 const CORRECTION: f32 = 1.0;
 
 /// Room for five calls with their texts.
@@ -270,8 +271,10 @@ impl Decide {
 }
 
 /// Both questions together, for each sentence. `second(from, to)` asks the second
-/// one about these sentences: at most once for each, and not at all for what the
-/// first took for text, so that plain dictation costs one reading.
+/// one about these sentences: not at all for what the first took for text, so
+/// that plain dictation costs one reading. A sentence that goes on with an
+/// instruction and is not sure by itself is asked about with it too, and is at
+/// most offered: it may be the story's next line.
 fn scores(
     leads: &[f32],
     limits: Margins,
@@ -281,11 +284,15 @@ fn scores(
     for (i, &lead) in leads.iter().enumerate() {
         // "Delete the last sentence. No, the last two." is one wish.
         let follows = i > 0 && scores[i - 1] > limits.maybe && lead > CORRECTION;
-        scores.push(if lead < limits.first {
-            f32::NEG_INFINITY
-        } else {
-            lead + SECOND * second(if follows { i - 1 } else { i }, i)?
-        });
+        if lead < limits.first {
+            scores.push(f32::NEG_INFINITY);
+            continue;
+        }
+        let mut score = lead + SECOND * second(i, i)?;
+        if follows && score <= limits.sure {
+            score = (lead + SECOND * second(i - 1, i)?).min(limits.sure);
+        }
+        scores.push(score);
     }
     Ok(scores)
 }
@@ -338,11 +345,27 @@ mod tests {
         });
         let story = f32::NEG_INFINITY;
         assert_eq!(found.unwrap(), [story, 5.0, 4.0, story, 1.5]);
-        // The third goes on with the second, so both are looked at together.
-        assert_eq!(asked, [(1, 1), (1, 2), (4, 4)]);
+        // The third goes on with the second and is sure by itself.
+        assert_eq!(asked, [(1, 1), (2, 2), (4, 4)]);
         // Plain dictation, however long: never.
         let plain = scores(&[-9.0; 80], LIMITS, |_, _| bail!("asked"));
         assert_eq!(plain.unwrap().len(), 80);
+    }
+
+    #[test]
+    fn a_sentence_that_only_follows_an_instruction_is_at_most_offered() {
+        // "Start a new document. Chapter one.": alone the second is book text.
+        let found = scores(&[14.0, 1.2], LIMITS, |from, to| {
+            Ok(match (from, to) {
+                (0, 0) => 8.0,
+                (1, 1) => -4.0,
+                _ => 12.0,
+            })
+        })
+        .unwrap();
+        assert_eq!(found, [18.0, LIMITS.sure]);
+        // So the whole run is offered and nothing is carried out.
+        assert_eq!(runs(&found, LIMITS), [(0, 1, Some(LIMITS.sure))]);
     }
 
     #[test]

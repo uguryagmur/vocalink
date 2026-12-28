@@ -254,6 +254,7 @@ mod tests {
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     };
 
     /// A download of `TINY` into an empty folder that has just begun.
