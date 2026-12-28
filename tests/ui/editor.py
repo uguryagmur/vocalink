@@ -1,0 +1,991 @@
+#!/usr/bin/env python3
+"""Browser tests of the new editor (ui/js/editor), on a bare page. Needs Python
+Playwright (with Chromium) and a built target/release/vocalink:
+  python tests/ui/editor.py [name...] [part/parts]
+
+It starts its own server with temporary folders and answers the test page
+itself; nothing but the program's own files is loaded."""
+
+import random, shutil, sys, tempfile, traceback
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from run import BINARY, SCREENS, check, equal, failed, start_server  # noqa: E402
+
+# What the shell would give: the colours and a place that scrolls.
+PAGE = """<!doctype html><meta charset="utf-8"><title>Editor test</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/css/page.css">
+<style>
+  :root { --page: #fff; --text: #1c1c1e; --muted: #6b6b70; --line: #d0d0d4; --edge: #c4c4c9; --accent: #2563c9; --highlight: #ffe58a; --back: #e8e8ea; }
+  :root[data-theme=dark] { color-scheme: dark; --page: #242428; --text: #e6e6e9; --muted: #a4a4ac; --line: #38383d; --edge: #52525a; --accent: #7fb0ff; --highlight: #7a6100; --back: #141416; }
+  body { margin: 0; background: var(--back); }
+  main { height: 100vh; overflow: auto; padding: 24px 0; box-sizing: border-box; }
+</style>
+<main><div id="mount"></div></main>
+<script type="module">
+  import { Editor } from "/js/editor/editor.js";
+  window.log = { changes: [], selects: 0, focus: 0 };
+  window.editor = new Editor(document.querySelector("#mount"), {
+    onChange: (id) => log.changes.push(id), onSelect: () => log.selects++, onFocus: () => log.focus++,
+  });
+</script>"""
+
+SETTINGS = {"font": "Times New Roman", "size": 12, "page": "a4", "landscape": False, "lang": "en", "names": ""}
+
+
+class Page:
+    def __init__(self, browser, url):
+        self.context = browser.new_context(viewport={"width": 1100, "height": 900})
+        self.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        self.context.route("**/editor-test.html", lambda r: r.fulfill(body=PAGE, content_type="text/html"))
+        self.errors, self.requests = [], []
+        self.pg = self.context.new_page()
+        self.pg.on("pageerror", lambda e: self.errors.append(str(e)))
+        self.pg.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
+        self.pg.goto(url)
+        self.pg.goto(url.split("/?")[0] + "/editor-test.html")
+        self.pg.wait_for_function("window.editor")
+        self.pg.on("request", lambda r: self.requests.append(r.url))
+        self.count = 0
+
+    def __getattr__(self, name):
+        return getattr(self.pg, name)
+
+    def js(self, expr, arg=None):
+        return self.pg.evaluate(expr, arg)
+
+    def open(self, content=(), mode="rich", focus=True, **settings):
+        """A new document, shown, with the cursor at its end. content: blocks, or
+        for Markdown and text the whole source."""
+        self.count += 1
+        id = f"d{self.count}"
+        if isinstance(content, str):
+            content = [{"style": "p", "runs": [{"text": line}] if line else []} for line in content.split("\n")]
+        doc = {"id": id, "mode": mode, "settings": {**SETTINGS, **settings}, "blocks": list(content)}
+        self.js("(doc) => { editor.open(doc); editor.show(doc.id) }", doc)
+        if focus:
+            self.js("editor.focus()")
+        self.pg.wait_for_timeout(30)
+        return id
+
+    def texts(self):
+        return self.js("editor.blocks().map(b => b.runs.map(r => r.text).join(''))")
+
+    def source(self):
+        return "\n".join(self.texts())
+
+    def blocks(self):
+        return self.js("editor.blocks()")
+
+    def cursor(self, block, offset, to=None):
+        """Puts the cursor at a place given as paragraph and character."""
+        self.js("""([block, offset, to]) => {
+            const at = (b, o) => editor.blocks().slice(0, b).reduce((n, x) => n + x.runs.reduce((m, r) => m + r.text.length, 0) + 2, 1) + o;
+            editor.select({ from: at(block, offset), to: to ? at(...to) : at(block, offset) });
+        }""", [block, offset, to])
+        self.pg.wait_for_timeout(30)
+
+    def key(self, combo):
+        self.pg.keyboard.press(combo)
+        self.pg.wait_for_timeout(30)
+
+    def type(self, text):
+        self.pg.keyboard.type(text)
+        self.pg.wait_for_timeout(30)
+
+    def say(self, *passages):
+        out = [self.js("(t) => editor.insertDictated(t)", text) for text in passages]
+        return out[-1]
+
+    def undo_dictated(self):
+        return self.js("editor.undoDictated()")
+
+    def error(self, expr, arg=None):
+        return self.js("async ([expr, arg]) => { try { await eval(expr)(arg); return '' } catch (e) { return e.message } }", [expr, arg])
+
+    def shown(self):
+        """The lines as they are seen: without what is hidden."""
+        return self.js("""[...document.querySelectorAll('.vi-page > p')].map(p => getComputedStyle(p).display === 'none' ? null : p.innerText.replace(/^\\n|\\n$/g, ''))""")
+
+    def shot(self, name):
+        SCREENS.mkdir(exist_ok=True)
+        self.pg.screenshot(path=SCREENS / f"editor-{name}.png")
+
+    def close(self):
+        check("no script errors", not self.errors, self.errors)
+        outside = [u for u in self.requests if "localhost" not in u and not u.startswith("data:")]
+        equal("nothing is loaded from outside", outside, [])
+        self.context.close()
+
+
+def block(*runs, style="p", align=None):
+    runs = [{"text": r} if isinstance(r, str) else r for r in runs]
+    return {"style": style, "runs": runs, **({"align": align} if align else {})}
+
+
+# ------------------------------------------------------------------ rich text
+
+def random_blocks(rng):
+    """Random documents in their tidy form: no empty runs, no two alike in a row."""
+    alphabet = ["a", "b", " ", "  ", ".", "ü", "İ", "“", "”", "\u00a0", "\n", "\f", "\t", "<b>", "&amp;", "**", "# ", "👩🏽‍🚀", "שלום"]
+    formats = [{}, {"b": True}, {"i": True}, {"u": True}, {"b": True, "i": True, "u": True}, {"size": 18}, {"size": 10.5},
+               {"font": "Georgia"}, {"font": "Times New Roman", "size": 12}, {"b": True, "font": "Courier New", "size": 36}]
+    blocks = []
+    for _ in range(rng.randint(1, 8)):
+        runs, previous = [], None
+        for _ in range(rng.randint(0, 5)):
+            form = rng.choice([f for f in formats if f != previous])
+            previous = form
+            runs.append({"text": "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 9))), **form})
+        blocks.append(block(*runs, style=rng.choice(["title", "h1", "h2", "h3", "p", "p"]),
+                            align=rng.choice([None, None, "center", "right", "justify"])))
+    return blocks
+
+
+def test_round_trip(open_page):
+    p = open_page()
+    rng = random.Random(7)
+    wrong = []
+    for n in range(300):
+        blocks = random_blocks(rng)
+        p.open(blocks, focus=False)
+        got = p.blocks()
+        if got != blocks:
+            wrong.append((blocks, got))
+        p.js("(id) => editor.close(id)", f"d{p.count}")
+    check("300 random documents survive unchanged", not wrong, wrong[:1])
+    p.open()
+    equal("an empty document", p.blocks(), [block()])
+    for mode in ("markdown", "text"):
+        source = "# a\n\n  **b**  \n| c |\n\t\u00a0d \n"
+        p.open(source, mode, focus=False)
+        equal(f"{mode} lines are not changed by showing them", p.source(), source)
+    p.close()
+
+
+def test_typing_and_keys(open_page):
+    p = open_page()
+    p.open([block("Chapter", style="h1")])
+    p.key("Enter")
+    p.type("Normal. ")
+    p.key("Control+b")
+    p.type("Bold")
+    p.key("Control+b")
+    p.key("Control+i")
+    p.type("it")
+    p.key("Control+i")
+    p.key("Control+u")
+    p.type("un")
+    equal("Enter after a heading is normal text; keys format", p.blocks()[1], block("Normal. ", {"text": "Bold", "b": True}, {"text": "it", "i": True}, {"text": "un", "u": True}))
+    p.open([block("The Title", style="title", align="center")])
+    p.key("Enter")
+    p.type("x")
+    equal("and after a title", p.blocks()[1], block("x", align="center"))
+    p.open([block("Heading", style="h2")])
+    p.cursor(0, 4)
+    p.key("Enter")
+    equal("Enter inside a heading splits it", [b["style"] for b in p.blocks()], ["h2", "h2"])
+    p.open([block("one")])
+    p.key("Shift+Enter")
+    p.type("two")
+    equal("Shift+Enter breaks the line", p.texts(), ["one\ntwo"])
+    p.key("Control+z")
+    check("undo", p.texts() != ["one\ntwo"], p.texts())
+    p.key("Control+Shift+z")
+    equal("redo", p.texts(), ["one\ntwo"])
+    equal("spell check is on", p.get_attribute(".vi-page", "spellcheck"), "true")
+    check("changes and focus are reported", p.js("log.changes.includes('d3') && log.focus > 0 && log.selects > 0"))
+    p.close()
+
+
+def test_toolbar(open_page):
+    p = open_page()
+    p.open([block("Hello world")])
+    p.cursor(0, 6, (0, 11))
+    p.js("editor.toggleMark('bold'); editor.setFont('Georgia'); editor.setSize(18); editor.setAlign('center'); editor.setStyle('h2')")
+    equal("toolbar methods", p.blocks(), [block("Hello ", {"text": "world", "b": True, "size": 18, "font": "Georgia"}, style="h2", align="center")])
+    equal("active()", p.js("(({style, align, font, size, b, i}) => [style, align, font, size, b, i])(editor.active())"), ["h2", "center", "Georgia", 18, True, False])
+    p.js("editor.setFont('Times New Roman'); editor.setSize(0); editor.setAlign('left')")
+    equal("the document's own font is no formatting", p.blocks()[0], block("Hello ", {"text": "world", "b": True}, style="h2"))
+    p.js("editor.undo(); editor.undo(); editor.undo()")
+    equal("each was one step", p.blocks()[0]["align"], "center")
+    p.cursor(0, 11)
+    p.js("editor.setSize(24)")
+    p.type("!")
+    equal("a size for what is typed next", p.blocks()[0]["runs"][-1]["size"], 24)
+
+    p.open("say it loud", "markdown")
+    p.cursor(0, 4, (0, 6))
+    p.js("editor.toggleMark('b')")
+    equal("Markdown bold writes marks", p.source(), "say **it** loud")
+    equal("and active() sees them", p.js("[editor.active().b, editor.active().i]"), [True, False])
+    p.js("editor.toggleMark('b')")
+    equal("and takes them away", p.source(), "say it loud")
+    p.js("editor.toggleMark('i'); editor.setStyle('h2')")
+    equal("italic and a heading", p.source(), "## say *it* loud")
+    p.js("editor.setStyle('p'); editor.toggleMark('u'); editor.setFont('Arial'); editor.setSize(20); editor.setAlign('center')")
+    equal("Markdown has no underline, fonts or alignment", p.source(), "say *it* loud")
+    equal("and says so", p.js("editor.active().can"), {"b": True, "i": True, "u": False, "style": True, "align": False, "font": False, "size": False})
+    p.cursor(0, 13)
+    p.js("editor.toggleMark('b')")
+    p.type("X")
+    equal("bold at an empty selection", p.source(), "say *it* loud**X**")
+    p.close()
+
+
+def test_layout(open_page):
+    p = open_page()
+    p.open([block("x")], page="a5", landscape=True, font="Georgia", size=14, lang="tr")
+    style = p.js("(({width, minHeight, padding, fontFamily, fontSize}) => [width, minHeight, padding, fontFamily, fontSize])(document.querySelector('.vi-page').style)")
+    equal("page, margin and font", style, ["8.27in", "5.83in", "0.75in", "Georgia, serif", "14pt"])
+    equal("print size", p.js("[...document.querySelectorAll('style')].at(-1).textContent"), "@page { size: 8.27in 5.83in; margin: 0.75in; }")
+    equal("language of the page", p.get_attribute(".vi-page", "lang"), "tr")
+    p.js("editor.setSettings({page: 'letter', landscape: false})")
+    equal("settings change", p.js("document.querySelector('.vi-page').style.width"), "8.5in")
+    p.close()
+
+
+def test_clipboard(open_page):
+    p = open_page()
+    content = [block("The ", {"text": "Title", "i": True}, style="title"), block("A\nB\fC", {"text": " D\n", "b": True, "font": "Arial", "size": 12}, align="right"),
+               block({"text": "same font", "font": "Times New Roman"}), block(), block("end", style="h3")]
+    p.open(content)
+    p.key("Control+a")
+    p.key("Control+c")
+    p.open()
+    p.key("Control+v")
+    equal("own copy and paste keeps everything", p.blocks(), content)
+
+    paste = """(html) => { const data = new DataTransfer(); data.setData('text/html', html); data.setData('text/plain', 'plain\\n\\nlines');
+        document.querySelector('.vi-page').dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true})) }"""
+    word = """<html><head><style>p {color: red}</style></head><body><!--StartFragment-->
+        <p class=MsoTitle>Book</p><h4 style="text-align:center">Part
+        one</h4>
+        <p class=MsoNormal style="font-family:'Times New Roman';font-size:12.0pt"><span style="font-family:'Times New Roman'">Plain&nbsp;text
+        wraps</span> <strong>bold</strong> <span style="font-style:italic;text-decoration:underline;font-size:24px;font-family:Verdana, sans-serif">big</span></p>
+        <br style="mso-special-character:line-break;page-break-before:always">
+        <b style="font-weight:normal"><p>docs</p></b><img src="https://example.com/x.png"><script>window.bad = 1</script><ul><li>item</li></ul></body></html>"""
+    p.open()
+    p.js(paste, word)
+    got = p.blocks()
+    equal("Word: styles", [(b["style"], b.get("align")) for b in got[:3]], [("title", None), ("h3", "center"), ("p", None)])
+    equal("Word: text and marks", got[2]["runs"], [{"text": "Plain text wraps "}, {"text": "bold", "b": True}, {"text": " "},
+                                                  {"text": "big", "i": True, "u": True, "size": 18, "font": "Verdana"}])
+    text = "|".join(p.texts())
+    check("Word: page break, list and no junk", "\f" in text and "docs" in text and "item" in text and "color" not in text and "bad" not in text, text)
+    check("Word: nothing is bold by mistake", not any(r.get("b") for b in got[3:] for r in b["runs"]), got)
+
+    for mode in ("markdown", "text"):
+        p.open("", mode)
+        p.js(paste, "<h1>Not this</h1>")
+        equal(f"{mode} takes the characters, empty lines too", p.source(), "plain\n\nlines")
+    p.open("**a**\n\nb", "markdown")
+    p.key("Control+a")
+    p.key("Control+c")
+    equal("copying Markdown gives the source", p.js("navigator.clipboard.readText()"), "**a**\n\nb")
+    p.close()
+
+
+# ------------------------------------------------------------------ Markdown
+
+MARKDOWN = """# The *Garden*
+
+Some **bold**, _italic_, ~~old~~ and `a*b` code, a [link](https://example.com/very/long) and snake_case_word.
+***Both*** and \\*not\\* and *a `*` star*.
+> A quote with **weight**
+- first
+  - nested
+1. one
+- [ ] open
+- [x] done
+
+---
+
+```python
+x = "**not bold**"
+# not a heading
+```
+
+| Name | Age |
+|------|----:|
+| **Ada** | 36 |
+
+![a red door](door.png)
+last line"""
+
+
+def test_markdown(open_page):
+    p = open_page()
+    p.open(MARKDOWN, "markdown", focus=False)
+    lines = p.shown()
+    equal("rendered without focus", lines[:5], ["The Garden", "", "Some bold, italic, old and a*b code, a link and snake_case_word.",
+                                               "Both and *not* and a * star.", "A quote with weight"])
+    equal("lists", [t.replace("\u00a0", " ").strip() for t in lines[5:10]], ["first", "nested", "1. one", "open", "done"])
+    equal("fence lines are hidden, code is left alone", lines[13:17], ["", 'x = "**not bold**"', "# not a heading", ""])
+    equal("the separator of a table is not shown", lines[19], None)
+    equal("an image is its description", lines[22], "a red door")
+    cls = lambda name: p.js("(c) => [...document.querySelectorAll('.vi-page ' + c + ':not(.md-hide)')].map(e => e.textContent)", name)
+    equal("bold", cls("span.md-bold"), ["bold", "Both", "weight", "Ada"])
+    equal("italic", cls("span.md-italic"), ["Garden", "italic", "Both", "a ", "*", " star"])
+    equal("code", cls("span.md-code"), ["a*b", "*"])
+    equal("strike and link", [cls("span.md-strike"), cls("span.md-link")], [["old"], ["link"]])
+    equal("table cells", cls(".md-cell"), ["Name", "Age", "Ada", "36"])
+    boxes = p.js("[...document.querySelectorAll('.md-cell')].map(c => { const r = c.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)] })")
+    check("the table is laid out as a table", boxes[0][0] == boxes[2][0] and boxes[1][0] == boxes[3][0] and boxes[0][1] == boxes[1][1], boxes)
+    equal("no link or picture element", p.js("document.querySelectorAll('.vi-page a, .vi-page img:not(.ProseMirror-separator)').length"), 0)
+    equal("showing changes nothing", p.source(), MARKDOWN)
+    p.shot("markdown")
+
+    p.js("editor.focus()")
+    p.cursor(2, 3)
+    equal("the line with the cursor shows its source", p.shown()[2], MARKDOWN.split("\n")[2])
+    equal("the others stay rendered", p.shown()[0], "The Garden")
+    p.shot("markdown-cursor")
+    p.cursor(0, 0, (2, 3))
+    equal("so does every selected line", p.shown()[0], "# The *Garden*")
+    p.cursor(13, 0)
+    equal("a fence line shows too", p.shown()[13], "```python")
+    p.cursor(20, 4)
+    equal("a table row shows its source", p.shown()[20], "| **Ada** | 36 |")
+    p.shot("markdown-table-row")
+    p.js("document.activeElement.blur()")
+    p.wait_for_timeout(50)
+    equal("all rendered again without focus", p.shown()[20].split(), ["Ada", "36"])
+
+    # Arrow keys reach the lines that cannot be clicked into.
+    p.js("editor.focus()")
+    at_line = "(() => { const s = window.getSelection(); return [...document.querySelectorAll('.vi-page > p')].indexOf((s.anchorNode.nodeType === 3 ? s.anchorNode.parentElement : s.anchorNode).closest('.vi-page > p')) })()"
+    p.cursor(17, 0)
+    seen = []
+    for _ in range(5):
+        p.key("ArrowDown")
+        seen.append(p.js(at_line))
+    equal("down through a table", seen, [18, 19, 20, 21, 22])
+    for _ in range(5):
+        p.key("ArrowUp")
+    equal("and up again", p.js(at_line), 17)
+    p.cursor(9, 3)
+    p.key("End")
+    for _ in range(3):
+        p.key("ArrowDown")
+    equal("through a rule and a fence", p.js(at_line), 12)
+    p.close()
+
+
+def point_of(p, line, word, offset):
+    """The screen position in front of a character of a rendered line."""
+    return p.js("""([line, word, offset]) => {
+        const walker = document.createTreeWalker(document.querySelectorAll('.vi-page > p')[line], NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode, at = node.data.indexOf(word);
+            if (at < 0 || !node.parentElement.getClientRects().length) continue;
+            const range = document.createRange();
+            range.setStart(node, at + offset); range.setEnd(node, at + offset + 1);
+            const r = range.getBoundingClientRect();
+            return [r.left + 1, r.top + r.height / 2];
+        }
+    }""", [line, word, offset])
+
+
+def test_markdown_clicks(open_page):
+    p = open_page()
+    source = "# Head\n\nThe **very bold** and [a link](https://example.com/aaaaaaaaaaaaaaaaaaaa) here.\n\n| a | b |\n|---|---|\n| cell | **more** |\n\n- [ ] task\n\nend"
+    for focused in (False, True):
+        p.open(source, "markdown", focus=focused)
+        for line, word, offset, want in ((2, "very bold", 3, "y bold"), (2, "a link", 2, "link]"), (2, " here", 2, "ere."),
+                                         (6, "more", 2, "re**"), (6, "cell", 1, "ell |")):
+            x, y = point_of(p, line, word, offset)
+            p.mouse.click(x, y)
+            p.wait_for_timeout(60)
+            after = p.js("editor.textAround(200).after").split("\n")[0]
+            check(f"click on {word[offset:]!r} ({'focused' if focused else 'not focused'})", after.startswith(want), after)
+            p.cursor(10, 0)
+            if not focused:
+                p.js("document.activeElement.blur()")
+    p.open(source, "markdown", focus=False)
+    p.click(".md-box")
+    equal("a click ticks a task", p.texts()[8], "- [x] task")
+    check("the box shows it", p.is_checked(".md-box"))
+    p.click(".md-box")
+    equal("and again unticks it", p.texts()[8], "- [ ] task")
+    before = p.url
+    x, y = point_of(p, 2, "a link", 1)
+    p.mouse.click(x, y)
+    p.wait_for_timeout(100)
+    equal("a link is not opened", [p.url, len(p.context.pages)], [before, 1])
+    p.close()
+
+
+def test_markdown_steady(open_page):
+    p = open_page()
+    long = "[a](https://example.com/" + "x" * 300 + ")"
+    p.open("\n".join(["text"] * 30 + [long] + ["more text"] * 40), "markdown")
+    p.cursor(29, 1)
+    p.js("document.querySelector('main').scrollTop = 500")
+    top = lambda i: p.js("(i) => document.querySelectorAll('.vi-page > p')[i].getBoundingClientRect().top", i)
+    y = top(30)
+    p.key("ArrowDown")
+    check("opening a long line does not move it", abs(top(30) - y) < 2, [y, top(30)])
+    y = top(31)
+    p.cursor(31, 1)
+    check("leaving a long line keeps the next in place", abs(top(31) - y) < 2, [y, top(31)])
+    p.close()
+
+
+def test_text_mode(open_page):
+    p = open_page()
+    p.open("# not a heading\n  **stars**\n\n- x", "text")
+    equal("plain lines", p.shown(), ["# not a heading", "  **stars**", "", "- x"])
+    equal("nothing is rendered", p.js("document.querySelectorAll('.md, .md-hide').length"), 0)
+    p.key("Enter")
+    p.key("Shift+Enter")
+    p.type("y")
+    p.key("Control+b")
+    p.type("z")
+    equal("lines and no formatting", p.blocks()[-2:], [block(), block("yz")])
+    equal("can", p.js("Object.values(editor.active().can).some(Boolean)"), False)
+    p.js("document.querySelector('#mount').className = 'vi-mono'")
+    check("monospace by a class", "mono" in p.js("getComputedStyle(document.querySelector('.vi-page')).fontFamily"))
+    p.close()
+
+
+# ------------------------------------------------------------------ dictation
+# The expectations of the old page's tests (tests/ui/run.py).
+
+def test_brackets_and_silent_passages(open_page):
+    p = open_page()
+    p.open()
+    p.say("He left.", "(as I had told him)", "[sic]", "parantez")
+    equal("bracketed passages are written", p.texts(), ["He left. (as I had told him) [sic] parantez"])
+    p.undo_dictated()
+    p.say("", "")
+    why = p.undo_dictated()
+    equal("scratch that after a silent passage removes nothing", p.texts(), ["He left. (as I had told him) [sic]"])
+    check("and says so", "nothing was removed" in why, why)
+    p.undo_dictated()
+    equal("said again it removes the words before", p.texts(), ["He left. (as I had told him)"])
+    p.close()
+
+
+def test_spoken_passages(open_page):
+    p = open_page()
+    p.open()
+    p.say("He said,", "“")
+    check("a quotation is open", p.js("editor.quoteOpen()"))
+    p.say("it was a nightmare", ",", "and more", "”", ".")
+    equal("punctuation and quotes attach", p.texts(), ["He said, “it was a nightmare, and more”."])
+    check("and closed", not p.js("editor.quoteOpen()"))
+    p.say("Next (", "aside", ")")
+    equal("no space after an opening bracket", p.texts()[0][-13:], " Next (aside)")
+
+    p.open()
+    p.say("First line\nsecond line\u2029New paragraph.\u2029“Open", "word”")
+    equal("line and paragraph breaks", p.texts(), ["First line\nsecond line", "New paragraph.", "“Open word”"])
+    p.say("\u2029", "After.")
+    equal("a passage that is only a break", p.texts()[3:], ["After."])
+    p.say("\n", "Below.")
+    equal("no space after a line break", p.texts()[-1], "After.\nBelow.")
+
+    p.open()
+    p.type("Typed ")
+    p.say(", then")
+    equal("punctuation removes the space before it", p.texts(), ["Typed, then"])
+    p.undo_dictated()
+    equal("undo restores that space too", p.texts(), ["Typed "])
+
+    p.open()
+    p.type("Keep this.")
+    p.say("One two.", "Three\u2029four\nfive.")
+    p.undo_dictated()
+    equal("scratch that removes exactly the last passage", p.texts(), ["Keep this. One two."])
+    p.undo_dictated()
+    equal("and again the one before", p.texts(), ["Keep this."])
+    why = p.undo_dictated()
+    check("nothing left to take back is said", "no dictated words" in why, why)
+    equal("text untouched", p.texts(), ["Keep this."])
+
+    p.open()
+    p.say("Dictated.")
+    p.type(" typed since")
+    why = p.undo_dictated()
+    equal("no undo after an edit", p.texts(), ["Dictated. typed since"])
+    check("and why", "changed" in why, why)
+
+    p.open()
+    p.type("typed first ")
+    p.say("then dictated")
+    p.undo_dictated()
+    equal("undo leaves typing alone", p.texts(), ["typed first "])
+    p.say("again")
+    p.key("Control+z")
+    equal("one Undo takes one passage", p.texts(), ["typed first "])
+    p.key("Control+Shift+z")
+    p.say("Three\u2029four.")
+    p.key("Control+z")
+    equal("also one of several paragraphs", p.texts(), ["typed first again"])
+
+    p.open([block("ab", style="h1")])
+    p.say("\u2029text")
+    equal("a paragraph after a heading is normal", [b["style"] for b in p.blocks()], ["h1", "p"])
+    p.open([block("one two")])
+    p.cursor(0, 0, (0, 3))
+    p.say("new")
+    equal("a selection is not replaced", p.texts(), ["one new two"])
+    p.js("editor.forgetDictated()")
+    check("forgotten passages stay", "no dictated" in p.undo_dictated())
+    p.close()
+
+
+def test_scratch_that_keeps_the_place(open_page):
+    p = open_page()
+    p.open([block("First."), block("Middle."), block("Last.")])
+    p.cursor(1, 7)
+    p.say("Wrong words.")
+    p.undo_dictated()
+    equal("the passage is removed", p.texts(), ["First.", "Middle.", "Last."])
+    p.say("Right words.")
+    equal("the next words go where the removed ones were", p.texts(), ["First.", "Middle. Right words.", "Last."])
+    p.say("One.", "Two.")
+    p.undo_dictated()
+    p.undo_dictated()
+    p.say("Three.")
+    equal("also twice in a row", p.texts(), ["First.", "Middle. Right words. Three.", "Last."])
+    p.close()
+
+
+def test_final_line_break(open_page):
+    p = open_page()
+    for name, make in (("dictated", lambda: p.say("One.\n")), ("typed", lambda: (p.type("One."), p.key("Shift+Enter")))):
+        p.open()
+        make()
+        equal(f"{name} line break is kept once", p.texts(), ["One.\n"])
+        p.open(p.blocks())
+        equal(f"{name}: still once after opening again", p.texts(), ["One.\n"])
+        check(f"{name}: the empty line shows", p.js("document.querySelector('.vi-page p').lastChild.nodeName") == "BR")
+        p.say("Two.")
+        equal(f"{name}: words go on the new line, without clicking", p.texts(), ["One.\nTwo."])
+    p.open()
+    p.say("A.\n", "B.")
+    p.key("Shift+Enter")
+    p.key("Shift+Enter")
+    equal("two final breaks stay two", p.texts(), ["A.\nB.\n\n"])
+    p.close()
+
+
+def test_quote_across_paragraphs(open_page):
+    p = open_page()
+    p.open()
+    p.say("“First paragraph.", "\u2029", "more")
+    check("a quotation stays open in the next paragraph", p.js("editor.quoteOpen()"))
+    p.say("”", "\u2029", "after")
+    check("until it is closed", not p.js("editor.quoteOpen()"))
+    p.close()
+
+
+def test_dash(open_page):
+    p = open_page()
+    p.open()
+    p.say("word —", "next", "and", "—", "then")
+    equal("a dash attaches on both sides", p.texts(), ["word —next and—then"])
+    p.open()
+    p.type("typed ")
+    p.say("—last")
+    equal("also over a typed space", p.texts(), ["typed—last"])
+    p.close()
+
+
+def test_punctuation_replaces(open_page):
+    p = open_page()
+    for said, want in (
+            (["home.", "."], "home."), (["home.", ","], "home,"), (["home.", "?"], "home?"),
+            (["home...", "!"], "home!"), (["home.", ", and then"], "home, and then"),
+            (["“Go home.”", ","], "“Go home,”"), (["“Go home.”", "."], "“Go home.”"),
+            (["“Really?”", "."], "“Really?”"), (["“Really?”", ","], "“Really?”"),
+            (["“a nightmare”", "."], "“a nightmare”."), (["at 5 p.m.", ","], "at 5 p.m.,"), (["at 5 p.m.", "."], "at 5 p.m.")):
+        p.open()
+        p.say(*said)
+        equal(f"{said[0]!r} then {said[1]!r}", p.texts(), [want])
+    p.open()
+    p.say("home.", ",")
+    p.undo_dictated()
+    equal("scratch that gives the old mark back", p.texts(), ["home."])
+    p.open()
+    p.type("typed.")
+    p.say(",")
+    equal("a typed mark is left alone", p.texts(), ["typed.,"])
+    p.close()
+
+
+def test_dictated_markdown(open_page):
+    p = open_page()
+    p.open("", "markdown")
+    p.say("One.\u2029Two.")
+    equal("a new paragraph is an empty line between", p.source(), "One.\n\nTwo.")
+    p.say("\u2029", "Three\nfour")
+    equal("a paragraph on its own, then a line", p.source(), "One.\n\nTwo.\n\nThree\nfour")
+    p.undo_dictated()
+    equal("one passage back", p.source(), "One.\n\nTwo.\n\n")
+    p.say("# 1. - kept")
+    equal("spoken marks are not changed", p.texts()[-1], "# 1. - kept")
+    p.open("**Bold.**", "markdown")
+    p.say("more")
+    equal("after marks", p.source(), "**Bold.** more")
+    p.close()
+
+
+# ------------------------------------------------------------------ targets
+
+def test_sentences(open_page):
+    p = open_page()
+    for lang, text, want in (
+            ("en", "Mr. Smith paid 3.5 dollars. Then he left.", ["Mr. Smith paid 3.5 dollars.", "Then he left."]),
+            ("en", "“Go now.” She went... Nobody knew why… The end", ["“Go now.”", "She went...", "Nobody knew why…", "The end"]),
+            ("en", "Ask J. K. Rowling, e.g. today. So did I. Then we left.", ["Ask J. K. Rowling, e.g. today.", "So did I.", "Then we left."]),
+            ("de", "Das ist z.B. Äpfel. Dr. Weber kam „heute.“ Gut.", ["Das ist z.B. Äpfel.", "Dr. Weber kam „heute.“", "Gut."]),
+            ("tr", "Dr. Ali geldi. Saat 3.5 oldu!", ["Dr. Ali geldi.", "Saat 3.5 oldu!"]),
+            ("en", "One line\nruns on. Two.", ["One line\nruns on.", "Two."])):
+        p.open([block(text)], lang=lang)
+        got = p.js("editor.resolve({unit: 'sentence', which: 'all'}).map(r => (editor.select(r), editor.textAround(500).selection))")
+        equal(f"{lang}: {text[:20]}", got, want)
+    p.close()
+
+
+STORY = [block("One", style="h1"), block("Alpha is here. Beta came. Gamma went."), block("Delta stayed."),
+         block("Two", style="h1"), block("Epsilon ran. Zeta hid.")]
+
+
+def found(p, target):
+    """The words of what a target means."""
+    return p.js("(target) => editor.resolve(target).map(r => (editor.select(r), editor.textAround(999).selection))", target)
+
+
+def test_targets(open_page):
+    p = open_page()
+    p.open(STORY)
+
+    def at(block=1, offset=20):
+        p.cursor(block, offset)
+
+    for target, want in (
+            ({"unit": "sentence"}, ["Beta came."]),
+            ({"unit": "sentence", "which": "last", "count": 2}, ["Alpha is here.", "Beta came."]),
+            ({"unit": "sentence", "which": "next"}, ["Gamma went."]),
+            ({"unit": "sentence", "which": "first"}, ["One"]),
+            ({"unit": "sentence", "which": "final", "count": 2}, ["Epsilon ran.", "Zeta hid."]),
+            ({"unit": "sentence", "which": 3}, ["Beta came."]),
+            ({"unit": "word"}, ["came"]),
+            ({"unit": "paragraph"}, ["Alpha is here. Beta came. Gamma went."]),
+            ({"unit": "paragraph", "which": "next"}, ["Delta stayed."]),
+            ({"unit": "section"}, ["One\nAlpha is here. Beta came. Gamma went.\nDelta stayed."]),
+            ({"unit": "section", "which": "final"}, ["Two\nEpsilon ran. Zeta hid."]),
+            ({"unit": "sentence", "containing": "ZETA"}, ["Zeta hid."]),
+            ({"unit": "paragraph", "containing": "a", "which": "first"}, ["Alpha is here. Beta came. Gamma went."])):
+        at()
+        equal(str(target), found(p, target), want)
+    at()
+    for target, part in (({"unit": "selection"}, "Nothing is selected"), ({"unit": "dictated"}, "no dictated"),
+                         ({"unit": "sentence", "containing": "omega"}, "omega"), ({"unit": "sentence", "which": 99}, "no such sentence")):
+        why = p.error("(t) => editor.resolve(t)", target)
+        check(f"message for {target}", part in why, why)
+
+    def does(expr, want, said, block=1, offset=20):
+        p.open(STORY)
+        p.cursor(block, offset)
+        equal(f"{expr}: answer", p.js(f"editor.{expr}"), said)
+        equal(f"{expr}: text", p.texts(), want)
+        p.js("editor.undo()")
+        equal(f"{expr}: one Undo", p.blocks(), STORY)
+
+    does("deleteTarget({unit: 'sentence'})", ["One", "Alpha is here. Gamma went.", "Delta stayed.", "Two", "Epsilon ran. Zeta hid."], "1 sentence")
+    does("deleteTarget({unit: 'sentence', containing: 'gamma'})", ["One", "Alpha is here. Beta came.", "Delta stayed.", "Two", "Epsilon ran. Zeta hid."], "1 sentence")
+    does("deleteTarget({unit: 'sentence', which: 'final', count: 3})", ["One", "Alpha is here. Beta came. Gamma went.", "Delta stayed."], "3 sentences")
+    does("deleteTarget({unit: 'paragraph', which: 'next'})", ["One", "Alpha is here. Beta came. Gamma went.", "Two", "Epsilon ran. Zeta hid."], "1 paragraph")
+    does("deleteTarget({unit: 'section'})", ["Two", "Epsilon ran. Zeta hid."], "1 section")
+    does("deleteTarget({unit: 'word'})", ["One", "Alpha is here. Beta. Gamma went.", "Delta stayed.", "Two", "Epsilon ran. Zeta hid."], "1 word")
+    does("deleteTarget({unit: 'document'})", [""], "1 document")
+    does("replaceText({find: 'beta', with: 'bella'})", ["One", "Alpha is here. Bella came. Gamma went.", "Delta stayed.", "Two", "Epsilon ran. Zeta hid."], "1 place")
+    does("replaceText({find: 'a ', with: '_ ', all: true})", ["One", "Alph_ is here. Bet_ came. Gamm_ went.", "Delt_ stayed.", "Two", "Epsilon ran. Zet_ hid."], "5 places")
+    does("setTarget({unit: 'sentence', which: 'final'}, 'Eta sat.')", ["One", "Alpha is here. Beta came. Gamma went.", "Delta stayed.", "Two", "Epsilon ran. Eta sat."], "1 sentence")
+    does("moveTarget({unit: 'paragraph'}, 'down')", ["One", "Delta stayed.", "Alpha is here. Beta came. Gamma went.", "Two", "Epsilon ran. Zeta hid."], "1 paragraph")
+    does("moveTarget({unit: 'section'}, 'down')", ["Two", "Epsilon ran. Zeta hid.", "One", "Alpha is here. Beta came. Gamma went.", "Delta stayed."], "1 section")
+    does("moveTarget({unit: 'sentence'}, 'up')", ["One", "Beta came. Alpha is here. Gamma went.", "Delta stayed.", "Two", "Epsilon ran. Zeta hid."], "1 sentence")
+    does("moveTarget({unit: 'sentence'}, {after: {unit: 'sentence', containing: 'gamma'}})", ["One", "Alpha is here. Gamma went. Beta came.", "Delta stayed.", "Two", "Epsilon ran. Zeta hid."], "1 sentence")
+
+    p.open(STORY)
+    p.cursor(1, 20)
+    equal("formatTarget", [p.js("editor.formatTarget({unit: 'sentence'}, 'bold')"), p.blocks()[1]["runs"][1]], ["1 sentence", {"text": "Beta came.", "b": True}])
+    p.js("editor.formatTarget({unit: 'sentence'}, 'b', false)")
+    equal("and off", p.blocks()[1], STORY[1])
+    equal("styleTarget", [p.js("editor.styleTarget({unit: 'paragraph'}, 'h2')"), p.blocks()[1]["style"]], ["1 paragraph", "h2"])
+    equal("selectTarget", [p.js("editor.selectTarget({unit: 'sentence', which: 'final'})"), p.js("editor.textAround(99).selection")], ["1 sentence", "Zeta hid."])
+    equal("textAround", p.js("editor.textAround(6)"), {"before": " ran. ", "after": "", "selection": "Zeta h"})
+
+    p.open([block()])
+    p.say("First words.", "More words here.")
+    equal("dictated", found(p, {"unit": "dictated"}), [" More words here."])
+    p.cursor(0, 0)
+    p.type("So. ")
+    equal("dictated follows the text", p.js("editor.deleteTarget({unit: 'dictated', count: 2})"), "2 dictated passages")
+    equal("and goes", [t.strip() for t in p.texts()], ["So."])
+
+    p.open([block("before")])
+    p.js("editor.edit(tr => { tr.insertText('X', 1); tr.insertText('Y', 1) })")
+    p.type("z")
+    p.js("editor.undo(); editor.undo()")
+    equal("edit() is one step of its own", p.texts(), ["before"])
+    p.close()
+
+
+def test_targets_markdown(open_page):
+    p = open_page()
+    source = "# One\n\nA **bold one.** Then a\nsecond line. End.\n\nLast paragraph.\n\n## Two\n\n- item"
+
+    def does(expr, want, line=3, offset=2):
+        p.open(source, "markdown")
+        p.cursor(line, offset)
+        p.js(f"editor.{expr}")
+        equal(expr, p.source(), want)
+        p.js("editor.undo()")
+        equal(f"{expr}: one Undo", p.source(), source)
+
+    does("deleteTarget({unit: 'sentence', containing: 'bold'})", source.replace("A **bold one.** ", ""), 0, 0)
+    does("deleteTarget({unit: 'sentence', which: 'current'})", source.replace("Then a\nsecond line. ", ""))
+    does("deleteTarget({unit: 'paragraph'})", "# One\n\nLast paragraph.\n\n## Two\n\n- item")
+    does("deleteTarget({unit: 'section', containing: 'two'})", "# One\n\nA **bold one.** Then a\nsecond line. End.\n\nLast paragraph.")
+    does("replaceText({find: 'bold one', with: 'big one'})", source.replace("bold one", "big one"))
+    does("formatTarget({unit: 'sentence', containing: 'last'}, 'i')", source.replace("Last paragraph.", "*Last paragraph.*"))
+    does("styleTarget({unit: 'paragraph', containing: 'last'}, 'h2')", source.replace("Last paragraph.", "## Last paragraph."))
+    does("styleTarget({unit: 'paragraph', containing: 'two'}, 'p')", source.replace("## Two", "Two"))
+    does("setTarget({unit: 'paragraph', containing: 'last'}, 'New.\\n\\nMore.')", source.replace("Last paragraph.", "New.\n\nMore."))
+    does("moveTarget({unit: 'paragraph', containing: 'last'}, 'up')", "# One\n\nLast paragraph.\n\nA **bold one.** Then a\nsecond line. End.\n\n## Two\n\n- item")
+    p.open(source, "markdown")
+    equal("outline", [(h["level"], h["text"]) for h in p.js("editor.outline()")], [(1, "One"), (2, "Two")])
+    equal("words are counted without marks", p.js("editor.stats()"), {"words": 13, "characters": 61, "paragraphs": 5})
+    equal("finding sees the shown text", p.js("editor.find('a bold one. then a second').length"), 1)
+    p.close()
+
+
+# ------------------------------------------------------------------ reading and finding
+
+def read(p, scope):
+    return p.js("(s) => { const r = editor.sentences(s); return [r.list.map(x => x.text), r.from, r.to] }", scope)
+
+
+def test_reading_and_finding(open_page):
+    p = open_page()
+    p.open([block("A", style="h1"), block("One here. Two here. Three here."), block("Last one.")])
+    p.cursor(1, 12)
+    every = ["A", "One here.", "Two here.", "Three here.", "Last one."]
+    equal("sentence", read(p, "sentence"), [every, 2, 3])
+    equal("here", read(p, "here"), [every, 2, 5])
+    equal("paragraph", read(p, "paragraph"), [every[1:4], 0, 3])
+    equal("chapter", read(p, "chapter"), [every, 0, 5])
+    p.cursor(1, 12, (1, 14))
+    equal("selection", read(p, "selection"), [["o"], 0, 1])
+    p.cursor(1, 12)
+    equal("nothing selected", read(p, "selection"), [[], 0, 0])
+
+    p.js("window.r = editor.sentences('here'); editor.highlight('reading', [r.list[2]])")
+    equal("reading is highlighted", p.inner_text(".vi-hl-reading"), "Two here.")
+    p.cursor(1, 0)
+    p.type("Big ")
+    equal("list and highlight stay on their words", [p.js("[r.list[2].text, r.list[0].text]"), p.inner_text(".vi-hl-reading")], [["Two here.", "A"], "Two here."])
+    p.js("editor.highlight('find', editor.find('HERE'))")
+    equal("find and reading side by side", p.js("[document.querySelectorAll('.vi-hl-find').length > 2, document.querySelectorAll('.vi-hl-reading').length > 0]"), [True, True])
+    p.js("editor.highlight('find', []); editor.highlight('reading', [])")
+    equal("cleared", p.js("document.querySelectorAll('[class*=vi-hl]').length"), 0)
+    equal("matching case", p.js("[editor.find('here').length, editor.find('Here', {matchCase: true}).length, editor.find('\"').length]"), [3, 0, 0])
+
+    p.open("# Head\n\n```\ncode here\n```\nSome **bold** text. A [link](x.html).\n\n| a | b |\n|---|---|\n| c | **d** |", "markdown")
+    p.cursor(0, 0)
+    equal("read without marks and fences", read(p, "here")[0], ["Head", "code here", "Some bold text.", "A link.", "a b", "c d"])
+    p.js("editor.highlight('reading', [editor.find('d')[editor.find('d').length - 1]])")
+    equal("highlight inside a rendered table", p.inner_text(".md-cell .vi-hl-reading"), "d")
+
+    p.open([block(f"Paragraph {i}.") for i in range(200)], focus=False)
+    p.js("editor.highlight('reading', [editor.find('Paragraph 150.')[0]], {scroll: true})")
+    check("scrolls to the highlight", p.is_visible(".vi-hl-reading") and p.js("document.querySelector('main').scrollTop") > 1000)
+    p.close()
+
+
+def test_sessions(open_page):
+    p = open_page()
+    a = p.open([block(f"a {i}") for i in range(100)])
+    p.say("In A.")
+    p.js("document.querySelector('main').scrollTop = 700")
+    b = p.open([block("b")])
+    p.say("In B.")
+    equal("each has its place", [p.js("editor.current"), p.js("document.querySelector('main').scrollTop")], [b, 0])
+    equal("blocks of one not shown", p.js("(id) => editor.blocks(id).length", a), 100)
+    p.js("(id) => editor.show(id)", a)
+    equal("scroll position", p.js("document.querySelector('main').scrollTop"), 700)
+    p.undo_dictated()
+    equal("its own dictated memory", p.texts()[-1], "a 99")
+    p.js("(id) => editor.show(id)", b)
+    p.js("editor.undo()")
+    equal("its own undo", p.texts(), ["b"])
+    p.js("editor.undo(); editor.undo()")
+    equal("undo does not cross documents", p.texts(), ["b"])
+    p.js("([a, b]) => editor.open({id: a, mode: 'rich', blocks: []})", [a, b])
+    equal("opening an open one keeps it", p.js("(id) => editor.blocks(id).length", a), 100)
+    p.js("(id) => editor.replace({id, mode: 'rich', settings: {}, blocks: [{style: 'p', runs: [{text: 'restored'}]}]})", b)
+    p.js("editor.undo()")
+    equal("replace gives new content without undo", p.texts(), ["restored"])
+    p.js("(id) => editor.close(id)", b)
+    equal("closed", [p.js("editor.current"), p.inner_text(".vi-page").strip()], [None, ""])
+    p.close()
+
+
+def test_screens(open_page):
+    p = open_page()
+    story = [block("The Secret Garden", style="title"), block("Chapter One", style="h1"),
+             block("“It was a nightmare,” she said. The door was ", {"text": "open", "i": True}, ", and nobody answered. A long paragraph goes on so that the lines wrap and show their height."),
+             block("Normal text with ", {"text": "bold", "b": True}, " and ", {"text": "underlined", "u": True}, " words.\fAfter the break.")]
+    for theme in ("light", "dark"):
+        p.js("(t) => document.documentElement.dataset.theme = t", theme)
+        p.open(story)
+        p.shot(f"rich-{theme}")
+        p.open(MARKDOWN, "markdown", focus=False)
+        p.shot(f"markdown-{theme}")
+        p.cursor(3, 2)
+        p.js("editor.focus()")
+        p.cursor(3, 2)
+        p.shot(f"markdown-cursor-{theme}")
+        p.cursor(13, 3)
+        p.shot(f"markdown-code-{theme}")
+        p.cursor(20, 4)
+        p.shot(f"markdown-table-{theme}")
+    p.close()
+
+
+# ------------------------------------------------------------------ speed
+
+NOVEL = """() => {
+  const words = 'the door was open and nobody answered when she called into the dark garden again'.split(' ');
+  return Array.from({length: 3000}, (_, i) => {
+    if (i % 100 === 0) return {style: 'h1', runs: [{text: 'Chapter ' + (i / 100 + 1)}]};
+    let text = '';
+    for (let w = 0; w < 40; w++) text += (w % 10 ? ' ' : (w ? '. The ' : 'Then ')) + words[(i + w * 7) % words.length];
+    return {style: 'p', runs: [{text: text + '.'}]};
+  });
+}"""
+
+# Milliseconds until the page is drawn again.
+TIMED = """async (code) => { const start = performance.now(); await eval(code); document.body.offsetHeight;
+  return performance.now() - start }"""
+
+def median_and_worst(values):
+    values = sorted(values)
+    return round(values[len(values) // 2], 1), round(values[int(len(values) * 0.95)], 1)
+
+
+def type_timed(p, keys=30):
+    """Each real key: from before it is handled until the change is made and the
+    page is laid out again (painting not included)."""
+    p.js("""() => { window.times = []; if (window.timing) return; window.timing = true;
+        let start = 0;
+        addEventListener('keydown', () => (start = performance.now()), true);
+        addEventListener('input', () => setTimeout(() => { document.body.offsetHeight; times.push(performance.now() - start) }), true);
+    }""")
+    for c in "a quick brown fox jumps over the lazy dog and more"[:keys]:
+        p.keyboard.press("Space" if c == " " else c)
+        p.wait_for_timeout(100)
+    return median_and_worst(p.js("window.times"))
+
+
+def share(p):
+    """What the editor itself takes for a typed character, without the browser's layout."""
+    return median_and_worst(p.js("""() => Array.from({length: 30}, () => { const start = performance.now();
+        editor.edit(tr => tr.insertText('x')); return performance.now() - start })"""))
+
+
+def test_speed(open_page):
+    p = open_page()
+    novel = p.js(NOVEL)
+    words = sum(len(b["runs"][0]["text"].split()) for b in novel)
+    p.js("(blocks) => window.novel = {id: 'novel', mode: 'rich', settings: {}, blocks}", novel)
+    opened = p.js(TIMED, "editor.open(novel); editor.show('novel'); editor.focus()")
+    numbers = {"words": words, "open": round(opened)}
+    p.cursor(1500, 20)
+    p.js("document.querySelector('.vi-page > :nth-child(1501)').scrollIntoView()")
+    numbers["typing"] = type_timed(p)
+    numbers["editor's share"] = share(p)
+    numbers["blocks"] = round(p.js(TIMED, "editor.blocks()"), 1)
+    p.type("q")
+    numbers["blocks after a key"] = round(p.js(TIMED, "editor.blocks()"), 1)
+    numbers["delete sentence"] = round(p.js(TIMED, "editor.deleteTarget({unit: 'sentence'})"))
+    numbers["dictate"] = round(p.js(TIMED, "editor.insertDictated('More words.')"))
+    numbers["stats"] = round(p.js(TIMED, "editor.stats()"))
+    p.open([block("short")])
+    numbers["show the novel again"] = round(p.js(TIMED, "editor.show('novel')"))
+
+    # Plain prose with some formatting, and as a harder case formatting in every line.
+    for name, every in (("markdown", 7), ("markdown, all formatted", 1), ("plain text", 0)):
+        lines = ["## Heading" if i % 20 == 0 else f"Line {i} with **bold**, *italic* and [a link](x) in it." if every and i % every == 0
+                 else f"Line {i} of the story, where nothing needs to be shown differently." for i in range(10000)]
+        p.js("""([name, mode, lines]) => window.long = {id: name, mode, settings: {}, blocks: lines.map(t => ({style: 'p', runs: [{text: t}]}))}""",
+             [name, "markdown" if every else "text", lines])
+        numbers[name + " open"] = round(p.js(TIMED, "editor.open(long); editor.show(long.id); editor.focus()"))
+        p.cursor(5001, 10)
+        p.js("document.querySelector('.vi-page > :nth-child(5002)').scrollIntoView({block: 'center'})")
+        numbers[name + " typing"] = type_timed(p)
+        numbers[name + " editor's share"] = share(p)
+    print("NUMBERS (ms; typing is median, 95th percentile):", numbers, flush=True)
+    check("a novel opens in under 1 s", numbers["open"] < 1000, numbers)
+    check("blocks() is under 50 ms", numbers["blocks"] < 50 and numbers["blocks after a key"] < 50, numbers)
+    # The goal is 16 ms a key. These limits are loose, for a busy computer, and
+    # catch work that grows with the square of the length. The browser's own
+    # editing of 10000 paragraphs alone takes longer than 16 ms.
+    check("typing in a novel is quick", numbers["typing"][0] < 33, numbers)
+    check("the editor's part of a key in 10000 lines is bounded", numbers["markdown editor's share"][0] < 60, numbers)
+    p.close()
+
+
+def main():
+    if not BINARY.exists():
+        raise SystemExit(f"FAIL build first: {BINARY} is missing")
+    names = [a for a in sys.argv[1:] if "/" not in a]
+    tests = [f for n, f in globals().items() if n.startswith("test_") and (not names or n[5:] in names)]
+    # "2/3": the second of three equal parts, so that parts can run side by side.
+    for part in [a for a in sys.argv[1:] if "/" in a]:
+        i, n = map(int, part.split("/"))
+        tests = tests[i - 1::n]
+    tmp = Path(tempfile.mkdtemp(prefix="vocalink-editor-"))
+    server, port = start_server(tmp)
+    key = (tmp / "data" / "session").read_text()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            for test in tests:
+                print("--", test.__name__[5:], flush=True)
+                opened = []
+
+                def open_page():
+                    opened.append(Page(browser, f"http://localhost:{port}/?k={key}"))
+                    return opened[-1]
+
+                try:
+                    test(open_page)
+                except Exception as e:
+                    check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")
+                    traceback.print_exc()
+                    for page in opened:
+                        try:
+                            page.context.close()
+                        except Exception:
+                            pass
+            browser.close()
+    finally:
+        server.kill()
+        server.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"\n{len(failed)} failed" + ("" if not failed else ": " + "; ".join(failed)))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
