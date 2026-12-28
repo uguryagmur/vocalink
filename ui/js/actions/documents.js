@@ -1,7 +1,7 @@
 // Documents and files.
 
 import {
-  backToDocument, documentNamed, nothing, object, oneOf, open, quoted, reopen, subject, tab, text,
+  backFromNew, backToDocument, documentNamed, made, nothing, object, oneOf, open, quoted, reopen, subject, tab, text,
 } from "./base.js";
 
 const { list, action } = subject();
@@ -11,9 +11,10 @@ action({
   would: () => "Start a new document", title: "New document", keys: ["mod+N"], palette: true,
   voice: { description: "Start a new, empty document.", parameters: object({ title: text }) },
   confirm: (app) => open(app) ? "Leave this document and start a new one?" : "",
-  revert: backToDocument,
-  run: async (app, { title }) => {
-    await app.docs.create({ title, mode: app.docs.current?.mode });
+  revert: backFromNew,
+  run: async (app, args) => {
+    await app.docs.create({ title: args.title, mode: app.docs.current?.mode });
+    made(app, args);
     app.editor.focus();
     return "Started a new document";
   },

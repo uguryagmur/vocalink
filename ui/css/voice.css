@@ -10,6 +10,13 @@ body:has(> .review) #toasts { bottom: auto; top: 96px; }
 .review-text { max-height: 35vh; overflow: auto; margin: 0 0 8px; white-space: pre-wrap; font: 16px/1.6 var(--serif); }
 .review-text del { color: var(--error); text-decoration: line-through; }
 .review-text ins { background: var(--highlight); text-decoration: underline; }
+/* No room beside: the offer at the top, the card under it, the microphone free. */
+@media (max-width: 600px), (max-height: 520px) {
+  .review { top: 46px; bottom: auto; display: flex; flex-direction: column; max-height: 36vh; padding: 8px 10px; width: calc(100vw - 16px); }
+  .review .review-text { flex: 1; min-height: 0; margin-bottom: 4px; }
+  body:has(> .review) #toasts { top: calc(54px + 36vh); }
+  body:has(> .review) .toast { max-height: calc(64vh - 210px); }
+}
 .review-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--gap); }
 .recording-job { bottom: 16px; z-index: 19; display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap); }
 .recording-job span { flex: 1 1 100%; overflow-wrap: anywhere; }

@@ -1,6 +1,7 @@
 // Diagrams by command: made from the text by the assistant, or from a template
 // to fill in by hand. Also saves the pictures, which the editor only asks for.
 
+import { made as remember } from "../actions/base.js";
 import { api } from "../core/api.js";
 import { message } from "../core/dialogs.js";
 import { diagramSource, lines } from "../editor/markdown.js";
@@ -142,7 +143,8 @@ async function working(app, job) {
   }
 }
 
-export async function make(app, { kind, about = "", target }) {
+export async function make(app, args) {
+  const { kind, about = "", target } = args;
   if (!kind) return template(app);
   const model = app.assistant?.model;
   if (!model) throw new Error(DOWNLOAD);
@@ -164,6 +166,7 @@ export async function make(app, { kind, about = "", target }) {
     return "Updated the diagram." + note;
   }
   const { made } = await place(app, answer.title, answer.mermaid);
+  if (made) remember(app, args);
   return (made || "Drew the diagram") + "." + note;
 }
 

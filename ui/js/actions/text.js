@@ -2,7 +2,7 @@
 
 import { withMarks } from "../editor/sentences.js";
 import {
-  TARGET, WORDS, asks, backToDocument, keepSelection, large, nothing, object, onTarget, oneOf, open, passage, quoted, span, stateOf, named, subject, text, times, whole, working,
+  TARGET, WORDS, asks, backFromNew, keepSelection, large, nothing, object, onTarget, oneOf, open, passage, quoted, span, stateOf, named, subject, text, times, whole, working,
 } from "./base.js";
 
 const { list, action, editing } = subject();
@@ -79,7 +79,7 @@ action({
     parameters: object({ kind: oneOf("characters", "story", "timeline", "mindmap"), about: { ...text, description: "what to show, in the user's words" }, target: TARGET }, ["kind"]),
   },
   // A new document is left again; a block in this one is taken back like any text.
-  revert: (app) => (app.docs.current.mode === "markdown" ? undefined : backToDocument(app)),
+  revert: (app, args) => (app.docs.current.mode === "markdown" ? undefined : backFromNew(app, args)),
   // Without a kind (keys, palette) a template is offered.
   run: async (app, args) => (await import("../voice/diagram.js")).make(app, args),
 });

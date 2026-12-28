@@ -3,13 +3,54 @@
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
 
+// Back to the writing, for a keyboard that was on a card: never to nowhere.
+export const home = () => window.app?.editor.focus();
+
+// One card is in front: where space is short, only that one shows (shell.css).
+function front(toast) {
+  const box = document.querySelector("#toasts");
+  const cards = [...box.children];
+  const chosen = toast || cards.at(-1);
+  for (const card of cards) {
+    card.classList.toggle("front", card === chosen);
+    const more = card.querySelector(".more");
+    more.hidden = cards.length < 2;
+    more.textContent = `+${cards.length - 1} more`;
+  }
+}
+
+// The card before this one; after the oldest the newest again.
+function older(toast) {
+  const cards = [...document.querySelector("#toasts").children];
+  return cards.at(cards.indexOf(toast) - 1);
+}
+
+// To the newest card, and from a card to the one before it. A rewrite to decide
+// on comes after the cards.
+export function nextCard() {
+  const cards = [...document.querySelector("#toasts").children];
+  const review = document.querySelector(".review");
+  const on = cards.find((c) => c.contains(document.activeElement));
+  const next = on ? (on === cards[0] && review) || older(on) : (!review?.contains(document.activeElement) && cards.at(-1)) || review || cards.at(-1);
+  if (!next) return;
+  if (next !== review) front(next);
+  next.querySelector("button:not(.more):not(:disabled)")?.focus();
+}
+
+export function escapes(e) {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  e.stopPropagation();
+  home();
+}
+
 // `dismissed` runs when the user closes it without using a button.
 export function message(text, { kind = "info", actions = [], sticky = false, dismissed } = {}) {
   const box = document.querySelector("#toasts");
   // Saying the same thing again replaces it.
-  for (const old of box.children) if (old.dataset.text === text) old.remove();
-  const toast = h("div", { class: "toast " + kind, "data-text": text, role: kind === "error" ? "alert" : "status" }, h("span", {}, text));
-  const close = () => toast.remove();
+  for (const old of [...box.children]) if (old.dataset.text === text) remove(old);
+  const toast = h("div", { class: "toast " + kind, "data-text": text, role: kind === "error" ? "alert" : "status", onkeydown: escapes }, h("span", {}, text));
+  const close = () => remove(toast);
   // `keep`: the message stays; what it runs closes it once it has worked.
   for (const { label, run, keep } of actions) {
     const press = () => {
@@ -19,12 +60,35 @@ export function message(text, { kind = "info", actions = [], sticky = false, dis
     };
     toast.append(h("button", { class: "link", onmousedown: (e) => e.preventDefault(), onclick: press }, label));
   }
-  toast.append(h("button", { class: "plain small", "aria-label": "Close message", onclick: () => (close(), dismissed?.()) }, icon("close")));
+  toast.append(h("button", { class: "link more", hidden: true, onmousedown: (e) => e.preventDefault(), onclick: () => {
+    const next = older(toast);
+    const had = toast.contains(document.activeElement);
+    front(next);
+    if (had) next.querySelector(".more").focus();
+  } }),
+    h("button", { class: "plain small shut", "aria-label": "Close message", onmousedown: (e) => e.preventDefault(), onclick: () => {
+      // Closing one after the other: the keyboard goes on to the next.
+      const next = toast.contains(document.activeElement) && box.children.length > 1 && older(toast);
+      remove(toast, next);
+      dismissed?.();
+    } }, icon("close")));
   box.append(toast);
-  while (box.children.length > 4) box.firstChild.remove();
+  while (box.children.length > 4) remove(box.firstChild);
+  front();
   // Longer texts, and those with something to press, stay longer.
   if (!sticky && kind !== "error") setTimeout(close, Math.max(actions.length ? 9000 : 4000, text.length * 70));
   return { close };
+}
+
+// Takes a card away. A keyboard that was on it goes to `next`, else to the text.
+function remove(toast, next) {
+  if (!toast.isConnected) return;
+  const had = toast.contains(document.activeElement);
+  toast.remove();
+  front(next || undefined);
+  if (!had) return;
+  if (next) next.querySelector("button:not(.more)").focus();
+  else home();
 }
 
 // A dialog that goes away when closed; resolves with what it was closed with.

@@ -54,7 +54,7 @@ OTHERS = ("save_as export print rename_document next_tab previous_tab toggle_dic
           "underline strikethrough subscript superscript grow_font shrink_font grow_font_point shrink_font_point clear_format "
           "copy_format paste_format paste_plain indent_more indent_less line_spacing page_break link repeat replace_text find_next "
           "go_to_place move_up move_down nbsp nbhyphen insert_date pause_reading read_next read_previous read_faster read_slower palette library sidebar versions "
-          "settings models shortcuts setup theme focus_mode quit write_down").split()
+          "settings models shortcuts setup theme focus_mode quit write_down go_to_card").split()
 
 
 def test_the_list(open_page):
@@ -799,10 +799,8 @@ def test_rewrite_among_words(open_page):
     p.click(".review button:has-text('Use it')")
     equal("used", p.texts(), ["Short."])
     equal("the cursor is not moved onto the new wording", [p.js("editor.textAround(50).before"), p.js("editor.textAround(50).selection")], ["", ""])
-    older = "log.messages.filter(m => !m.closed && m.actions.some(a => a.label === 'Undo'))[0].actions[0].run()"
-    p.js(older)
-    equal("the older card does not claim to undo the new wording", p.texts(), ["Short."])
-    check("and says so", "Take that back first" in p.messages()[-1], p.messages())
+    left = p.js("log.messages.filter(m => !m.closed && m.actions.some(a => a.label === 'Undo')).map(m => m.text)")
+    equal("the card of the whole passage went with its offer", left, ["“Make the first paragraph shorter.” — Rewrote the passage."])
     p.press("Write it instead")
     equal("the rewrite's card writes its instruction, not the whole passage again",
           " ".join(p.texts()).count("Before."), 1)

@@ -84,6 +84,36 @@ export const backToDocument = (app) => {
   return () => id && app.docs.current?.id !== id && reopen(app, id);
 };
 
+// What makes a new document remembers it here, to take it away again.
+export function made(app, args) {
+  const { id } = app.docs.current;
+  args.made = { id, was: contents(app, id) };
+}
+const contents = (app, id) => JSON.stringify([app.docs.tabs.find((d) => d.id === id)?.title, app.editor.blocks(id)]);
+
+// Back, and the document that was made goes to the trash if it is as it was
+// made. Returns what stays, if something does.
+export const backFromNew = (app, args) => {
+  const back = backToDocument(app);
+  return async () => {
+    await back();
+    if (!args.made) return;
+    const { id, was } = args.made;
+    const doc = app.docs.tabs.find((d) => d.id === id);
+    // Closed meanwhile: an empty one is in the trash, another was kept on purpose.
+    if (!doc) {
+      const kept = (await app.api("/api/docs")).find((d) => d.id === id);
+      return kept && `${quoted(kept.title || "Untitled")} was closed meanwhile, so it stays in your library.`;
+    }
+    const why = doc.home.kind === "file" ? "is saved as a file" : contents(app, id) !== was ? "was changed since"
+      : app.dictation?.pending(id) ? "is still being written in" : "";
+    if (why) return `Back where you were. ${quoted(doc.title || "Untitled")} ${why}, so it stays.`;
+    // Not waited for: removing waits for the words spoken so far, and this Undo
+    // has its turn among them.
+    void app.docs.remove(id).catch(app.report);
+  };
+};
+
 // A kind of document that cannot hold something says so once for each; a spoken
 // instruction says it every time.
 const told = new Set();

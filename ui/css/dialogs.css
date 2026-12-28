@@ -81,7 +81,7 @@ ul.models { margin: 0; padding: 0; list-style: none; }
 
 @media (max-width: 760px) {
   .settings[open] { grid: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .settings nav { grid-row: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .settings nav { grid-row: auto; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); }
   .settings nav button { flex: none; }
   .settings label.row { grid-template-columns: minmax(0, 1fr); }
   .settings label.row small { grid-column: 1; }
