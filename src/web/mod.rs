@@ -1,7 +1,10 @@
 //! The local server behind the page. It listens on this computer only.
 
+mod assistant;
 mod docs;
+mod files;
 mod models;
+mod settings;
 mod speech;
 
 use crate::{
@@ -130,8 +133,11 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/ping", get(|| async { "vocalink" }))
         .route("/api/quit", post(quit))
+        .merge(assistant::routes())
         .merge(docs::routes())
+        .merge(files::routes())
         .merge(models::routes())
+        .merge(settings::routes())
         .merge(speech::routes())
         .fallback(get(asset))
         .layer(DefaultBodyLimit::max(100 << 20))

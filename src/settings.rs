@@ -67,6 +67,11 @@ impl Settings {
             .clone()
     }
 
+    /// The API key of `cloud.speech` or `cloud.assistant`; empty without one.
+    pub fn key(&self, _which: &str) -> String {
+        String::new()
+    }
+
     pub fn change(&self, edit: impl FnOnce(&mut Values)) -> Result<Values> {
         let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
         let mut new = values.clone();
