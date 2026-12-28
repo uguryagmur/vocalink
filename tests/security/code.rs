@@ -126,6 +126,9 @@ fn the_only_outside_addresses_are_reviewed_ones() {
     ];
     let mut reviewed =
         vec!["src/models/download.rs: https://{HOST}/{}/resolve/main/{}".to_string()];
+    // An example in a question, and what is put before an address without it.
+    reviewed.push("ui/js/actions/format.js: https://example.com,".into());
+    reviewed.push("ui/js/editor/format.js: https://".into());
     reviewed.extend(services.map(|url| format!("src/web/settings.rs: {url}")));
     downloads.sort();
     reviewed.sort();
@@ -317,7 +320,6 @@ fn the_page_loads_nothing_from_outside() {
             "EventSource",
             "sendBeacon",
             "RTCPeerConnection",
-            "window.open",
             "location.href",
             "location.assign",
             "location.replace",
@@ -330,6 +332,9 @@ fn the_page_loads_nothing_from_outside() {
         ] {
             assert!(!text.contains(word), "{name} contains {word}");
         }
+        // A link of the user's text, after a click and naming who sees the address.
+        let links = usize::from(name == "ui/js/actions/base.js");
+        assert_eq!(text.matches("window.open(").count(), links, "{name}");
         for attribute in ["src=\"", "href=\""] {
             for (at, _) in text.match_indices(attribute) {
                 let value = &text[at + attribute.len()..];

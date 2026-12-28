@@ -5,7 +5,7 @@ name: Tests (Windows)
 
 on:
   push:
-    branches: [main, next, wp/r2-apps]
+    branches: [main, next]
   workflow_dispatch:
   workflow_call:
     inputs:

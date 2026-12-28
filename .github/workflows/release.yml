@@ -7,7 +7,7 @@ name: Release
 
 on:
   push:
-    branches: [release, wp/r2-apps]
+    branches: [release]
   workflow_dispatch:
     inputs:
       dry_run:
