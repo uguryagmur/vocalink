@@ -1,7 +1,7 @@
 //! Reading aloud: the Mac's `say` command, or `espeak-ng` elsewhere (a robotic
 //! stand-in for the prototype). Both write a WAV the page plays.
 
-use crate::store::now_ms;
+use crate::{store::now_ms, worker::offline_command};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
@@ -27,7 +27,7 @@ pub fn voices(lang: &str) -> Result<Vec<Voice>> {
     if !cfg!(target_os = "macos") {
         return Ok(Vec::new());
     }
-    let out = Command::new("say").args(["-v", "?"]).output()?;
+    let out = offline_command("/usr/bin/say").args(["-v", "?"]).output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let mut names: Vec<String> = text
         .lines()
@@ -65,7 +65,7 @@ pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<V
 
     let mut cmd;
     if cfg!(target_os = "macos") {
-        cmd = Command::new("say");
+        cmd = offline_command("/usr/bin/say");
         let chosen = match voice.filter(|v| !v.is_empty()) {
             Some(v) => Some(v.to_string()),
             None => voices(lang)?.into_iter().next().map(|v| v.name),

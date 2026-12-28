@@ -1,0 +1,267 @@
+//! The AI child processes. The server loads no model itself: speech runs in
+//! `vocalink stt-worker`, which cuts itself off from the network first. One
+//! JSON object per line goes each way.
+
+use crate::stt::{self, Detector, Engine};
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    ffi::OsStr,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+/// For a helper that is given the manuscript or her voice but cannot cut itself
+/// off: on a Mac it is started inside a sandbox without network.
+pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
+    if cfg!(target_os = "macos") {
+        let mut cmd = Command::new("/usr/bin/sandbox-exec");
+        cmd.args(["-p", "(version 1)(allow default)(deny network*)"])
+            .arg(program);
+        cmd
+    } else {
+        Command::new(program)
+    }
+}
+
+/// A running child that is asked one thing at a time. Dropping it kills it.
+pub struct Helper {
+    child: Child,
+    stdin: ChildStdin,
+    lines: mpsc::Receiver<String>,
+}
+
+impl Helper {
+    /// Starts the program and waits until it says `{"ready":true}`.
+    pub fn start(command: &mut Command, timeout: Duration) -> Result<Helper> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let stdin = child.stdin.take().context("no stdin")?;
+        let stdout = child.stdout.take().context("no stdout")?;
+        let (tx, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut helper = Helper {
+            child,
+            stdin,
+            lines,
+        };
+        let hello = helper.receive(timeout)?;
+        if hello["ready"] != true {
+            bail!("{}", hello["error"].as_str().unwrap_or("it did not start"));
+        }
+        Ok(helper)
+    }
+
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// The next JSON line; anything else a library prints is passed over.
+    fn receive(&mut self, timeout: Duration) -> Result<Value> {
+        let end = Instant::now() + timeout;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let line = self.lines.recv_timeout(left).map_err(|e| match e {
+                mpsc::RecvTimeoutError::Timeout => anyhow!("it did not answer in time"),
+                mpsc::RecvTimeoutError::Disconnected => anyhow!("it stopped"),
+            })?;
+            if let Ok(value @ Value::Object(_)) = serde_json::from_str(&line) {
+                return Ok(value);
+            }
+        }
+    }
+
+    pub fn ask(&mut self, request: &impl Serialize, timeout: Duration) -> Result<Value> {
+        let mut line = serde_json::to_vec(request)?;
+        line.push(b'\n');
+        self.stdin.write_all(&line)?;
+        self.stdin.flush()?;
+        self.receive(timeout)
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+enum Request {
+    /// Is there speech in the recording?
+    Detect { wav: PathBuf },
+    Transcribe {
+        wav: PathBuf,
+        model: PathBuf,
+        lang: String,
+        names: Vec<String>,
+    },
+    /// Forget this model if it is loaded.
+    Unload { model: PathBuf },
+}
+
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// Loading a large model and a long passage on a slow computer, with room.
+const JOB_TIMEOUT: Duration = Duration::from_secs(600);
+
+struct Job {
+    request: Request,
+    reply: tokio::sync::oneshot::Sender<Result<Value>>,
+}
+
+/// The server's side of the speech worker. It is started for the first job,
+/// keeps its model loaded and takes jobs in the order they arrive.
+pub struct Stt {
+    tx: mpsc::Sender<Job>,
+}
+
+impl Stt {
+    pub fn start(models: PathBuf) -> Stt {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            let mut worker = None;
+            for job in rx {
+                let result = dispatch(&mut worker, &models, &job.request);
+                let _ = job.reply.send(result);
+            }
+        });
+        Stt { tx }
+    }
+
+    async fn send(&self, request: Request) -> Result<Value> {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(Job { request, reply })
+            .map_err(|_| anyhow!("the speech engine stopped"))?;
+        result.await.context("the speech engine crashed")?
+    }
+
+    pub async fn has_speech(&self, wav: PathBuf) -> Result<bool> {
+        let reply = self.send(Request::Detect { wav }).await?;
+        reply["speech"].as_bool().context("no answer")
+    }
+
+    /// Empty when there is no speech in the recording.
+    pub async fn transcribe(
+        &self,
+        model: PathBuf,
+        wav: PathBuf,
+        lang: String,
+        names: Vec<String>,
+    ) -> Result<String> {
+        let request = Request::Transcribe {
+            wav,
+            model,
+            lang,
+            names,
+        };
+        let reply = self.send(request).await?;
+        Ok(reply["text"].as_str().context("no answer")?.to_string())
+    }
+
+    pub async fn unload(&self, model: PathBuf) -> Result<()> {
+        self.send(Request::Unload { model }).await?;
+        Ok(())
+    }
+}
+
+fn dispatch(worker: &mut Option<Helper>, models: &Path, request: &Request) -> Result<Value> {
+    // One that died while idle is replaced without bothering her.
+    if worker.as_mut().is_some_and(|w| !w.alive()) {
+        *worker = None;
+    }
+    if worker.is_none() {
+        if matches!(request, Request::Unload { .. }) {
+            return Ok(json!({}));
+        }
+        let mut command = Command::new(std::env::current_exe()?);
+        command.arg("stt-worker").arg("--models").arg(models);
+        *worker = Some(
+            Helper::start(&mut command, START_TIMEOUT).context("cannot start the speech engine")?,
+        );
+    }
+    let helper = worker.as_mut().context("no speech engine")?;
+    match helper.ask(request, JOB_TIMEOUT) {
+        Ok(reply) => match reply["error"].as_str() {
+            Some(e) => bail!("{e}"),
+            None => Ok(reply),
+        },
+        Err(e) => {
+            *worker = None;
+            Err(e.context("the speech engine crashed, please try again"))
+        }
+    }
+}
+
+/// The child's side. The caller has already cut the network.
+pub fn serve(models: &Path) -> Result<()> {
+    // Read on a thread of its own: when the app goes away its end of the pipe
+    // closes, and this process ends at once, even in the middle of a passage.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+    let mut out = std::io::stdout();
+    let mut detector = match Detector::load(models) {
+        Ok(d) => d,
+        Err(e) => {
+            writeln!(out, "{}", json!({ "error": format!("{e:#}") }))?;
+            return Err(e);
+        }
+    };
+    writeln!(out, "{}", json!({ "ready": true }))?;
+    let mut engine = Engine::default();
+    for line in rx {
+        let reply = answer(&mut detector, &mut engine, &line)
+            .unwrap_or_else(|e| json!({ "error": format!("{e:#}") }));
+        writeln!(out, "{reply}")?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+fn answer(detector: &mut Detector, engine: &mut Engine, line: &str) -> Result<Value> {
+    let read = |wav: &Path| stt::decode_wav(&std::fs::read(wav)?);
+    Ok(match serde_json::from_str(line)? {
+        Request::Detect { wav } => json!({ "speech": detector.has_speech(&read(&wav)?)? }),
+        Request::Transcribe {
+            wav,
+            model,
+            lang,
+            names,
+        } => {
+            let pcm = read(&wav)?;
+            let text = if detector.has_speech(&pcm)? {
+                engine.run(&model, &pcm, &lang, &names)?
+            } else {
+                String::new()
+            };
+            json!({ "text": text })
+        }
+        Request::Unload { model } => {
+            engine.unload(&model);
+            json!({})
+        }
+    })
+}

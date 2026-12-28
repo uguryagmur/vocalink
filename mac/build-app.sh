@@ -26,6 +26,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp mac/Info.plist "$app/Contents/Info.plist"
 cp target/release/vocalink "$app/Contents/MacOS/vocalink"
+# The program that runs the command helper; it has to sit next to vocalink.
+cp target/release/vocalink-judge "$app/Contents/MacOS/vocalink-judge"
 
 # A small launcher, so that errors end up in a log file.
 cat > "$app/Contents/MacOS/launch" <<'EOF'
@@ -51,5 +53,6 @@ if ! swiftc -O -parse-as-library mac/apple-dictation.swift \
     rm -f "$app/Contents/MacOS/apple-dictation"
 fi
 
+codesign --force --sign - "$app/Contents/MacOS/vocalink-judge"
 codesign --force --deep --sign - "$app"
 echo "Done: $PWD/$app  — drag it to Applications and double-click."
