@@ -1,0 +1,83 @@
+en	The house stood empty [period]	yes
+en	She opened the letter [period] It was from him.	yes
+en	He walked into the room [period]	yes
+en	Nobody answered the door [period]	yes
+en	I kept the ring [period]	yes
+en	By morning the snow had covered everything [period]	yes
+en	I grew up in the Victorian [period].	no
+en	She was on her [period] and felt awful.	no
+en	The trial [period] ends on Friday.	no
+en	For a long [period] nothing happened.	no
+en	We studied that [period] of history at school.	no
+en	The waiting [period] was the worst part.	no
+en	If you go [comma] I will not follow.	yes
+en	Outside [comma] the rain kept falling.	yes
+en	My dearest Anna [comma]	yes
+en	She was tall [comma] thin and quiet.	yes
+en	He circled every [comma] in red ink.	no
+en	A misplaced [comma] changed the meaning of the will.	no
+en	I never know where the [comma] goes.	no
+en	He had one wish [colon] to see the sea.	yes
+en	The note said this [colon] do not wait for me.	yes
+en	She was treated for [colon] cancer last year.	no
+en	The surgeon removed part of her [colon].	no
+en	The answer was simple [dash] she had lied.	yes
+en	He reached for the handle [dash] and froze.	yes
+en	The hundred metre [dash] was his best event.	no
+en	He made a [dash] for the stairs.	no
+en	Children [dash] across the yard every morning.	no
+en	If only I had known [ellipsis]	yes
+en	The editor hates every [ellipsis] in my draft.	no
+en	a twenty [hyphen] year old scandal	yes
+en	The [hyphen] in her surname was her mother's idea.	no
+en	There was nothing more to say [full stop].	yes
+en	Her career came to a [full stop] that winter.	no
+en	Put a [full stop] to this nonsense.	no
+en	I want a [quote] for the new roof.	no
+en	He loved to [quote] old poets at dinner.	no
+en	That is my favourite [quote] from the film.	no
+en	She asked them to [quote] a fair price.	no
+en	He called it [quote] a small mistake unquote and shrugged.	yes
+en	He called it quote a small mistake [unquote] and shrugged.	yes
+en	The sign read [quote] no entry unquote in red.	yes
+en	The sign read quote no entry [unquote] in red.	yes
+en	They want to open a [new line] of credit.	no
+en	The factory needs a [new line] manager.	no
+en	I closed the book [new line] Outside it was dark.	yes
+en	she said nothing [new line] he waited	yes
+en	That was the last summer [new paragraph] in September everything changed	yes
+en	Every [new paragraph] felt like climbing a hill.	no
+en	The word processor adds a [new paragraph] on its own.	no
+en	Her silence left a [question mark] over the whole affair.	no
+en	He is still a [question mark] to me.	no
+en	Children [start quote] wars over nothing, she said.	no
+en	You should [open quote] marks only for speech.	no
+en	We waited until the [end quote] of the auction was read.	no
+en	It was an [exclamation mark] in an otherwise dull week.	no
+tr	Ev bomboştu [nokta]	yes
+tr	Mektubu açtım [nokta] Ondan gelmişti.	yes
+tr	Kimse kapıyı açmadı [nokta]	yes
+tr	Yüzüğü sakladım [nokta]	yes
+tr	Sabaha kadar kar yağdı [nokta]	yes
+tr	Gözümü bir [nokta] üzerine diktim.	no
+tr	Onunla aynı [nokta] üzerinde anlaştık.	no
+tr	Geldiğimiz [nokta] beni korkutuyor.	no
+tr	Haritadaki kırmızı [nokta] bizim evdi.	no
+tr	Her [nokta] tek tek incelendi.	no
+tr	Gidersen [virgül] ben gelmem.	yes
+tr	Dışarıda [virgül] yağmur durmadan yağıyordu.	yes
+tr	Sevgili Anneciğim [virgül]	yes
+tr	Öğretmen her [virgül] için puan kırdı.	no
+tr	Yanlış yere konan bir [virgül] her şeyi değiştirdi.	no
+tr	Tek bir dileği vardı [iki nokta] denizi görmek.	yes
+tr	Notta şöyle yazıyordu [iki nokta] beni bekleme.	yes
+tr	İki şehir arasında [iki nokta] işaretledim.	no
+tr	Kağıda [iki nokta] koydu ve çizgiyle birleştirdi.	no
+tr	Keşke bilseydim [üç nokta]	yes
+tr	Toplantıda [üç nokta] öne çıktı.	no
+tr	Raporda [üç nokta] dikkatimi çekti.	no
+tr	Fabrika [yeni satır] kurmak için kredi aldı.	no
+tr	Kitabı kapattım [yeni satır] dışarısı karanlıktı	yes
+tr	O yaz bitti [yeni paragraf] eylülde her şey değişti	yes
+tr	Yazar her [yeni paragraf] için saatlerce düşünür.	no
+tr	Onun durumu hâlâ bir [soru işareti] benim için.	no
