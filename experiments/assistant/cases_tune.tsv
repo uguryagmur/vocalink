@@ -1,0 +1,114 @@
+# Tuning half: used to choose the prompt and the margin.
+# lang <TAB> heard <TAB> wanted ("-" = dictation). Notation: see run.py.
+en	Remove the last three sentences.	delete target=sentence:last/final:3
+en	Delete that paragraph.	delete target=paragraph:current/last
+en	Delete everything.	delete target=document:all
+en	okay now please take out the last paragraph	delete target=paragraph:last/final
+en	delete the last word	delete target=word:last
+en	Change grey to gray.	replace find=grey with=gray
+en	Make the second paragraph shorter.	rewrite target=paragraph:2 instruction=*
+en	Fix the spelling in this paragraph.	rewrite target=paragraph:current instruction=*
+en	Add a paragraph about the storm.	compose instruction=*
+en	Make the last sentence bold.	format target=sentence:last mark=bold
+en	Underline the word never.	format target=word:*:1:never mark=underline
+en	Turn the first line into the title.	style target=line:first style=title || style target=paragraph:first style=title
+en	Move the last sentence up.	move target=sentence:last to=up
+en	Select the whole document.	select target=document:all
+en	Go to the end of the text.	go_to target=document:all/final/last edge=after
+en	Undo.	undo
+en	Undo that, please.	undo
+en	Redo.	redo
+en	Read this back to me.	read_aloud target=paragraph:current || read_aloud target=sentence:current/last || read_aloud target=selection:current || read_aloud target=dictated:last || read_aloud target=document:all
+en	Stop reading.	stop_reading
+en	Stop listening now.	stop_dictating
+en	Start a new document.	new_document
+en	Save the file.	save
+en	Close this document.	close_document
+en	Find the word harbour.	find text=harbour
+en	Switch to Turkish.	set_language language=tr
+en	Delete the last paragraph, and then read me the one before it.	delete target=paragraph:last/final; read_aloud target=paragraph:*
+en	Delete the last two sentences, sorry, I mean just the last one.	delete target=sentence:last
+en	delete. the last. sentence.	delete target=sentence:last
+en	Delete the last sentance please.	delete target=sentence:last
+en	Who is the narrator talking to here?	answer text=*
+en	Get rid of what I just said.	delete target=dictated:last/current || undo
+en	She told him to delete the last three messages.	-
+en	Delete the last sentence, she said, and walked out.	-
+en	Delete everything, he typed, and then he thought better of it.	-
+en	Please stop reading, the child whispered.	-
+en	I need to remove the last traces of him from this house.	-
+en	He wanted to erase the past two years.	-
+en	Make him bold, she thought, make him brave.	-
+en	Select your weapon, said the dwarf.	-
+en	Undo my buttons, she said.	-
+en	Close the door behind you.	-
+en	Save me a seat, will you?	-
+en	The next sentence he spoke changed everything.	-
+en	We read the last paragraph of the letter twice.	-
+en	What are you doing here? she asked.	-
+en	Start a new life somewhere else, my mother told me.	-
+en	They moved to the end of the road in spring.	-
+en	Find me the captain.	-
+en	Stop it, you're hurting me.	-
+en	Write it down, the lawyer said.	-
+en	He underlined the word never three times.	-
+en	Now read it to me slowly, said the judge.	-
+en	I would rewrite the ending if I could.	-
+en	Change is the only thing that stays.	-
+en	The title of the painting was Morning.	-
+en	Go to bed.	-
+tr	Son üç cümleyi sil.	delete target=sentence:last/final:3
+tr	Bu paragrafı sil.	delete target=paragraph:current/last
+tr	Son kelimeyi siler misin?	delete target=word:last
+tr	gri yerine kurşuni yaz her yerde	replace find=gri with=kurşuni
+tr	İkinci paragrafı kısalt.	rewrite target=paragraph:2 instruction=*
+tr	Deniz hakkında bir paragraf ekle.	compose instruction=*
+tr	Son cümleyi italik yap.	format target=sentence:last mark=italic
+tr	Bu satırı başlık yap.	style target=line:current style=title/heading1/heading2 || style target=paragraph:current style=title/heading1/heading2
+tr	Geri al.	undo
+tr	Bunu bana oku.	read_aloud target=*:*
+tr	Belgeyi kapat.	close_document
+tr	Dinlemeyi bırak.	stop_dictating
+tr	İngilizceye geç.	set_language language=en
+tr	Sil bunu, dedi adam sessizce.	-
+tr	Ona her şeyi silmesini söyledim.	-
+tr	Kitabı kapat ve yat.	-
+tr	Bu satırları yazarken ağlıyordum.	-
+tr	Beni bekle, diye seslendi.	-
+tr	Geçmişi geri alamazsın.	-
+tr	Mektubu yüksek sesle oku, dedi hakim.	-
+tr	Yeni bir hayata başlamak istiyordu.	-
+tr	Sus artık, dur!	-
+tr	Başlık parası yüzünden kavga çıktı.	-
+tr	Son sözünü söyleyip gitti.	-
+tr	Buraya gel ve otur.	-
+de	Lösche den letzten Satz.	delete target=sentence:last/final
+de	Mach das rückgängig.	undo
+de	Schreib ein kurzes Gedicht über den Herbst.	compose instruction=*
+de	Setz den letzten Satz kursiv.	format target=sentence:last mark=italic
+de	Hör auf zu lesen.	stop_reading
+de	Lösche alles, rief der König.	-
+de	Sie bat ihn, die Datei zu speichern.	-
+de	Lies mir aus deinem Leben vor, sagte sie.	-
+de	Er strich den letzten Absatz aus seinem Testament.	-
+de	Mach die Tür zu.	-
+es	Borra las dos últimas frases.	delete target=sentence:last/final:2
+es	Léeme el último párrafo.	read_aloud target=paragraph:last/final
+es	Pon el título en negrita.	format target=*:*:* mark=bold
+es	Guarda el documento.	save
+es	Reescribe este párrafo en un tono más alegre.	rewrite target=paragraph:current instruction=*
+es	Borra esa sonrisa de tu cara, gritó él.	-
+es	Me dijo que escribiera una carta.	-
+es	Deshizo la maleta sin decir nada.	-
+es	Cierra los ojos, susurró.	-
+es	La última frase de su abuelo fue un chiste.	-
+fr	Efface les deux derniers paragraphes.	delete target=paragraph:last/final:2
+fr	Annule.	undo
+fr	Mets la dernière phrase en gras.	format target=sentence:last mark=bold
+fr	Lis-moi le dernier paragraphe.	read_aloud target=paragraph:last/final
+fr	Écris une courte description de la mer.	compose instruction=*
+fr	Supprime-moi de ta vie, dit-elle.	-
+fr	Il m'a demandé d'enregistrer la conversation.	-
+fr	Ferme la fenêtre, s'il te plaît, murmura l'enfant.	-
+fr	Elle voulait effacer le passé.	-
+fr	Lis entre les lignes, répondit le vieux.	-

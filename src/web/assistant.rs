@@ -1,9 +1,229 @@
-//! Instructions given by voice.
+//! Instructions given by voice, carried out by the language model on this
+//! computer or, when the user chose it, by a cloud service.
 
-use super::App;
-use axum::Router;
-use std::sync::Arc;
+use super::{App, Reply, Shared};
+use crate::{
+    cloud,
+    fault::{Fault, OFFLINE},
+    models, prompts,
+};
+use anyhow::{bail, ensure, Context, Result};
+use axum::{
+    extract::{DefaultBodyLimit, State},
+    routing::post,
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::{path::PathBuf, sync::Arc};
+
+/// Longer passages are taken as dictation without asking: nobody gives an
+/// instruction this long, and the model would take long to read it.
+const UTTERANCE: usize = 2000;
+const INSTRUCTION: usize = 1000;
+/// What the model has room to read and write again.
+const TEXT: usize = 6000;
+/// The page's tools, as JSON.
+const TOOLS: usize = 32 * 1024;
+const CONTEXT: usize = 600;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/api/assistant", post(decide))
+        .route("/api/assistant/write", post(write))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+}
+
+#[derive(Deserialize)]
+struct Heard {
+    utterance: String,
+    lang: String,
+    model: String,
+    tools: Value,
+    #[serde(default)]
+    context: Value,
+    /// The user was asked about this one use of the network and said yes.
+    #[serde(default)]
+    once: bool,
+}
+
+#[derive(Deserialize)]
+struct Task {
+    instruction: String,
+    #[serde(default)]
+    text: String,
+    lang: String,
+    model: String,
+    #[serde(default)]
+    context: Value,
+    #[serde(default)]
+    once: bool,
+}
+
+/// Who answers.
+enum Model {
+    Local(PathBuf),
+    Cloud,
+}
+
+fn model(app: &App, id: &str) -> Result<Model> {
+    if id == "cloud" {
+        return Ok(Model::Cloud);
+    }
+    let spec = models::spec(id)?;
+    ensure!(
+        spec.purpose == models::Purpose::Assistant,
+        "{} is not an assistant",
+        spec.name
+    );
+    ensure!(app.models.downloaded(spec), "download this model first");
+    ensure!(app.assistant.available(), "the assistant is missing");
+    Ok(Model::Local(app.models.path(spec)))
+}
+
+/// One answer in the shape of `schema` from the service the user set up.
+fn ask_cloud(app: &App, once: bool, system: &str, user: &str, schema: &Value) -> Result<Value> {
+    let service = app.settings.get().cloud.assistant;
+    let permit = app.net.permit(&cloud::host(&service)?, once)?;
+    let key = app.settings.key("assistant");
+    cloud::ask(&permit, &service, &key, system, user, schema)
+}
+
+fn cut(text: &str, keep: usize, from_end: bool) -> String {
+    let skip = if from_end {
+        text.chars().count().saturating_sub(keep)
+    } else {
+        0
+    };
+    text.chars().skip(skip).take(keep).collect()
+}
+
+/// Only the fields of the contract, each no longer than it may be.
+fn context(sent: &Value) -> Value {
+    let fields: Map<String, Value> = ["title", "mode", "before", "after", "selection"]
+        .into_iter()
+        .filter_map(|key| {
+            let text = sent[key].as_str()?;
+            Some((key.to_string(), json!(cut(text, CONTEXT, key == "before"))))
+        })
+        .collect();
+    Value::Object(fields)
+}
+
+fn language(lang: &str) -> Result<&str> {
+    ensure!(
+        lang.len() <= 8 && lang.chars().all(|c| c.is_ascii_alphabetic() || c == '-'),
+        "this is not a language"
+    );
+    Ok(lang)
+}
+
+/// Tool names go into the prompt and the grammar.
+fn check_tools(tools: &Value) -> Result<()> {
+    let list = tools.as_array().context("there are no tools")?;
+    ensure!(
+        !list.is_empty() && tools.to_string().len() <= TOOLS,
+        "there are no tools, or too many"
+    );
+    for tool in list {
+        let name = tool["name"].as_str().unwrap_or_default();
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.';
+        if name.is_empty() || name.len() > 64 || !name.chars().all(plain) {
+            bail!("a tool has no usable name");
+        }
+    }
+    Ok(())
+}
+
+/// The calls, and what to tell the user when something went wrong. No calls
+/// means that the words are dictation.
+fn calls_for(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
+    check_tools(&heard.tools)?;
+    let lang = language(&heard.lang)?;
+    let utterance = heard.utterance.trim();
+    if utterance.is_empty() || utterance.chars().count() > UTTERANCE {
+        return Ok((Vec::new(), None));
+    }
+    let context = context(&heard.context);
+    let answer = model(app, &heard.model).and_then(|model| match model {
+        Model::Local(path) => app
+            .assistant
+            .decide(&path, lang, utterance, &heard.tools, &context),
+        Model::Cloud => {
+            let system = prompts::cloud_system(&heard.tools);
+            let user = prompts::decide_user(lang, utterance, &context);
+            let schema = prompts::reply_schema(&heard.tools);
+            let mut reply = ask_cloud(app, heard.once, &system, &user, &schema)?;
+            Ok(reply["calls"].take())
+        }
+    });
+    match answer {
+        Ok(calls) => {
+            let kept = prompts::valid_calls(&calls, &heard.tools);
+            let dropped = calls.as_array().is_none_or(|c| c.len() > kept.len());
+            let warning =
+                dropped.then(|| "the assistant asked for something that cannot be done".into());
+            Ok((kept, warning))
+        }
+        // The page has to ask about the network. Anything else must not lose
+        // the words: they are written, with the reason.
+        Err(e) if e.downcast_ref::<Fault>().is_some_and(|f| f.code == OFFLINE) => Err(e),
+        Err(e) => {
+            eprintln!("assistant: {e:#}");
+            Ok((
+                Vec::new(),
+                Some(format!("the assistant did not work: {e:#}")),
+            ))
+        }
+    }
+}
+
+fn new_text(app: &App, task: &Task) -> Result<String> {
+    let lang = language(&task.lang)?;
+    ensure!(
+        !task.instruction.trim().is_empty(),
+        "say what should be done with the text"
+    );
+    ensure!(
+        task.instruction.chars().count() <= INSTRUCTION,
+        "this instruction is too long; say it in fewer words"
+    );
+    ensure!(
+        task.text.chars().count() <= TEXT,
+        "this passage is too long for the assistant; choose a shorter one"
+    );
+    let context = context(&task.context);
+    let text = match model(app, &task.model)? {
+        Model::Local(path) => {
+            app.assistant
+                .write(&path, lang, &task.instruction, &task.text, &context)?
+        }
+        Model::Cloud => {
+            let user = prompts::write_user(lang, &task.instruction, &task.text, &context);
+            let schema = json!({
+                "type": "object",
+                "properties": { "text": { "type": "string" } },
+                "required": ["text"],
+                "additionalProperties": false,
+            });
+            let reply = ask_cloud(app, task.once, prompts::write_system(), &user, &schema)?;
+            reply["text"]
+                .as_str()
+                .context("the service gave no text")?
+                .to_string()
+        }
+    };
+    // An empty answer would delete the passage.
+    ensure!(!text.trim().is_empty(), "the assistant wrote nothing");
+    Ok(text)
+}
+
+async fn decide(State(app): Shared, Json(heard): Json<Heard>) -> Reply<Json<Value>> {
+    let (calls, warning) = tokio::task::spawn_blocking(move || calls_for(&app, &heard)).await??;
+    Ok(Json(json!({ "calls": calls, "warning": warning })))
+}
+
+async fn write(State(app): Shared, Json(task): Json<Task>) -> Reply<Json<Value>> {
+    let text = tokio::task::spawn_blocking(move || new_text(&app, &task)).await??;
+    Ok(Json(json!({ "text": text })))
 }
