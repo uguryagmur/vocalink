@@ -327,6 +327,7 @@ def test_theme(open_page):
     p.reload()
     p.wait("doc && doc.id")
     equal("Dark is remembered", [p.js(theme), p.input_value("#theme")], ["dark", "dark"])
+    p.click("#tab-settings")
     p.emulate_media(media="print")
     equal("printing is black on white", p.js("[getComputedStyle(editor).color, getComputedStyle(editor).backgroundColor, getComputedStyle(document.body).color]"),
           ["rgb(0, 0, 0)", "rgb(255, 255, 255)", "rgb(0, 0, 0)"])
@@ -720,6 +721,191 @@ def test_read_aloud_and_dictation(open_page):
     p.fake.held.pop().fulfill(json={"text": "Last words."})
     p.wait("document.body.textContent.startsWith('VocalInk has stopped')")
     check("then quits", True)
+    p.close()
+
+
+def saved_texts(p):
+    """What the server holds for the open document."""
+    p.saved()
+    blocks = p.js("async () => (await (await api('/api/docs/' + doc.id)).json()).blocks")
+    return ["".join(r["text"] for r in b["runs"]) for b in blocks]
+
+
+def test_brackets_and_silent_passages(open_page):
+    p = open_page()
+    p.new_doc()
+    p.say("He left.", "(as I had told him)", "[sic]", "parantez")
+    equal("bracketed passages are written", p.texts(), ["He left. (as I had told him) [sic] parantez"])
+    p.say({"action": "undo"}, "", "", {"action": "undo"})
+    equal("scratch that after a silent passage removes nothing", p.texts(), ["He left. (as I had told him) [sic]"])
+    check("and says so", "nothing was removed" in p.message(), p.message())
+    p.say({"action": "undo"})
+    equal("said again it removes the words before", p.texts(), ["He left. (as I had told him)"])
+    p.close()
+
+
+def test_scratch_that_keeps_the_place(open_page):
+    p = open_page()
+    p.new_doc()
+    p.keyboard.type("First.")
+    p.keyboard.press("Enter")
+    p.keyboard.type("Middle.")
+    p.keyboard.press("Enter")
+    p.keyboard.type("Last.")
+    p.key("ArrowUp")
+    p.key("End")
+    # A browser whose Undo does not give the page back, so the fallback runs.
+    p.js("""() => { const real = document.execCommand.bind(document);
+        document.execCommand = (c, ...a) => c !== 'undo' && c !== 'redo' && real(c, ...a); }""")
+    p.say("Wrong words.")
+    p.say({"action": "undo"})
+    equal("the fallback removes the passage", p.texts(), ["First.", "Middle.", "Last."])
+    p.say("Right words.")
+    equal("the next words go where the removed ones were", p.texts(), ["First.", "Middle. Right words.", "Last."])
+    p.say("One.", "Two.", {"action": "undo"}, {"action": "undo"}, "Three.")
+    equal("also twice in a row", p.texts(), ["First.", "Middle. Right words. Three.", "Last."])
+    p.close()
+
+
+def test_final_line_break(open_page):
+    p = open_page()
+    for name, make in (("dictated", lambda: p.say("One.\n")),
+                       ("typed", lambda: (p.keyboard.type("One."), p.key("Shift+Enter")))):
+        p.new_doc()
+        make()
+        equal(f"{name} line break is saved once", saved_texts(p), ["One.\n"])
+        p.reload()
+        p.wait("doc && doc.id")
+        equal(f"{name}: still once after reload", p.texts(), ["One.\n"])
+        check(f"{name}: the empty line shows", p.js("editor.firstChild.lastChild.nodeName") == "BR", p.js("editor.innerHTML"))
+        p.say("Two.")
+        equal(f"{name}: words go on the new line, without clicking", p.texts(), ["One.\nTwo."])
+    p.new_doc()
+    p.say("A.\n", "B.")
+    p.key("Shift+Enter")
+    p.key("Shift+Enter")
+    equal("two final breaks stay two", saved_texts(p), ["A.\nB.\n\n"])
+    # The shape other engines give: <br> elements.
+    p.js("editor.innerHTML = '<p>Typed.<br><br></p>'")
+    equal("a break written as <br> is one", p.texts(), ["Typed.\n"])
+    p.close()
+
+
+def test_quote_across_paragraphs(open_page):
+    p = open_page()
+    p.new_doc()
+    p.say("“First paragraph.", "\u2029", "more")
+    equal("a quotation stays open in the next paragraph", p.fake.queries[-1]["quote"], "1")
+    p.say("”", "\u2029", "after")
+    equal("until it is closed", p.fake.queries[-1]["quote"], "0")
+    p.close()
+
+
+def test_dash(open_page):
+    p = open_page()
+    p.new_doc()
+    p.say("word —", "next", "and", "—", "then")
+    equal("a dash attaches on both sides", p.texts(), ["word —next and—then"])
+    p.new_doc()
+    p.keyboard.type("typed ")
+    p.say("—last")
+    equal("also over a typed space", p.texts(), ["typed—last"])
+    p.close()
+
+
+def test_punctuation_replaces(open_page):
+    p = open_page()
+    for said, want in (
+            (["home.", "."], "home."), (["home.", ","], "home,"), (["home.", "?"], "home?"),
+            (["home...", "!"], "home!"), (["home.", ", and then"], "home, and then"),
+            (["“Go home.”", ","], "“Go home,”"), (["“Go home.”", "."], "“Go home.”"),
+            (["“Really?”", "."], "“Really?”"), (["“Really?”", ","], "“Really?”"),
+            (["“a nightmare”", "."], "“a nightmare”."), (["at 5 p.m.", ","], "at 5 p.m.,"), (["at 5 p.m.", "."], "at 5 p.m.")):
+        p.new_doc()
+        p.say(*said)
+        equal(f"{said[0]!r} then {said[1]!r}", p.texts(), [want])
+    p.new_doc()
+    p.say("home.", ",")
+    p.say({"action": "undo"})
+    equal("scratch that gives the old mark back", p.texts(), ["home."])
+    p.new_doc()
+    p.keyboard.type("typed.")
+    p.say(",")
+    equal("a mark she typed is left alone", p.texts(), ["typed.,"])
+    p.close()
+
+
+def test_model_while_recording(open_page):
+    p = open_page()
+    p.new_doc()
+    p.click("#tab-voice")
+    p.select_option("#lang", "tr")
+    p.click("#dictate")
+    p.wait("Boolean(recording)")
+    p.select_option("#lang", "en")
+    equal("the other language picks its own model", p.input_value("#model"), "cohere-transcribe-2.0")
+    before = len(p.fake.queries)
+    end = time.time() + 15
+    while len(p.fake.queries) == before and time.time() < end:
+        p.wait_for_timeout(50)
+    q = p.fake.queries[-1]
+    equal("the old language keeps a model that knows it", [q["lang"], q["model"]], ["tr", "whisper-large-v3-turbo"])
+    p.click("#dictate")
+    p.wait("pending === 0")
+    p.close()
+
+
+def test_text_size_undo(open_page):
+    p = open_page()
+    p.new_doc()
+    p.keyboard.type("big word")
+    for _ in range(4):
+        p.keyboard.press("Shift+ArrowLeft")
+    p.click("#tab-style")
+    p.select_option("#selsize", "18")
+    for keys in ["Control+z"] * 4 + ["Control+Shift+z"] * 4:
+        p.key(keys)
+        check(f"no size-7 text after {keys}", p.js("!editor.querySelector('font[size]')"), p.js("editor.innerHTML"))
+    equal("the words are intact", p.texts(), ["big word"])
+    p.close()
+
+
+def test_settings_on_a_laptop(open_page):
+    p = open_page()
+    p.set_viewport_size({"width": 1280, "height": 800})
+    # As many models as the program really offers.
+    p.fake.models += [model(f"extra-{i}", name, 1_000_000_000) for i, name in enumerate(
+        ("Qwen3-ASR 1.7B", "Cohere Transcribe 2 (English only)", "Whisper small (light, less accurate)"))]
+    p.fake.command_models.append(model("judge-third", "Third judge", 3_000_000_000))
+    p.js("refreshEngines()")
+    p.click("#tab-settings")
+    p.wait("document.querySelectorAll('.models li').length === 9")
+    check("the panel is capped", p.js("$('#panel-settings').offsetHeight") <= 360, p.js("$('#panel-settings').offsetHeight"))
+    hidden = p.js("""(() => { const box = $('#panel-settings').getBoundingClientRect();
+        return [...document.querySelectorAll('.models li button')].filter(b => { const r = b.getBoundingClientRect();
+            return r.bottom > box.bottom || r.top < box.top; }).map(b => b.closest('li').dataset.id); })()""")
+    equal("every Download and Delete shows without scrolling", hidden, [])
+    SCREENS.mkdir(exist_ok=True)
+    p.screenshot(path=SCREENS / "laptop-settings.png")
+    p.reload()
+    p.wait("doc && doc.id")
+    check("the app does not open on Settings", p.is_visible("#panel-file") and not p.is_visible("#panel-settings"))
+    p.evaluate("localStorage.setItem('vocalink.tab', 'settings')")
+    p.reload()
+    p.wait("doc && doc.id")
+    check("even if it was remembered before", not p.is_visible("#panel-settings"))
+    p.close()
+
+
+def test_turkish_keyboard(open_page):
+    p = open_page(mac=True)
+    p.new_doc()
+    check("⌘⇧7 printing / is ⌘/", p.press_event(key="/", code="Digit7", metaKey=True, shiftKey=True))
+    check("and shows the shortcuts", p.is_visible("#panel-settings"))
+    rate = lambda: float(p.input_value("#rate"))
+    for key, code, want in ((";", "Backslash", 0.9), (":", "Slash", 1.0), ("<", "Comma", 0.9), (">", "Period", 1.0)):
+        p.press_event(key=key, code=code, metaKey=True, shiftKey=True)
+        equal(f"⌘⇧ with {key}", rate(), want)
     p.close()
 
 

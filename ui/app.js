@@ -48,7 +48,8 @@ function showTab(name) {
     tab.tabIndex = on ? 0 : -1;
     $("#panel-" + tab.dataset.tab).hidden = !on;
   }
-  prefs.set("tab", name);
+  // Settings is tall: the app does not open on it.
+  if (name !== "settings") prefs.set("tab", name);
 }
 
 for (const [i, tab] of tabs.entries()) {
@@ -65,7 +66,7 @@ for (const [i, tab] of tabs.entries()) {
     next.focus();
   };
 }
-showTab(prefs.get("tab", "file"));
+showTab(prefs.get("tab", "file").replace("settings", "file"));
 
 // Opens Settings at one of its parts.
 function showSettings(section) {
@@ -144,7 +145,7 @@ function moreAfter(node) {
 }
 
 // Turns whatever the browser made of the editable area into clean paragraphs.
-function serialize(root, pasted = false) {
+function serialize(root, pasted = false, whole = true) {
   const blocks = [];
   let open = null;
   const start = (el) => {
@@ -174,6 +175,7 @@ function serialize(root, pasted = false) {
       } else if (child.tagName === "BR") {
         if (!open) { start(null); open = null; }
         else if (moreAfter(child)) add("\n", format);
+        else open.placeholder = true;
       } else if (BLOCKS.has(child.tagName)) {
         const wrapper = [...child.childNodes].some((c) => BLOCKS.has(c.tagName));
         open = null;
@@ -186,6 +188,16 @@ function serialize(root, pasted = false) {
     }
   };
   walk(root, {});
+  // A final line break shows no line of its own: it only holds up the one
+  // before it (Chrome writes it as text, others as the <br> skipped above).
+  for (const block of blocks) {
+    const last = block.runs.at(-1);
+    if (whole && !block.placeholder && last?.text.endsWith("\n")) {
+      last.text = last.text.slice(0, -1);
+      if (!last.text) block.runs.pop();
+    }
+    delete block.placeholder;
+  }
   // Formatting that only repeats the document's own (browsers add it when
   // pasting) would stop the text following a later change of font or size.
   for (const block of blocks) {
@@ -231,7 +243,8 @@ function render(blocks) {
       }
       el.append(node);
     }
-    if (!el.textContent && !el.querySelector(".pagebreak")) el.append(document.createElement("br"));
+    const empty = !el.textContent && !el.querySelector(".pagebreak");
+    if (empty || block.runs.at(-1)?.text.endsWith("\n")) el.append(document.createElement("br"));
     out.append(el);
   }
   return out;
@@ -495,7 +508,9 @@ function cursorRange() {
   if (sel.rangeCount && editor.contains(sel.anchorNode)) return sel.getRangeAt(0).cloneRange();
   if (savedRange && editor.contains(savedRange.startContainer)) return savedRange.cloneRange();
   const range = document.createRange();
-  range.selectNodeContents(editor.lastElementChild || editor);
+  const last = editor.lastElementChild || editor;
+  range.selectNodeContents(last);
+  if (last.lastChild?.nodeName === "BR") range.setEndBefore(last.lastChild);
   range.collapse(false);
   return range;
 }
@@ -537,20 +552,30 @@ $("#selfont").onchange = (e) => {
   e.target.value = "";
   changed();
 };
+// execCommand only knows sizes 1–7, so text is marked with 7 and rewritten in
+// points. Undo and Redo can bring the mark back, so every input looks for it.
+let chosenSize = "", marking = false;
+function applyMarkedSize() {
+  for (const font of editor.querySelectorAll("font[size]")) {
+    const span = document.createElement("span");
+    if (chosenSize) span.style.fontSize = chosenSize + "pt";
+    if (font.face) span.style.fontFamily = font.face;
+    span.append(...font.childNodes);
+    span.querySelectorAll("[style]").forEach((n) => (n.style.fontSize = ""));
+    font.replaceWith(span);
+  }
+}
+
 $("#selsize").onchange = (e) => {
   focusEditor();
   if (getSelection().isCollapsed) say("Select some text first. The size of the whole document is under “Page”.");
   else {
-    // execCommand only knows sizes 1–7, so mark with 7 and rewrite in points.
+    chosenSize = e.target.value;
+    marking = true;
     exec("styleWithCSS", false);
     exec("fontSize", "7");
-    for (const font of editor.querySelectorAll('font[size="7"]')) {
-      const span = document.createElement("span");
-      span.style.fontSize = e.target.value + "pt";
-      span.append(...font.childNodes);
-      span.querySelectorAll("[style]").forEach((n) => (n.style.fontSize = ""));
-      font.replaceWith(span);
-    }
+    marking = false;
+    applyMarkedSize();
     changed();
   }
   e.target.value = "";
@@ -574,6 +599,7 @@ function onInput(e) {
   if (!editor.firstElementChild) {
     exec("formatBlock", "p");
   }
+  if (!marking) applyMarkedSize();
   changed();
 }
 
@@ -588,7 +614,7 @@ function selectedBlocks(range) {
   }
   const box = document.createElement("div");
   box.append(node);
-  return serialize(box);
+  return serialize(box, false, false);
 }
 
 // Our own clipboard format, so moving text within the book changes nothing.
@@ -611,7 +637,10 @@ function onPaste(e) {
   const blocks = serialize(body, !body.querySelector("[data-vocalink]"));
   const box = document.createElement("div");
   box.append(render(blocks));
-  exec("insertHTML", box.children.length === 1 && box.firstChild.tagName === "P" ? box.firstChild.innerHTML : box.innerHTML);
+  const inline = box.children.length === 1 && box.firstChild.tagName === "P";
+  // The <br> holding up a final line break is not wanted in front of more text.
+  if (inline && box.firstChild.lastChild?.nodeName === "BR" && textBeside(getSelection().getRangeAt(0), false).replace(/\n$/, "")) box.firstChild.lastChild.remove();
+  exec("insertHTML", inline ? box.firstChild.innerHTML : box.innerHTML);
 }
 
 function bindEditor() {
@@ -748,8 +777,8 @@ function modelRow(m, purpose) {
 function refreshModelTables() {
   const focused = document.activeElement?.closest?.(".models li")?.dataset.id;
   const languages = (m) => (m.langs.includes("tr") ? "English, Turkish" : "English");
-  $("#speech-models").replaceChildren(...engines.models.map((m) => modelRow(m, "Writes down what you say: " + languages(m))));
-  $("#command-models").replaceChildren(...engines.command_models.map((m) => modelRow(m, "Checks spoken commands: " + languages(m))));
+  $("#speech-models").replaceChildren(...engines.models.map((m) => modelRow(m, languages(m))));
+  $("#command-models").replaceChildren(...engines.command_models.map((m) => modelRow(m, languages(m))));
   if (!engines.command_models.length) $("#command-models").textContent = "None available.";
   const used = allModels().reduce((sum, m) => sum + (m.downloaded ? m.bytes : m.progress || 0), 0);
   $("#disk").textContent = "Disk space used by AI models: " + size(used);
@@ -821,7 +850,7 @@ async function startDictation() {
     ctx.createMediaStreamSource(stream).connect(node);
     node.connect(ctx.destination);
     await ctx.resume();
-    recording = { stream, ctx, before: [], chunk: [], voiced: 0, quiet: 0, length: 0, floor: 0.003, lang };
+    recording = { stream, ctx, before: [], chunk: [], voiced: 0, quiet: 0, length: 0, floor: 0.003, lang, model: $("#model").value };
     node.port.onmessage = (e) => recording && listen(e.data);
     // Headphones disconnecting or the Mac sleeping must not go unnoticed.
     stream.getAudioTracks()[0].onended = () => {
@@ -870,7 +899,7 @@ function flush() {
   const { chunk, voiced } = r;
   r.chunk = [];
   r.voiced = r.quiet = r.length = 0;
-  if (voiced >= MIN_VOICE_MS) send(chunk, r.ctx.sampleRate, r.lang);
+  if (voiced >= MIN_VOICE_MS) send(chunk, r.ctx.sampleRate, r.lang, r.model);
 }
 
 function stopDictation() {
@@ -907,10 +936,14 @@ async function toWav(chunk, rate) {
 }
 
 // Pieces are transcribed one at a time so the text stays in spoken order.
-function send(chunk, rate, lang) {
+function send(chunk, rate, lang, startModel) {
   pending++;
+  // The language is the one recording started with. A model chosen since then
+  // is only used if it can write that language.
+  const chosen = engines.models.find((m) => m.id === $("#model").value);
+  const model = !startModel || (chosen?.downloaded && chosen.langs.includes(lang)) ? $("#model").value : startModel;
   const params = {
-    doc: doc.id, lang, engine: $("#engine").value, model: $("#model").value, names: doc.settings.names,
+    doc: doc.id, lang, engine: $("#engine").value, model, names: doc.settings.names,
     commands: $("#commands").checked ? 1 : 0, smart: $("#commands").checked ? smartModel() : "",
   };
   const wav = toWav(chunk, rate);
@@ -924,7 +957,7 @@ function send(chunk, rate, lang) {
       await dialogsClosed();
       let problem = "";
       if (action === "undo") problem = undoDictated();
-      if (text) insertDictated(text);
+      else insertDictated(text);
       const notes = [problem, warning].filter(Boolean).join(" ");
       if (notes) say(notes);
     } catch (e) {
@@ -963,13 +996,17 @@ function textBeside(range, before) {
 function quoteOpen() {
   const range = cursorRange();
   range.collapse(false);
-  const before = textBeside(range, true);
+  let before = textBeside(range, true);
+  for (let block = currentBlockAt(range)?.previousSibling; block && !/[“”]/.test(before); block = block.previousSibling) before = block.textContent;
   return before.lastIndexOf("“") > before.lastIndexOf("”");
 }
 
 // Punctuation that belongs to the word before it, and marks that the next word belongs to.
 const CLOSING = /^[.,;:!?…)\]}”’»]/;
-const OPENING = /([\s([{“‘«-]|(^|\s)["'])$/;
+const OPENING = /([\s([{“‘«—-]|(^|\s)["'])$/;
+// Sentence punctuation, and such a mark at the end of a text, maybe inside quotes.
+const MARKS = /^[.,;:!?…]+/;
+const END_MARKS = /([.,;:!?…]+)([”’"'»)\]]*)$/;
 
 // Dictated passages of this document that "scratch that" can still take back.
 let dictated = [];
@@ -989,11 +1026,15 @@ function atCursor(edit) {
 
 // '\n' in the text is a line break and '\u2029' a new paragraph.
 function insertDictated(text) {
-  // Models write [BLANK_AUDIO] or (music) for noise; real brackets are kept.
-  text = text.replace(/\[BLANK_AUDIO\]/g, "").replace(/^[ \t]+|[ \t]+$/g, "");
-  if (!text || /^(\[[^\]]*\]|\([^)]*\))\.?$/.test(text)) return;
+  text = text.replace(/^[ \t]+|[ \t]+$/g, "");
+  if (!text) return wroteNothing();
   atCursor(() => {
-    const passage = { before: snapshot(), nodes: [...editor.cloneNode(true).childNodes], steps: 0 };
+    const last = dictated.findLast((p) => !p.empty);
+    const sel = getSelection();
+    const passage = {
+      before: snapshot(), nodes: [...editor.cloneNode(true).childNodes], steps: 0,
+      cursor: { path: pathTo(sel.anchorNode), offset: sel.anchorOffset },
+    };
     const step = (command, value) => { exec(command, value); passage.steps++; };
     const parts = text.split(/(\n|\u2029)/);
     parts.forEach((part, i) => {
@@ -1001,25 +1042,58 @@ function insertDictated(text) {
       if (part === "\u2029") return step("insertParagraph");
       part = part.trim();
       if (!part) return;
-      const range = getSelection().getRangeAt(0);
-      let previous = textBeside(range, true);
-      if (CLOSING.test(part)) {
-        for (let spaces = previous.length - previous.replace(/ +$/, "").length; spaces; spaces--) step("delete");
-        previous = previous.replace(/ +$/, "");
+      let previous = textBeside(sel.getRangeAt(0), true);
+      const attaches = CLOSING.test(part) || part.startsWith("—");
+      const spaces = attaches ? previous.length - previous.replace(/ +$/, "").length : 0;
+      if (attaches) previous = previous.replace(/ +$/, "");
+      // A spoken mark replaces the one the speech model ended the last passage
+      // with, rather than doubling it.
+      const mark = part.match(MARKS)?.[0];
+      let [old = "", marks = "", closers = ""] = (mark && last?.after === passage.before && last.end === previous && previous.match(END_MARKS)) || [];
+      if (old) {
+        // "p.m." keeps its period, and "“Really?”" its question mark.
+        const abbreviation = marks === "." && /\p{L}\.\p{L}\.$/u.test(previous);
+        if ((closers && (/[?!]/.test(marks) || mark === ".")) || (abbreviation && mark === ".")) {
+          part = part.slice(mark.length).trim();
+          old = "";
+        } else if (abbreviation) old = "";
+        else part = mark + closers + part.slice(mark.length);
       }
-      const space = previous && !CLOSING.test(part) && !OPENING.test(previous);
-      const glued = i === parts.length - 1 && !OPENING.test(part) && /^[\p{L}\p{N}“]/u.test(textBeside(range, false));
+      if (!part) return;
+      for (let n = spaces + old.length; n; n--) step("delete");
+      previous = previous.slice(0, previous.length - old.length);
+      const space = previous && !CLOSING.test(part) && !part.startsWith("—") && !OPENING.test(previous);
+      const glued = i === parts.length - 1 && !OPENING.test(part) && /^[\p{L}\p{N}“]/u.test(textBeside(sel.getRangeAt(0), false));
       step("insertText", (space ? " " : "") + part + (glued ? " " : ""));
     });
     passage.after = snapshot();
-    if (passage.after !== passage.before) dictated = [...dictated.slice(-19), passage];
+    if (passage.after === passage.before) return wroteNothing();
+    passage.end = textBeside(sel.getRangeAt(0), true).replace(/ +$/, "");
+    dictated = [...dictated.slice(-19), passage];
   });
+}
+
+// What she said last left no text (noise, or words not understood). "Scratch
+// that" must then not take the words before it without telling her.
+function wroteNothing() {
+  if (dictated.length && !dictated.at(-1).empty) dictated.push({ empty: true });
+}
+
+// The place of a node on the page, as child numbers.
+function pathTo(node) {
+  const path = [];
+  for (; node !== editor; node = node.parentNode) path.unshift([...node.parentNode.childNodes].indexOf(node));
+  return path;
 }
 
 // Takes back exactly the last dictated passage. Returns why not, if it cannot.
 function undoDictated() {
   const passage = dictated.at(-1);
   if (!passage) return "There are no dictated words that can be taken back.";
+  if (passage.empty) {
+    dictated.pop();
+    return "Nothing was written from what you said last, so nothing was removed. Say it again to remove the words before that.";
+  }
   if (snapshot() !== passage.after) return "The page was changed after your last dictated words, so they were not removed. Please delete them by hand.";
   dictated.pop();
   atCursor(() => {
@@ -1029,8 +1103,8 @@ function undoDictated() {
     if (snapshot() === passage.before) return;
     while (undone--) exec("redo");
     editor.replaceChildren(...passage.nodes);
-    getSelection().selectAllChildren(editor.lastElementChild || editor);
-    getSelection().collapseToEnd();
+    const { path, offset } = passage.cursor;
+    getSelection().collapse(path.reduce((node, i) => node.childNodes[i], editor), offset);
     changed();
   });
   return "";
@@ -1294,9 +1368,13 @@ function combo(e) {
   if (e.getModifierState("AltGraph")) return null;
   if (!MAC && e.metaKey) return null;
   if (!MAC && e.ctrlKey && e.altKey && e.key.length === 1 && !/[a-z0-9]/i.test(e.key)) return null;
-  let key = e.code;
+  let key = e.code, shift = e.shiftKey;
+  // "/" is Shift+7 on a Turkish Q keyboard, and ⇧, and ⇧. print ; and : there.
+  if (e.key === "/") [key, shift] = ["Slash", false];
+  else if (shift && e.key === ";") key = "Comma";
+  else if (shift && e.key === ":" && e.code !== "Semicolon") key = "Period";
   // Letters follow the keyboard layout; with ⌥ the Mac reports another character.
-  if (/^[a-z]$/i.test(e.key)) key = e.key.toUpperCase();
+  else if (/^[a-z]$/i.test(e.key)) key = e.key.toUpperCase();
   else if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
   else if (/^(Digit|Numpad)\d$/.test(e.code)) key = e.code.at(-1);
   else if (e.key === "Escape") key = "Escape";
@@ -1304,8 +1382,7 @@ function combo(e) {
   // keyboard (Turkish Q, for one) has them; otherwise by where the key is.
   else if (e.key === ",") key = "Comma";
   else if (e.key === ".") key = "Period";
-  else if (e.key === "/") key = "Slash";
-  const mods = [(MAC ? e.metaKey : e.ctrlKey) && "mod", MAC && e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift"];
+  const mods = [(MAC ? e.metaKey : e.ctrlKey) && "mod", MAC && e.ctrlKey && "ctrl", e.altKey && "alt", shift && "shift"];
   return [...mods.filter(Boolean), key].join("+");
 }
 

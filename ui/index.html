@@ -84,7 +84,22 @@
   </div>
 
   <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
-    <section>
+    <section id="models-section">
+      <h2>AI models</h2>
+      <p class="muted">Free, downloaded once, then used offline. Your voice stays on this computer.</p>
+      <p id="disk"></p>
+      <div class="columns">
+      <div>
+      <h3>Writes down what you say</h3>
+      <ul id="speech-models" class="models"></ul>
+      </div>
+      <div>
+      <h3>Checks spoken commands (Smart check)</h3>
+      <ul id="command-models" class="models"></ul>
+      </div>
+      </div>
+    </section>
+    <section id="options-section">
       <h2>Appearance</h2>
       <label>Theme <select id="theme"><option value="auto">Match the Mac</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
       <h2>Spoken commands</h2>
@@ -99,15 +114,6 @@
         <dt lang="tr">tırnak aç … tırnak kapat</dt><dd>“quotation marks” (Turkish)</dd>
         <dt lang="tr">virgül · nokta · yeni paragraf · bunu sil</dt><dd>, . new paragraph, remove (Turkish)</dd>
       </dl>
-    </section>
-    <section id="models-section">
-      <h2>AI models</h2>
-      <p class="muted">Free, downloaded once, then used offline. Your voice stays on this computer.</p>
-      <p id="disk"></p>
-      <h3>Speech to text</h3>
-      <ul id="speech-models" class="models"></ul>
-      <h3>Smart check for spoken commands</h3>
-      <ul id="command-models" class="models"></ul>
     </section>
     <section id="shortcuts-section">
       <h2>Keyboard shortcuts</h2>
