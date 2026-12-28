@@ -1,11 +1,11 @@
 # Builds the app on Windows and checks that it installs, opens its window, keeps
 # the AI helpers off the network, writes speech down and reads aloud. The release
-# calls it too, and takes the two files it makes.
+# calls it too (also for pushes to `release`), and takes the two files it makes.
 name: Tests (Windows)
 
 on:
   push:
-    branches: [main, next, release, wp/r2-apps]
+    branches: [main, next, wp/r2-apps]
   workflow_dispatch:
   workflow_call:
     inputs:

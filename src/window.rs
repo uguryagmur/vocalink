@@ -173,9 +173,8 @@ fn own(url: &str, origin: &str) -> bool {
 
 /// A link that the user's browser should take.
 fn outside(url: &str) -> bool {
-    ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|start| url.starts_with(start))
+    let scheme = url.split_once(':').map(|parts| parts.0);
+    matches!(scheme, Some("http" | "https" | "mailto"))
 }
 
 impl Window {
@@ -365,8 +364,8 @@ mod tests {
         assert!(own(origin, origin));
         assert!(!own("http://localhost:87370/", origin));
         assert!(!own("http://localhost:8737.example.org/", origin));
-        assert!(outside("https://example.org/") && outside("mailto:a@b.c"));
-        for never in ["file:///etc/passwd", "javascript:alert(1)", "ms-settings:x"] {
+        assert!(outside("https:example") && outside("mailto:a@b.c"));
+        for never in ["file:/etc/passwd", "javascript:alert(1)", "ms-settings:x"] {
             assert!(!outside(never), "{never}");
         }
     }
