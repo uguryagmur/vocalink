@@ -270,6 +270,240 @@ fn the_worker_ends_when_its_input_closes() {
     assert!(status.success() && start.elapsed() < Duration::from_secs(4));
 }
 
+/// What was written down is marked, so that it may go; what failed is not.
+#[test]
+fn a_recording_is_renamed_once_its_words_are_handed_back() {
+    let server = Server::start();
+    let doc = new_doc(&server, "Book");
+    pretend_downloaded(&server, "whisper-small");
+    let dir = server
+        .data()
+        .join("data/audio")
+        .join(doc["id"].as_str().unwrap());
+    let names = || {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    // Silence is delivered too, with commands and without.
+    let silence = wav(&[0; 16000]);
+    for query in ["model=whisper-small", "model=whisper-small&commands=0"] {
+        assert_eq!(transcribe(&server, &doc, query, &silence).status, 200);
+    }
+    assert!(
+        names().iter().all(|n| n.ends_with(".done.wav")),
+        "{:?}",
+        names()
+    );
+    let r = transcribe(&server, &doc, "model=whisper-small", b"junk");
+    assert_eq!(r.status, 400);
+    assert_eq!(names().len(), 3);
+    assert!(!names()[2].ends_with(".done.wav"), "{:?}", names());
+}
+
+#[test]
+fn how_long_recordings_stay_is_a_setting() {
+    let server = Server::start();
+    assert_eq!(server.get("/api/settings").json()["recordings"], 1);
+    let change = |days: &str| {
+        let body = format!("{{\"recordings\":{days}}}");
+        server.request("PATCH", "/api/settings", body.as_bytes())
+    };
+    for days in ["7", "30", "0"] {
+        assert_eq!(change(days).json()["recordings"].to_string(), days);
+    }
+    for days in ["2", "-1", "\"never\""] {
+        assert_eq!(change(days).status, 400, "{days}");
+    }
+    assert_eq!(server.get("/api/settings").json()["recordings"], 0);
+}
+
+/// The server inside the test: with a data folder that is filled before it
+/// starts, and a shell script in the place of the language model.
+#[cfg(unix)]
+struct Inside {
+    port: u16,
+    _runtime: tokio::runtime::Runtime,
+    dir: Temp,
+}
+
+#[cfg(unix)]
+impl Inside {
+    fn start(dir: Temp, script: &str) -> Inside {
+        let spec = vocalink::models::spec("qwen3.5-4b").unwrap();
+        let models = vocalink::models::Models::new(dir.0.join("models"));
+        let file = models.path(spec);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, script).unwrap();
+        let handle = std::fs::File::options().write(true).open(&file).unwrap();
+        handle.set_len(spec.files[0].bytes).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = std::sync::Arc::new(vocalink::web::App {
+            store: vocalink::store::Store::open(&dir.0).unwrap(),
+            models,
+            stt: vocalink::worker::Stt::start(dir.0.join("models")),
+            assistant: vocalink::assistant::Assistant::new(Some("/bin/sh".into())),
+            settings: vocalink::settings::Settings::open(&dir.0),
+            net: vocalink::net::Net::new(false),
+            dialogs: Box::new(vocalink::dialogs::None),
+            port,
+            exports: dir.0.join("exports"),
+            token: "secret".into(),
+            codes: Default::default(),
+            quit: Default::default(),
+        });
+        runtime.spawn(async move { axum::serve(listener, vocalink::web::router(app)).await });
+        Inside {
+            port,
+            _runtime: runtime,
+            dir,
+        }
+    }
+
+    fn post(&self, path: &str, body: &[u8]) -> Response {
+        let host = format!("Host: localhost:{}", self.port);
+        let cookie = format!("Cookie: vocalink-{}=secret", self.port);
+        let headers = [
+            host.as_str(),
+            cookie.as_str(),
+            "x-vocalink: 1",
+            "Content-Type: application/json",
+        ];
+        send(self.port, "POST", path, &headers, body)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn old_recordings_are_cleared_away_at_the_start() {
+    let dir = Temp::new();
+    let audio = dir.0.join("audio/1");
+    std::fs::create_dir_all(&audio).unwrap();
+    let put = |name: &str, days: u64| {
+        let path = audio.join(name);
+        let age = Duration::from_secs(days * 24 * 60 * 60 + 60);
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
+        path
+    };
+    let written = put("1.done.wav", 1);
+    // From a version that did not rename.
+    let older = put("2.wav", 29);
+    let oldest = put("3.wav", 31);
+    let _server = Inside::start(dir, "exit 0");
+    let start = Instant::now();
+    while written.exists() || oldest.exists() {
+        assert!(start.elapsed() < Duration::from_secs(10), "still there");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(older.exists());
+}
+
+/// Answers each question with `value`, and remembers what was asked.
+#[cfg(unix)]
+fn filling(value: &str) -> String {
+    format!(
+        "echo '{{\"ready\":true}}'\nasked=\"$(dirname \"$0\")/../asked\"\n\
+         while read -r line; do printf '%s\\n' \"$line\" >> \"$asked\"; echo '{{\"value\":{value}}}'; done\n"
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_diagram_is_written_from_the_form_the_model_fills() {
+    let server = Inside::start(
+        Temp::new(),
+        &filling(
+            r#"{"people":[{"name":"Ann","note":"","team":""},{"name":"Bo","note":"","team":""},{"name":"Nobody","note":"","team":""}],"relations":[{"from":"Ann","label":"sister of","to":"Bo"}]}"#,
+        ),
+    );
+    let ask = |kind: &str, text: &str| {
+        let body = json!({ "kind": kind, "about": "", "text": text, "title": "Home",
+            "lang": "en", "model": "qwen3.5-4b" });
+        server.post("/api/assistant/diagram", body.to_string().as_bytes())
+    };
+    let r = ask("characters", &"Ann is the sister of Bo. ".repeat(400));
+    assert_eq!(r.status, 200, "{}", r.json());
+    assert_eq!(
+        r.json(),
+        json!({ "title": "Characters of Home", "note": null,
+            "mermaid": "flowchart LR\n  p1[\"Ann\"]\n  p2[\"Bo\"]\n  p1 -->|\"sister of\"| p2" })
+    );
+    // A long text is read in pieces, each with the form to fill.
+    let asked = std::fs::read_to_string(server.dir.0.join("asked")).unwrap();
+    let asked: Vec<Value> = asked
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(asked.len(), 3);
+    for q in &asked {
+        assert_eq!(q["op"], "fill");
+        assert!(q["instruction"].as_str().unwrap().contains("(English)"));
+        assert!(q["schema"]["properties"]["people"].is_object());
+        assert!(q["text"].as_str().unwrap().len() <= 4500);
+    }
+
+    let r = ask("story", "Nothing happens.");
+    assert_eq!(r.status, 400);
+    let error = r.json()["error"].as_str().unwrap().to_string();
+    assert!(error.starts_with("I found no steps"), "{error}");
+    assert_eq!(ask("circles", "x").status, 400);
+    let body = json!({ "kind": "story", "text": "x", "lang": "en", "model": "cloud" });
+    let r = server.post("/api/assistant/diagram", body.to_string().as_bytes());
+    assert_eq!(r.status, 400, "no service is set up");
+    // With one, the network switch is asked before anything is sent.
+    let settings = json!({ "cloud": { "assistant": {
+        "kind": "openai", "url": "https://words.example/v1", "model": "m" } } });
+    let host = format!("Host: localhost:{}", server.port);
+    let cookie = format!("Cookie: vocalink-{}=secret", server.port);
+    let headers = [
+        host.as_str(),
+        cookie.as_str(),
+        "x-vocalink: 1",
+        "Content-Type: application/json",
+    ];
+    let changed = send(
+        server.port,
+        "PATCH",
+        "/api/settings",
+        &headers,
+        settings.to_string().as_bytes(),
+    );
+    assert_eq!(changed.status, 200);
+    let r = server.post("/api/assistant/diagram", body.to_string().as_bytes());
+    assert_eq!((r.status, &r.json()["code"]), (403, &json!("offline")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_picture_is_saved_as_a_new_file() {
+    let server = Inside::start(Temp::new(), "exit 0");
+    let save = |name: &str, kind: &str, data: &[u8]| {
+        let path = format!("/api/diagram/save?name={name}&kind={kind}");
+        server.post(&path, data)
+    };
+    let exports = server.dir.0.join("exports");
+    for n in ["", " (2)"] {
+        let r = save("..%2Fmap", "svg", b"<svg/>");
+        assert_eq!(r.status, 200, "{}", r.json());
+        let path = r.json()["path"].as_str().unwrap().to_string();
+        assert_eq!(Path::new(&path), exports.join(format!("-map{n}.svg")));
+    }
+    assert_eq!(save("a", "png", b"\x89PNG...").status, 200);
+    for (kind, data) in [("svg", &b"#!/bin/sh"[..]), ("sh", b"<svg/>")] {
+        assert_eq!(save("a", kind, data).status, 400, "{kind}");
+    }
+}
+
 /// Silence needs only the built-in speech detector, so this runs everywhere.
 #[test]
 fn the_worker_starts_on_demand_recovers_and_leaves_with_the_server() {

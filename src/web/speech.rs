@@ -58,6 +58,8 @@ async fn transcribe(
 ) -> Reply<Json<Value>> {
     // Stored before anything else can fail, so the words are never lost.
     let wav = app.store.save_audio(&q.doc, &body)?;
+    // Renamed only when its words are handed back; until then it stays longer.
+    let recording = wav.clone();
     let language = languages::get(&q.lang);
     if language.code != q.lang {
         return Err(anyhow!("this language is not known").into());
@@ -113,12 +115,14 @@ async fn transcribe(
     // Before the commands, so that dictated brackets are never taken for noise.
     let text = without_noise(&text);
     if !commands || text.is_empty() {
+        app.store.delivered(&recording);
         return Ok(Json(
             json!({ "text": text, "raw": text, "action": null, "warning": warning }),
         ));
     }
     let raw = text.clone();
     let quote_open = q.quote == "1";
+    let store = app.clone();
     let reply = tokio::task::spawn_blocking(move || {
         let outcome = commands::apply(&text, &lang, quote_open, &mut |doubt| {
             let model = judge.as_ref()?;
@@ -143,6 +147,7 @@ async fn transcribe(
         json!({ "text": text, "raw": raw, "action": action, "warning": warning })
     })
     .await?;
+    store.store.delivered(&recording);
     Ok(Json(reply))
 }
 
@@ -172,6 +177,20 @@ async fn cloud_text(
         cloud::transcribe(&permit, &service, &key, &audio, &lang, &names)
     })
     .await?
+}
+
+/// One answer in the shape of `schema` from the assistant service the user set
+/// up, for drawing diagrams. Here because this file may ask the network switch.
+pub(super) fn ask_service(
+    app: &App,
+    once: bool,
+    system: &str,
+    user: &str,
+    schema: &Value,
+) -> anyhow::Result<Value> {
+    let (service, key) = app.settings.service("assistant");
+    let permit = app.net.permit(&cloud::host(&service)?, once)?;
+    cloud::ask(&permit, &service, &key, system, user, schema)
 }
 
 /// Words speech models put in brackets for sounds that are not speech.
