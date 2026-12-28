@@ -253,13 +253,18 @@ fn the_worker_ends_when_its_input_closes() {
     assert!(out.next().unwrap().unwrap().contains("error"));
     drop(stdin);
     let start = Instant::now();
-    while worker.try_wait().unwrap().is_none() {
+    let status = loop {
+        if let Some(status) = worker.try_wait().unwrap() {
+            break status;
+        }
         if start.elapsed() > Duration::from_secs(10) {
             worker.kill().unwrap();
             panic!("the worker stayed");
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
+    };
+    // It frees its models and returns, well within its grace period.
+    assert!(status.success() && start.elapsed() < Duration::from_secs(4));
 }
 
 /// Silence needs only the built-in speech detector, so this runs everywhere.

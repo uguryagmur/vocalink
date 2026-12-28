@@ -11,7 +11,10 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -115,6 +118,8 @@ enum Request {
     Unload { model: PathBuf },
 }
 
+/// How long a worker whose app is gone may still work on its passage.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// Loading a large model and a long passage on a slow computer, with room.
 const JOB_TIMEOUT: Duration = Duration::from_secs(600);
@@ -211,8 +216,11 @@ fn dispatch(worker: &mut Option<Helper>, models: &Path, request: &Request) -> Re
 /// The child's side. The caller has already cut the network.
 pub fn serve(models: &Path) -> Result<()> {
     // Read on a thread of its own: when the app goes away its end of the pipe
-    // closes, and this process ends at once, even in the middle of a passage.
+    // closes, and this process ends soon, even in the middle of a passage. The
+    // model is freed first: ggml's Metal backend can crash at exit otherwise.
     let (tx, rx) = mpsc::channel();
+    let gone = Arc::new(AtomicBool::new(false));
+    let closed = gone.clone();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
@@ -220,7 +228,12 @@ pub fn serve(models: &Path) -> Result<()> {
                 break;
             }
         }
-        std::process::exit(0);
+        closed.store(true, Ordering::Relaxed);
+        drop(tx);
+        // Time to finish the job in hand and free the model; if this thread is
+        // still here afterwards, leave without running any exit code.
+        std::thread::sleep(EXIT_GRACE);
+        abandon();
     });
     let mut out = std::io::stdout();
     let mut detector = match Detector::load(models) {
@@ -233,12 +246,26 @@ pub fn serve(models: &Path) -> Result<()> {
     writeln!(out, "{}", json!({ "ready": true }))?;
     let mut engine = Engine::default();
     for line in rx {
+        if gone.load(Ordering::Relaxed) {
+            break;
+        }
         let reply = answer(&mut detector, &mut engine, &line)
             .unwrap_or_else(|e| json!({ "error": format!("{e:#}") }));
         writeln!(out, "{reply}")?;
         out.flush()?;
     }
+    drop(engine);
+    drop(detector);
     Ok(())
+}
+
+/// Ends the process at once, skipping the libraries' exit destructors.
+fn abandon() -> ! {
+    extern "C" {
+        fn _exit(status: std::ffi::c_int) -> !;
+    }
+    // SAFETY: `_exit` takes no pointers and only ends the process.
+    unsafe { _exit(0) }
 }
 
 fn answer(detector: &mut Detector, engine: &mut Engine, line: &str) -> Result<Value> {

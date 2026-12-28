@@ -69,23 +69,48 @@ to a "period." that ended a sentence. Now an ordinary word is not asked about
 when a pause or the end of the passage follows it, or a sure command does; and a
 "hyphen" the speech model already wrote as a compound is applied.
 
+## After the text-safety change (never drop a doubtful word)
+
+A word is now removed only on strong evidence (the speech model's punctuation,
+or both halves of a pair); otherwise the model is asked, and without one the
+words stay. The tables above this section were measured **before** that change.
+`cases_review.tsv` (16 cases, all story: sentences a review found altered) was
+added; it was not used to choose the prompt. The prompt was not changed.
+
+(a) dictated commands applied (more is better) and (b) story words wrongly
+removed (less is better), before -> after:
+
+| Cases | rules alone | with 2B | with 4B |
+|---|---|---|---|
+| (a) tune, 21 commands | 19 -> 3 | 16 -> 12 | 21 -> 21 |
+| (a) held-out, 37 commands | 30 -> 5 | 28 -> 23 | 36 -> 36 |
+| (b) tune, 25 story | 4 -> 0 | 1 -> 1 | 2 -> 2 |
+| (b) held-out, 46 story | 11 -> 0 | 1 -> 0 | 3 -> 2 |
+| (b) review, 16 story | 16 -> 0 | 12 -> 0 | 12 -> 1 |
+| Real speech output: commands, 647 | 442 -> 370 | 434 -> 371 | 435 -> 394 |
+| ... heard right, 414 | 394 -> 325 | 386 -> 326 | 386 -> 345 |
+| Real speech output: prose, 167 | 123 -> 126 | 126 -> 126 | 126 -> 126 |
+
+The case files mostly write commands with no punctuation around them, so the
+rules alone now leave nearly all of those as words. Speed and memory are as above.
+
 ## What still fails
 
-- "There was only one thing left colon the letter period": the last "period"
-  stays a word, because "the letter period" reads like prose (rules and models).
-- Turkish: a "virgül" or "iki nokta" in the middle of a sentence is sometimes
-  refused by the model ("Yağmur durunca virgül dışarı çıktık").
-- "Haritada iki nokta işaretlemişti" (two points on a map): the rules alone make
-  it a colon; the 2B and 4B keep it.
-- "He called a quote a minor setback unquote" (speech model wrote "a" for "it"):
-  a closing quote with no opening one (rules alone).
-- "Children start quote wars": "start quote" is applied without asking.
-- Held-out misses of the 4B: "twenty hyphen year old", "start quote wars", and
-  two Turkish story phrases with "iki nokta" and "üç nokta".
+- Without a model, a command with no pause around it stays a word: "we went
+  outside period", "Yağmur durunca virgül dışarı çıktık nokta", "the night was
+  long new paragraph the morning came".
+- With the 4B (the default), real speech output still loses commands that read
+  like prose ("the letter period", "came early period", "summer period new
+  paragraph") and Turkish mid-sentence "virgül" or "iki nokta".
+- The 4B turns "The store will open parentheses." into a bracket.
+- A story sentence that stands as its own utterance, "No. Period.", reads as a
+  command.
+- "open quotes" and "close quotes" both in one passage of story count as a pair.
 
 ## Run again
 
     rustc --edition 2021 -O experiments/commands/eval.rs -o data/eval
     data/eval judge experiments/commands/cases_heldout.tsv target/release/vocalink-judge MODEL.gguf
+    data/eval judge experiments/commands/cases_review.tsv target/release/vocalink-judge MODEL.gguf
     data/eval replay experiments/commands/speech_outputs.tsv target/release/vocalink-judge MODEL.gguf > out.txt
     python3 experiments/commands/score.py out.txt

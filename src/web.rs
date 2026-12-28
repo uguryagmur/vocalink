@@ -384,6 +384,8 @@ async fn transcribe(
             app.stt.transcribe(model, wav, lang.clone(), names).await?
         }
     };
+    // Before the commands, so that dictated brackets are never taken for noise.
+    let text = without_noise(&text);
     if !commands || text.is_empty() {
         return Ok(Json(
             json!({ "text": text, "action": null, "warning": warning }),
@@ -415,6 +417,68 @@ async fn transcribe(
     })
     .await?;
     Ok(Json(reply))
+}
+
+/// Words speech models put in brackets for sounds that are not speech.
+const NOISES: &[&str] = &[
+    "applause",
+    "audio",
+    "blank",
+    "breathing",
+    "click",
+    "clicking",
+    "clicks",
+    "cough",
+    "coughing",
+    "coughs",
+    "inaudible",
+    "laughing",
+    "laughs",
+    "laughter",
+    "music",
+    "noise",
+    "sighs",
+    "silence",
+    "static",
+    "typing",
+    "wind",
+    "alkış",
+    "gülme",
+    "gülüşmeler",
+    "müzik",
+    "sessizlik",
+];
+
+/// What the speech model wrote, without its tags for noise such as
+/// "[BLANK_AUDIO]" or "(music)". Only a passage made of nothing but such tags is
+/// dropped: brackets among words, or around other words, may be hers.
+fn without_noise(text: &str) -> String {
+    let text = text.replace("[BLANK_AUDIO]", "");
+    let text = text.trim_matches([' ', '\t']);
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || ".♪".contains(c));
+        if rest.is_empty() {
+            return String::new();
+        }
+        let close = match rest.chars().next() {
+            Some('[') => ']',
+            Some('(') => ')',
+            _ => break,
+        };
+        let Some((tag, after)) = rest[1..].split_once(close) else {
+            break;
+        };
+        let tag = tag.replace('İ', "i").to_lowercase();
+        let noise = tag
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| NOISES.contains(&word));
+        if !noise {
+            break;
+        }
+        rest = after;
+    }
+    text.to_string()
 }
 
 /// The file of the command model `id`, or why it cannot be used.
@@ -492,6 +556,33 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out.split(' ').nth(1).unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn noise_tags_go_and_her_brackets_stay() {
+        for noise in [
+            "[BLANK_AUDIO]",
+            " [BLANK_AUDIO] [BLANK_AUDIO] ",
+            "(music)",
+            "[Music].",
+            "(wind blowing) (coughs)",
+            "♪ (upbeat music) ♪",
+            "[MÜZİK]",
+        ] {
+            assert_eq!(without_noise(noise), "", "{noise}");
+        }
+        for hers in [
+            "(she was lying)",
+            "[sic]",
+            "(1984)",
+            "The music (loud) stopped.",
+            "(music) filled the room.",
+            "open parenthesis she was lying close parenthesis",
+            "(window seat)",
+        ] {
+            assert_eq!(without_noise(hers), hers);
+        }
+        assert_eq!(without_noise("Home. [BLANK_AUDIO]"), "Home.");
     }
 
     /// The app's window only exists on a Mac, so its secret is tested here.
