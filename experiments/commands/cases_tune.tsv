@@ -1,0 +1,46 @@
+en	We walked home [comma] tired and cold.	yes
+en	You forgot the [comma] after her name.	no
+en	He never came back [period]	yes
+en	It was a difficult [period] for all of us.	no
+en	The lights went out [period] Nobody moved.	yes
+en	The museum covers the Roman [period].	no
+en	There is one rule here [colon] never lie.	yes
+en	The doctor examined his [colon].	no
+en	I wanted to stay [dash] but I left.	yes
+en	She added a [dash] of salt.	no
+en	I never meant to [ellipsis]	yes
+en	An [ellipsis] can hide a great deal.	no
+en	She is a self [hyphen] made woman.	yes
+en	You need a [hyphen] between those words.	no
+en	Then everything went quiet [full stop].	yes
+en	The train shuddered to a [full stop].	no
+en	He gave her a [quote] from the bible.	no
+en	Can I [quote] you on that?	no
+en	She whispered [quote] run unquote and fled.	yes
+en	She whispered quote run [unquote] and fled.	yes
+en	The builder sent a [quote] yesterday.	no
+en	He turned around [new line] She was gone.	yes
+en	They launched a [new line] of shoes.	no
+en	and that was that [new paragraph] the next morning was grey	yes
+en	Start a [new paragraph] whenever the speaker changes.	no
+en	Don't put a [question mark] over my loyalty.	no
+en	We [begin quote] work after lunch.	no
+en	At the [end quote] me if you like.	no
+en	Please [open parenthesis] of the argument for me to see it.	no
+en	Bring bread [comma] milk and eggs.	yes
+en	I love you [period]	yes
+tr	Eve döndük [virgül] çok yorgunduk.	yes
+tr	Cümledeki [virgül] yanlış yerde.	no
+tr	Bir daha gelmedi [nokta]	yes
+tr	Bu konuda son [nokta] henüz konmadı.	no
+tr	En önemli [nokta] budur.	no
+tr	Kapı kapandı [nokta] Kimse kımıldamadı.	yes
+tr	Tek bir kural var [iki nokta] asla yalan söyleme.	yes
+tr	Duvarda [iki nokta] gördüm.	no
+tr	Seni asla unutmayacağım sanmıştım [üç nokta]	yes
+tr	Listede sadece [üç nokta] eksikti.	no
+tr	Dergi bu ay [yeni satır] ekledi.	no
+tr	Sonra sustu [yeni satır] ertesi gün hava griydi	yes
+tr	Romanda her [yeni paragraf] bir sürprizdi.	no
+tr	Haritada bir [nokta] vardı.	no
+tr	Ekmek aldım [virgül] süt aldım.	yes

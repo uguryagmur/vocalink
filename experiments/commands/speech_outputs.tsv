@@ -1,0 +1,815 @@
+model	lang	voice	said	heard
+whisper-large-v3-turbo	en	espeak	begin quote it was a nightmare end quote	Begin quote it was a nightmare end quote.
+whisper-large-v3-turbo	en	espeak	She said, begin quote, I never want to see you again, end quote.	She said, big in quote, I never want to see you again, end quote.
+whisper-large-v3-turbo	en	espeak	open quote we are leaving at dawn close quote he whispered	Open quote, we are leaving at dawn, close quote, he whispered.
+whisper-large-v3-turbo	en	espeak	start quote nobody came end quote	Start quote nobody came end quote
+whisper-large-v3-turbo	en	espeak	begin quote	Begin quote
+whisper-large-v3-turbo	en	espeak	it was the worst night of my life end quote	It was the worst night of my life, end quote.
+whisper-large-v3-turbo	en	espeak	end quote	End quote.
+whisper-large-v3-turbo	en	espeak	close quote	Close quote.
+whisper-large-v3-turbo	en	espeak	unquote	Unquote.
+whisper-large-v3-turbo	en	espeak	He called it quote a minor setback unquote and left.	He called it a minor setback and left.
+whisper-large-v3-turbo	en	espeak	single quote home end single quote	Single quote, home and single quote.
+whisper-large-v3-turbo	en	espeak	open parenthesis she was lying close parenthesis	Open parenthesis, she was lying close parenthesis
+whisper-large-v3-turbo	en	espeak	open bracket sic close bracket	Open bracket sick close bracket
+whisper-large-v3-turbo	en	espeak	When the rain stopped comma we went outside period	When the rain stopped, comma, we went outside, period.
+whisper-large-v3-turbo	en	espeak	Where are you going question mark	Where are you going? Question mark.
+whisper-large-v3-turbo	en	espeak	Get out of my house exclamation mark	Get out of my house! Exclamation mark!
+whisper-large-v3-turbo	en	espeak	Stop exclamation point	stop exclamation point
+whisper-large-v3-turbo	en	espeak	There was only one thing left colon the letter period	There was only one thing left colon the letter period
+whisper-large-v3-turbo	en	espeak	He waited semicolon she did not come period	He waited semicolon she did not come period
+whisper-large-v3-turbo	en	espeak	I wanted to tell him dash but I could not period	I wanted to tell him Dash, but I could not, period.
+whisper-large-v3-turbo	en	espeak	a well hyphen known painter	A well-known painter.
+whisper-large-v3-turbo	en	espeak	I thought you loved me dot dot dot	I thought you loved me dot dot dot.
+whisper-large-v3-turbo	en	espeak	I thought you loved me ellipsis	I thought you loved me the lips, sis.
+whisper-large-v3-turbo	en	espeak	The house was empty period new line He sat down period	The house was empty, period. New line. He sat down, period.
+whisper-large-v3-turbo	en	espeak	The end of summer period new paragraph Autumn came early period	The end of summer period, new paragraph autumn came early period.
+whisper-large-v3-turbo	en	espeak	new paragraph	New Paragraph
+whisper-large-v3-turbo	en	espeak	new line	New Line
+whisper-large-v3-turbo	en	espeak	scratch that	Scratch out.
+whisper-large-v3-turbo	en	espeak	delete that	Delete that.
+whisper-large-v3-turbo	en	espeak	comma	comma
+whisper-large-v3-turbo	en	espeak	period	Period.
+whisper-large-v3-turbo	en	espeak	full stop	Full stop.
+whisper-large-v3-turbo	en	espeak	question mark	Question mark.
+whisper-large-v3-turbo	en	espeak	I grew up in the Victorian period.	I grew up in the Victorian period.
+whisper-large-v3-turbo	en	espeak	He gave me a quote for the roof.	He gave me a quote for the roof.
+whisper-large-v3-turbo	en	espeak	She started a new line of work.	She started a new line of work
+whisper-large-v3-turbo	en	espeak	The car came to a full stop.	The car came to a full stop.
+whisper-large-v3-turbo	en	espeak	You missed a comma in the letter.	You missed a comma in the letter.
+whisper-large-v3-turbo	en	espeak	He made a dash for the door.	He made a dash for the door.
+whisper-large-v3-turbo	en	espeak	Her colon was inflamed.	The colon was inflamed.
+whisper-large-v3-turbo	en	espeak	We begin quote work on Monday.	We begin quote work on Monday.
+whisper-large-v3-turbo	en	espeak	I will not delete that photograph.	I will not delete that photograph.
+whisper-large-v3-turbo	en	en_US-lessac-medium	begin quote it was a nightmare end quote	begin quote it was a nightmare end quote
+whisper-large-v3-turbo	en	en_US-lessac-medium	She said, begin quote, I never want to see you again, end quote.	She said, begin quote, I never want to see you again, end quote.
+whisper-large-v3-turbo	en	en_US-lessac-medium	open quote we are leaving at dawn close quote he whispered	Open quote we are leaving at dawn close quote he whispered.
+whisper-large-v3-turbo	en	en_US-lessac-medium	start quote nobody came end quote	Start quote nobody came end quote.
+whisper-large-v3-turbo	en	en_US-lessac-medium	begin quote	Begin quote.
+whisper-large-v3-turbo	en	en_US-lessac-medium	it was the worst night of my life end quote	It was the worst night of my life, end quote.
+whisper-large-v3-turbo	en	en_US-lessac-medium	end quote	End quote.
+whisper-large-v3-turbo	en	en_US-lessac-medium	close quote	Close quote
+whisper-large-v3-turbo	en	en_US-lessac-medium	unquote	Unquote.
+whisper-large-v3-turbo	en	en_US-lessac-medium	He called it quote a minor setback unquote and left.	He called it, quote, a minor setback, unquote, and left.
+whisper-large-v3-turbo	en	en_US-lessac-medium	single quote home end single quote	Single quote home and single quote.
+whisper-large-v3-turbo	en	en_US-lessac-medium	open parenthesis she was lying close parenthesis	She was lying close parenthesis.
+whisper-large-v3-turbo	en	en_US-lessac-medium	open bracket sic close bracket	Open bracket sit close bracket.
+whisper-large-v3-turbo	en	en_US-lessac-medium	When the rain stopped comma we went outside period	When the rain stopped, we went outside, period.
+whisper-large-v3-turbo	en	en_US-lessac-medium	Where are you going question mark	Where are you going? Question mark.
+whisper-large-v3-turbo	en	en_US-lessac-medium	Get out of my house exclamation mark	Get out of my house!
+whisper-large-v3-turbo	en	en_US-lessac-medium	Stop exclamation point	Stop exclamation point.
+whisper-large-v3-turbo	en	en_US-lessac-medium	There was only one thing left colon the letter period	There was only one thing left colon the letter period
+whisper-large-v3-turbo	en	en_US-lessac-medium	He waited semicolon she did not come period	He waited semicolon she did not come period
+whisper-large-v3-turbo	en	en_US-lessac-medium	I wanted to tell him dash but I could not period	I wanted to tell him Dash but I could not period.
+whisper-large-v3-turbo	en	en_US-lessac-medium	a well hyphen known painter	A well-known painter.
+whisper-large-v3-turbo	en	en_US-lessac-medium	I thought you loved me dot dot dot	I thought you loved me dot dot dot.
+whisper-large-v3-turbo	en	en_US-lessac-medium	I thought you loved me ellipsis	I thought you loved me the lipsys.
+whisper-large-v3-turbo	en	en_US-lessac-medium	The house was empty period new line He sat down period	The house was empty, period, knew lying, he sat down, period.
+whisper-large-v3-turbo	en	en_US-lessac-medium	The end of summer period new paragraph Autumn came early period	The end of summer period new paragraph autumn came early period
+whisper-large-v3-turbo	en	en_US-lessac-medium	new paragraph	New paragraph
+whisper-large-v3-turbo	en	en_US-lessac-medium	new line	New line.
+whisper-large-v3-turbo	en	en_US-lessac-medium	scratch that	Cratch that!
+whisper-large-v3-turbo	en	en_US-lessac-medium	delete that	Delete that.
+whisper-large-v3-turbo	en	en_US-lessac-medium	comma	Comma.
+whisper-large-v3-turbo	en	en_US-lessac-medium	period	Period.
+whisper-large-v3-turbo	en	en_US-lessac-medium	full stop	Full stop.
+whisper-large-v3-turbo	en	en_US-lessac-medium	question mark	Question mark.
+whisper-large-v3-turbo	en	en_US-lessac-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+whisper-large-v3-turbo	en	en_US-lessac-medium	He gave me a quote for the roof.	He gave me a quote for the roof.
+whisper-large-v3-turbo	en	en_US-lessac-medium	She started a new line of work.	She started a new line of work.
+whisper-large-v3-turbo	en	en_US-lessac-medium	The car came to a full stop.	The car came to a full stop.
+whisper-large-v3-turbo	en	en_US-lessac-medium	You missed a comma in the letter.	You miss a comma in the letter.
+whisper-large-v3-turbo	en	en_US-lessac-medium	He made a dash for the door.	He made a dash for the door.
+whisper-large-v3-turbo	en	en_US-lessac-medium	Her colon was inflamed.	Her colon was inflamed.
+whisper-large-v3-turbo	en	en_US-lessac-medium	We begin quote work on Monday.	We begin quote work on Monday.
+whisper-large-v3-turbo	en	en_US-lessac-medium	I will not delete that photograph.	I will not delete that photograph.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	begin quote it was a nightmare end quote	Begin quote is was a nightmare end quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	She said, begin quote, I never want to see you again, end quote.	She said, begin quote, I never want to see you again, end quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	open quote we are leaving at dawn close quote he whispered	Open quote we are leaving at dawn close quote he whispered.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	start quote nobody came end quote	Start quote, nobody came, end quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	begin quote	Begin quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	it was the worst night of my life end quote	It was the worst night of my life, end quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	end quote	End quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	close quote	Close quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	unquote	Quote
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	He called it quote a minor setback unquote and left.	He called it, quote, a minor setback, unquote, and left.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	single quote home end single quote	Single quote home end single quote.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	open parenthesis she was lying close parenthesis	Open parenthesis she was lying close parenthesis.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	open bracket sic close bracket	open bracket sick close bracket
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	When the rain stopped comma we went outside period	When the rain stopped calmer, we went outside period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	Where are you going question mark	Where are you going? Mark.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	Get out of my house exclamation mark	Get out of my house!
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	Stop exclamation point	Top exclamation point.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	There was only one thing left colon the letter period	There was only one thing left, colon, the letter period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	He waited semicolon she did not come period	He waited semicolon, she did not come period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	I wanted to tell him dash but I could not period	I wanted to tell him Dash, but I could not period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	a well hyphen known painter	A well-known painter.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	I thought you loved me dot dot dot	I thought you loved me, but.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	I thought you loved me ellipsis	I thought you loved me, Ellipsis.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	The house was empty period new line He sat down period	The house was empty period new line he sat down period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	The end of summer period new paragraph Autumn came early period	The end of summer period, new paragraph. Autumn came early period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	new paragraph	New paragraph.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	new line	You lying.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	scratch that	Scratch that.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	delete that	Deletage.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	comma	Comma.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	period	Period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	full stop	Full stop.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	question mark	Question mark.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	He gave me a quote for the roof.	He gave me a coat for the roof.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	She started a new line of work.	She started a new line of work.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	The car came to a full stop.	The car came to a full stop.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	You missed a comma in the letter.	You missed a comer in the letter.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	He made a dash for the door.	He made a dash for the door.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	Her colon was inflamed.	Her colon was inflamed.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	We begin quote work on Monday.	We begin Quo's work on Monday.
+whisper-large-v3-turbo	en	en_GB-jenny_dioco-medium	I will not delete that photograph.	I will not delete that photograph.
+whisper-large-v3-turbo	tr	espeak	tırnak aç bu bir kabustu tırnak kapat	Tırnak aç bu bir kabustu tırnak kapat.
+whisper-large-v3-turbo	tr	espeak	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat beni.
+whisper-large-v3-turbo	tr	espeak	tırnak aç	Dover mu науч
+whisper-large-v3-turbo	tr	espeak	tırnak kapat	Tırnak kapat.
+whisper-large-v3-turbo	tr	espeak	Yağmur durunca virgül dışarı çıktık nokta	Ya mordurum da virgil dışarı çıktık nokta
+whisper-large-v3-turbo	tr	espeak	Nereye gidiyorsun soru işareti	Ne beye gidiyor sun soru işareti.
+whisper-large-v3-turbo	tr	espeak	Evimden çık ünlem işareti	Evim ben çocuğun lémi ready.
+whisper-large-v3-turbo	tr	espeak	Geriye tek bir şey kalmıştı iki nokta mektup nokta	Geriyetek bir şey kalmıştı iki nokta mektup nokta.
+whisper-large-v3-turbo	tr	espeak	Bekledi noktalı virgül o gelmedi nokta	Bekle di nokta o virgülongelmen di nokta.
+whisper-large-v3-turbo	tr	espeak	Beni sevdiğini sanmıştım üç nokta	Beni sevdiğini sanmıştır müç nokta.
+whisper-large-v3-turbo	tr	espeak	parantez aç yalan söylüyordu parantez kapat	Pagantes aç ya lan se iliyordu pagantes kapat.
+whisper-large-v3-turbo	tr	espeak	Ev boştu nokta yeni satır Oturdu nokta	En boş du nokta yenis atır oturdu nokta.
+whisper-large-v3-turbo	tr	espeak	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Yaz bitinokta yeni paragraf sonbahar erken geldinokta.
+whisper-large-v3-turbo	tr	espeak	yeni paragraf	Yeni Pagagraf
+whisper-large-v3-turbo	tr	espeak	yeni satır	Yeni satır.
+whisper-large-v3-turbo	tr	espeak	bunu sil	Bioсеild
+whisper-large-v3-turbo	tr	espeak	virgül	Bitcoin
+whisper-large-v3-turbo	tr	espeak	nokta	Noctur
+whisper-large-v3-turbo	tr	espeak	soru işareti	Soru işareti.
+whisper-large-v3-turbo	tr	espeak	Bu konuda son nokta henüz konmadı.	Bu konuda son nokta henüz konmal.
+whisper-large-v3-turbo	tr	espeak	Şirket yeni satır eklemeye karar verdi.	Silke yenis Atotmer Clemeyek achieve var verdik!
+whisper-large-v3-turbo	tr	espeak	Haritada iki nokta işaretlemişti.	Harita da iki nokta işaretlemişti.
+whisper-large-v3-turbo	tr	espeak	Lütfen bunu silme.	Lütf'en punu silme.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	tırnak aç bu bir kabustu tırnak kapat	Tırnak aç bu bir kabustu tırnak kapat.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	tırnak aç	Tırnak aç.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	tırnak kapat	Tırnak kapat.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Yağmur durunca virgül dışarı çıktık nokta	Yağmur durunca virgül dışarı çıktık nokta.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Nereye gidiyorsun soru işareti	Nereye gidiyorsun soru işareti
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Evimden çık ünlem işareti	Evimden çık ünlem işareti
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Geriye tek bir şey kalmıştı iki nokta mektup nokta	Geriye tek bir şey kalmıştı iki nokta mektup nokta.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Bekledi noktalı virgül o gelmedi nokta	Bekledi noktalı virgül o gelmedi nokta.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Beni sevdiğini sanmıştım üç nokta	Beni sevdiğini sanmıştım 3 nokta.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	parantez aç yalan söylüyordu parantez kapat	Parantez aç yalan söylüyordu parantez kapat.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Ev boştu nokta yeni satır Oturdu nokta	Ev boştu nokta yeni satır oturdu nokta
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Yaz bitti nokta yeni paragraf sonbahar erken geldi nokta.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	yeni paragraf	Yeni Paragraf
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	yeni satır	Yeni Satır
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	bunu sil	Bunu sil.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	virgül	Virgür
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	nokta	Moktal
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	soru işareti	Soru İşareti
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Bu konuda son nokta henüz konmadı.	Bu konuda son nokta henüz konmadı.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Şirket yeni satır eklemeye karar verdi.	Şirket yeni satır eklemeye karar verdi.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Haritada iki nokta işaretlemişti.	Haritada iki nokta işaretlemişti.
+whisper-large-v3-turbo	tr	tr_TR-dfki-medium	Lütfen bunu silme.	Lütfen bunu silne.
+whisper-large-v3	en	espeak	begin quote it was a nightmare end quote	Begin quote it was a nightmare end quote.
+whisper-large-v3	en	espeak	She said, begin quote, I never want to see you again, end quote.	She said, begin quote, I never want to see you again, end quote.
+whisper-large-v3	en	espeak	open quote we are leaving at dawn close quote he whispered	Open quote we are leaving at dawn close quote he whispered.
+whisper-large-v3	en	espeak	start quote nobody came end quote	Start quote, nobody came end quote.
+whisper-large-v3	en	espeak	begin quote	Big N Quote
+whisper-large-v3	en	espeak	it was the worst night of my life end quote	It was the worst night of my life."
+whisper-large-v3	en	espeak	end quote	End quote.
+whisper-large-v3	en	espeak	close quote	Close quote.
+whisper-large-v3	en	espeak	unquote	UNQUOTE.
+whisper-large-v3	en	espeak	He called it quote a minor setback unquote and left.	He called it quote a minor setback unquote and left.
+whisper-large-v3	en	espeak	single quote home end single quote	Single quote, home and single quote.
+whisper-large-v3	en	espeak	open parenthesis she was lying close parenthesis	Open parenthesis, she was lying, close parenthesis.
+whisper-large-v3	en	espeak	open bracket sic close bracket	open bracket sick close bracket
+whisper-large-v3	en	espeak	When the rain stopped comma we went outside period	When the rain stopped, karma we went outside, period.
+whisper-large-v3	en	espeak	Where are you going question mark	Where are you going?
+whisper-large-v3	en	espeak	Get out of my house exclamation mark	Get out of my house!
+whisper-large-v3	en	espeak	Stop exclamation point	Stop exclamation point.
+whisper-large-v3	en	espeak	There was only one thing left colon the letter period	There was only one thing left colon the letter period.
+whisper-large-v3	en	espeak	He waited semicolon she did not come period	He waited semicolon she did not come period.
+whisper-large-v3	en	espeak	I wanted to tell him dash but I could not period	I wanted to tell him dash, but I could not, period.
+whisper-large-v3	en	espeak	a well hyphen known painter	A well-hyphen-known painter.
+whisper-large-v3	en	espeak	I thought you loved me dot dot dot	I thought you loved me dot dot dot.
+whisper-large-v3	en	espeak	I thought you loved me ellipsis	I thought you loved me, Ellipsis.
+whisper-large-v3	en	espeak	The house was empty period new line He sat down period	The house was empty period new line he sat down period.
+whisper-large-v3	en	espeak	The end of summer period new paragraph Autumn came early period	The end of summer period new paragraph autumn came early period.
+whisper-large-v3	en	espeak	new paragraph	New Paragraph
+whisper-large-v3	en	espeak	new line	No line.
+whisper-large-v3	en	espeak	scratch that	Scratch that.
+whisper-large-v3	en	espeak	delete that	Delete that.
+whisper-large-v3	en	espeak	comma	Karma
+whisper-large-v3	en	espeak	period	Period.
+whisper-large-v3	en	espeak	full stop	Full stop.
+whisper-large-v3	en	espeak	question mark	Question mark.
+whisper-large-v3	en	espeak	I grew up in the Victorian period.	I grew up in the Victorian period.
+whisper-large-v3	en	espeak	He gave me a quote for the roof.	He gave me a quote for the roof.
+whisper-large-v3	en	espeak	She started a new line of work.	She started a new line of work.
+whisper-large-v3	en	espeak	The car came to a full stop.	The car came to a full stop.
+whisper-large-v3	en	espeak	You missed a comma in the letter.	You missed a comma in the letter.
+whisper-large-v3	en	espeak	He made a dash for the door.	He made a dash through the door.
+whisper-large-v3	en	espeak	Her colon was inflamed.	Her colon was inflamed.
+whisper-large-v3	en	espeak	We begin quote work on Monday.	We begin quote work on Monday.
+whisper-large-v3	en	espeak	I will not delete that photograph.	I will not delete that photograph.
+whisper-large-v3	en	en_US-lessac-medium	begin quote it was a nightmare end quote	The Gin Quote It Was a Nightmare End Quote
+whisper-large-v3	en	en_US-lessac-medium	She said, begin quote, I never want to see you again, end quote.	She said, begin quote, I never want to see you again, end quote.
+whisper-large-v3	en	en_US-lessac-medium	open quote we are leaving at dawn close quote he whispered	Open quote we are leaving at dawn close quote he whispered.
+whisper-large-v3	en	en_US-lessac-medium	start quote nobody came end quote	Start quote nobody came end quote.
+whisper-large-v3	en	en_US-lessac-medium	begin quote	Begin quote.
+whisper-large-v3	en	en_US-lessac-medium	it was the worst night of my life end quote	It was the worst night of my life, end quote.
+whisper-large-v3	en	en_US-lessac-medium	end quote	End quote.
+whisper-large-v3	en	en_US-lessac-medium	close quote	Close quote.
+whisper-large-v3	en	en_US-lessac-medium	unquote	Unquote.
+whisper-large-v3	en	en_US-lessac-medium	He called it quote a minor setback unquote and left.	He called it, quote, a minor setback, unquote, and left.
+whisper-large-v3	en	en_US-lessac-medium	single quote home end single quote	Single quote, homin, single quote.
+whisper-large-v3	en	en_US-lessac-medium	open parenthesis she was lying close parenthesis	Open parenthesis. She was lying close parenthesis.
+whisper-large-v3	en	en_US-lessac-medium	open bracket sic close bracket	Open bracket, sick close bracket.
+whisper-large-v3	en	en_US-lessac-medium	When the rain stopped comma we went outside period	When the rain stopped, we went outside, period.
+whisper-large-v3	en	en_US-lessac-medium	Where are you going question mark	Where are you going question mark?
+whisper-large-v3	en	en_US-lessac-medium	Get out of my house exclamation mark	Get out of my house!
+whisper-large-v3	en	en_US-lessac-medium	Stop exclamation point	Stop exclamation point.
+whisper-large-v3	en	en_US-lessac-medium	There was only one thing left colon the letter period	There was only one thing left colon the letter period.
+whisper-large-v3	en	en_US-lessac-medium	He waited semicolon she did not come period	He waited semicolon she did not come period.
+whisper-large-v3	en	en_US-lessac-medium	I wanted to tell him dash but I could not period	I wanted to tell him dash, but I could not, period.
+whisper-large-v3	en	en_US-lessac-medium	a well hyphen known painter	A well-known painter.
+whisper-large-v3	en	en_US-lessac-medium	I thought you loved me dot dot dot	I thought you loved me dot dot dot.
+whisper-large-v3	en	en_US-lessac-medium	I thought you loved me ellipsis	I thought you loved me the lipsis.
+whisper-large-v3	en	en_US-lessac-medium	The house was empty period new line He sat down period	The house was empty, period, new line, he sat down, period.
+whisper-large-v3	en	en_US-lessac-medium	The end of summer period new paragraph Autumn came early period	The end of summer period new paragraph autumn came early period.
+whisper-large-v3	en	en_US-lessac-medium	new paragraph	New paragraph.
+whisper-large-v3	en	en_US-lessac-medium	new line	New line
+whisper-large-v3	en	en_US-lessac-medium	scratch that	Crutch that.
+whisper-large-v3	en	en_US-lessac-medium	delete that	Delete that.
+whisper-large-v3	en	en_US-lessac-medium	comma	comma
+whisper-large-v3	en	en_US-lessac-medium	period	Period.
+whisper-large-v3	en	en_US-lessac-medium	full stop	Full stop.
+whisper-large-v3	en	en_US-lessac-medium	question mark	Question mark.
+whisper-large-v3	en	en_US-lessac-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+whisper-large-v3	en	en_US-lessac-medium	He gave me a quote for the roof.	He gave me a quote for the roof.
+whisper-large-v3	en	en_US-lessac-medium	She started a new line of work.	She started a new line of work.
+whisper-large-v3	en	en_US-lessac-medium	The car came to a full stop.	The car came to a full stop.
+whisper-large-v3	en	en_US-lessac-medium	You missed a comma in the letter.	You miss a comma in the letter.
+whisper-large-v3	en	en_US-lessac-medium	He made a dash for the door.	He made a dash for the door.
+whisper-large-v3	en	en_US-lessac-medium	Her colon was inflamed.	Her colon was inflamed.
+whisper-large-v3	en	en_US-lessac-medium	We begin quote work on Monday.	We begin quote work on Monday.
+whisper-large-v3	en	en_US-lessac-medium	I will not delete that photograph.	I will not delete that photograph.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	begin quote it was a nightmare end quote	Begin quote it was a nightmare end quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	She said, begin quote, I never want to see you again, end quote.	She said, begin quote, I never want to see you again, end quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	open quote we are leaving at dawn close quote he whispered	Open quote we are leaving at dawn close quote he whispered.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	start quote nobody came end quote	Start quote, nobody came, end quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	begin quote	Begin quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	it was the worst night of my life end quote	It was the worst night of my life, end quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	end quote	End quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	close quote	Close quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	unquote	Unquote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	He called it quote a minor setback unquote and left.	He called it, quote, a minor setback, unquote, and left.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	single quote home end single quote	Single quote home and single quote.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	open parenthesis she was lying close parenthesis	Open parenthesis. She was lying. Close parenthesis.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	open bracket sic close bracket	Open bracket, sit close bracket.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	When the rain stopped comma we went outside period	When the rain stopped Comer, we went outside period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	Where are you going question mark	Where are you going question mark?
+whisper-large-v3	en	en_GB-jenny_dioco-medium	Get out of my house exclamation mark	Get out of my house!
+whisper-large-v3	en	en_GB-jenny_dioco-medium	Stop exclamation point	Stop!
+whisper-large-v3	en	en_GB-jenny_dioco-medium	There was only one thing left colon the letter period	There was only one thing left colon the letter period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	He waited semicolon she did not come period	He waited semicolon, she did not come period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	I wanted to tell him dash but I could not period	I wanted to tell him Dash, but I could not, period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	a well hyphen known painter	A well-known painter.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	I thought you loved me dot dot dot	I thought you loved me, but
+whisper-large-v3	en	en_GB-jenny_dioco-medium	I thought you loved me ellipsis	I thought you loved me, Ellipsis.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	The house was empty period new line He sat down period	The house was empty period new line he sat down period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	The end of summer period new paragraph Autumn came early period	The end of summer period, new paragraph. Autumn came early period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	new paragraph	New paragraph.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	new line	You lying.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	scratch that	Scratch that.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	delete that	Delete that.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	comma	comma
+whisper-large-v3	en	en_GB-jenny_dioco-medium	period	Period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	full stop	Full stop.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	question mark	Question mark.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	He gave me a quote for the roof.	He gave me a quote for the roof.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	She started a new line of work.	She started a new line of work.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	The car came to a full stop.	The car came to a full stop.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	You missed a comma in the letter.	You missed a comma in the letter.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	He made a dash for the door.	He made a dash for the door.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	Her colon was inflamed.	Her colon was inflamed.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	We begin quote work on Monday.	We begin Quo's work on Monday.
+whisper-large-v3	en	en_GB-jenny_dioco-medium	I will not delete that photograph.	I will not delete that photograph.
+whisper-large-v3	tr	espeak	tırnak aç bu bir kabustu tırnak kapat	Tırnak aç bu bir kabustu tırnak kapat.
+whisper-large-v3	tr	espeak	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.
+whisper-large-v3	tr	espeak	tırnak aç	Tövbe estağfirullah.
+whisper-large-v3	tr	espeak	tırnak kapat	Tavuk kapat.
+whisper-large-v3	tr	espeak	Yağmur durunca virgül dışarı çıktık nokta	Yağmur durunca virgül dışarı çıktık nokta.
+whisper-large-v3	tr	espeak	Nereye gidiyorsun soru işareti	Nebeye gidiyor sun soru işareti.
+whisper-large-v3	tr	espeak	Evimden çık ünlem işareti	Evin ben çökümlemiş abeti.
+whisper-large-v3	tr	espeak	Geriye tek bir şey kalmıştı iki nokta mektup nokta	Geriye tek bir şey kalmıştı iki nokta mektup nokta.
+whisper-large-v3	tr	espeak	Bekledi noktalı virgül o gelmedi nokta	Bekle di nokta ö virgül o gelme di nokta.
+whisper-large-v3	tr	espeak	Beni sevdiğini sanmıştım üç nokta	Beni sevdiğiniz anmıştım hiç nokta.
+whisper-large-v3	tr	espeak	parantez aç yalan söylüyordu parantez kapat	Parantez açı alan söylüyor bu parantez kapat.
+whisper-large-v3	tr	espeak	Ev boştu nokta yeni satır Oturdu nokta	En boş du nokta yeni satır oturdu nokta.
+whisper-large-v3	tr	espeak	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Yaz bitti nokta yeni paragraf son bahar erken geldi nokta.
+whisper-large-v3	tr	espeak	yeni paragraf	Yeni paragraf.
+whisper-large-v3	tr	espeak	yeni satır	Yeni satır.
+whisper-large-v3	tr	espeak	bunu sil	Bu da o seyir.
+whisper-large-v3	tr	espeak	virgül	Ve gülüm.
+whisper-large-v3	tr	espeak	nokta	Nokta.
+whisper-large-v3	tr	espeak	soru işareti	Soru işareti.
+whisper-large-v3	tr	espeak	Bu konuda son nokta henüz konmadı.	Bu konuda son nokta henüz konmadım.
+whisper-large-v3	tr	espeak	Şirket yeni satır eklemeye karar verdi.	Şimket Yenisa'da beklemeyerek haber verdi.
+whisper-large-v3	tr	espeak	Haritada iki nokta işaretlemişti.	Halit Ağla iki nokta işaretlemişti.
+whisper-large-v3	tr	espeak	Lütfen bunu silme.	Lütfen bunu silme.
+whisper-large-v3	tr	tr_TR-dfki-medium	tırnak aç bu bir kabustu tırnak kapat	Tırnak aç bu bir kabustu tırnak kapat.
+whisper-large-v3	tr	tr_TR-dfki-medium	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.
+whisper-large-v3	tr	tr_TR-dfki-medium	tırnak aç	Tırnak aç
+whisper-large-v3	tr	tr_TR-dfki-medium	tırnak kapat	Tırnak kapat.
+whisper-large-v3	tr	tr_TR-dfki-medium	Yağmur durunca virgül dışarı çıktık nokta	Yağmur durunca virgül dışarı çıktık nokta.
+whisper-large-v3	tr	tr_TR-dfki-medium	Nereye gidiyorsun soru işareti	Nereye gidiyorsun? Soru işareti.
+whisper-large-v3	tr	tr_TR-dfki-medium	Evimden çık ünlem işareti	Evimden çıkın nam işareti
+whisper-large-v3	tr	tr_TR-dfki-medium	Geriye tek bir şey kalmıştı iki nokta mektup nokta	Geriye tek bir şey kalmıştı. İki nokta mektup nokta.
+whisper-large-v3	tr	tr_TR-dfki-medium	Bekledi noktalı virgül o gelmedi nokta	Bekledi noktalı virgül o gelmedi nokta.
+whisper-large-v3	tr	tr_TR-dfki-medium	Beni sevdiğini sanmıştım üç nokta	Beni sevdiğini sanmıştım 3 nokta
+whisper-large-v3	tr	tr_TR-dfki-medium	parantez aç yalan söylüyordu parantez kapat	Parantez aç yalan söylüyordu parantez kapat.
+whisper-large-v3	tr	tr_TR-dfki-medium	Ev boştu nokta yeni satır Oturdu nokta	Ev boştu. Yeni satır oturdu.
+whisper-large-v3	tr	tr_TR-dfki-medium	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Yaz bitti nokta, yeni paragraf sonbahar erken geldi nokta.
+whisper-large-v3	tr	tr_TR-dfki-medium	yeni paragraf	Yeni paragraf
+whisper-large-v3	tr	tr_TR-dfki-medium	yeni satır	Yeni Satır
+whisper-large-v3	tr	tr_TR-dfki-medium	bunu sil	Bon enessi.
+whisper-large-v3	tr	tr_TR-dfki-medium	virgül	Virgül
+whisper-large-v3	tr	tr_TR-dfki-medium	nokta	Moktar
+whisper-large-v3	tr	tr_TR-dfki-medium	soru işareti	Soru İşareti
+whisper-large-v3	tr	tr_TR-dfki-medium	Bu konuda son nokta henüz konmadı.	Bu konuda son nokta henüz konmadı.
+whisper-large-v3	tr	tr_TR-dfki-medium	Şirket yeni satır eklemeye karar verdi.	Şirket yeni satır eklemeye karar verdi.
+whisper-large-v3	tr	tr_TR-dfki-medium	Haritada iki nokta işaretlemişti.	Haritada iki nokta işaretlemişti.
+whisper-large-v3	tr	tr_TR-dfki-medium	Lütfen bunu silme.	Lütfen bunu silme.
+qwen3-asr-1.7b	en	espeak	begin quote it was a nightmare end quote	Begin quote. It was a nightmare. End quote.
+qwen3-asr-1.7b	en	espeak	She said, begin quote, I never want to see you again, end quote.	She said, "I never want to see you again."
+qwen3-asr-1.7b	en	espeak	open quote we are leaving at dawn close quote he whispered	Open quote. We are leaving at dawn. Close quote. He whispered.
+qwen3-asr-1.7b	en	espeak	start quote nobody came end quote	Start quote. Nobody came. End quote.
+qwen3-asr-1.7b	en	espeak	begin quote	Big in the world.
+qwen3-asr-1.7b	en	espeak	it was the worst night of my life end quote	It was the worst night of my life. End quote.
+qwen3-asr-1.7b	en	espeak	end quote	End quote.
+qwen3-asr-1.7b	en	espeak	close quote	Closed road.
+qwen3-asr-1.7b	en	espeak	unquote	Unquote.
+qwen3-asr-1.7b	en	espeak	He called it quote a minor setback unquote and left.	He called it "a minor setback" and left.
+qwen3-asr-1.7b	en	espeak	single quote home end single quote	Single quote. Home and single quote.
+qwen3-asr-1.7b	en	espeak	open parenthesis she was lying close parenthesis	Open parenthesis. She was lying. Close parenthesis.
+qwen3-asr-1.7b	en	espeak	open bracket sic close bracket	Open bracket. Sick. Close bracket.
+qwen3-asr-1.7b	en	espeak	When the rain stopped comma we went outside period	When the rain stopped, comma we went outside. Period.
+qwen3-asr-1.7b	en	espeak	Where are you going question mark	Where are you going? Question mark.
+qwen3-asr-1.7b	en	espeak	Get out of my house exclamation mark	Get out of my house! Exclamation mark.
+qwen3-asr-1.7b	en	espeak	Stop exclamation point	Stop!
+qwen3-asr-1.7b	en	espeak	There was only one thing left colon the letter period	There was only one thing left: the latter period.
+qwen3-asr-1.7b	en	espeak	He waited semicolon she did not come period	He waited. She did not come.
+qwen3-asr-1.7b	en	espeak	I wanted to tell him dash but I could not period	I wanted to tell him, but I could not. Period.
+qwen3-asr-1.7b	en	espeak	a well hyphen known painter	A well-known painter.
+qwen3-asr-1.7b	en	espeak	I thought you loved me dot dot dot	I thought you loved me. Dot. Dot. Dot.
+qwen3-asr-1.7b	en	espeak	I thought you loved me ellipsis	I thought you loved me, Elysis.
+qwen3-asr-1.7b	en	espeak	The house was empty period new line He sat down period	The house was empty. Period. New line. He sat down. Period.
+qwen3-asr-1.7b	en	espeak	The end of summer period new paragraph Autumn came early period	The end of summer period. New paragraph. Autumn came early period.
+qwen3-asr-1.7b	en	espeak	new paragraph	New paragraph.
+qwen3-asr-1.7b	en	espeak	new line	New line.
+qwen3-asr-1.7b	en	espeak	scratch that	Scratch that.
+qwen3-asr-1.7b	en	espeak	delete that	Delete that.
+qwen3-asr-1.7b	en	espeak	comma	Karma.
+qwen3-asr-1.7b	en	espeak	period	Period.
+qwen3-asr-1.7b	en	espeak	full stop	Full stop.
+qwen3-asr-1.7b	en	espeak	question mark	Question mark.
+qwen3-asr-1.7b	en	espeak	I grew up in the Victorian period.	I grew up in the Victorian period.
+qwen3-asr-1.7b	en	espeak	He gave me a quote for the roof.	He gave me a quote for the roof.
+qwen3-asr-1.7b	en	espeak	She started a new line of work.	She started a new line of work.
+qwen3-asr-1.7b	en	espeak	The car came to a full stop.	The car came to a full stop.
+qwen3-asr-1.7b	en	espeak	You missed a comma in the letter.	You missed a comma in the ledger.
+qwen3-asr-1.7b	en	espeak	He made a dash for the door.	He made a dash through the door.
+qwen3-asr-1.7b	en	espeak	Her colon was inflamed.	Her colon was inflamed.
+qwen3-asr-1.7b	en	espeak	We begin quote work on Monday.	We begin quote work on Monday.
+qwen3-asr-1.7b	en	espeak	I will not delete that photograph.	I will not delete that photograph.
+qwen3-asr-1.7b	en	en_US-lessac-medium	begin quote it was a nightmare end quote	Begin quote. It was a nightmare. End quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	She said, begin quote, I never want to see you again, end quote.	She said, "Begin quote. I never want to see you again." End quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	open quote we are leaving at dawn close quote he whispered	Open quote. We are leaving at dawn. Close quote. He whispered.
+qwen3-asr-1.7b	en	en_US-lessac-medium	start quote nobody came end quote	Start quote. Nobody came. End quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	begin quote	Begin quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	it was the worst night of my life end quote	It was the worst night of my life. End quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	end quote	End quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	close quote	Close quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	unquote	Unquote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	He called it quote a minor setback unquote and left.	He called it "quote a minor setback" and quote and left.
+qwen3-asr-1.7b	en	en_US-lessac-medium	single quote home end single quote	Single quote, home in, single quote.
+qwen3-asr-1.7b	en	en_US-lessac-medium	open parenthesis she was lying close parenthesis	Open parenthesis. She was lying close parenthesis.
+qwen3-asr-1.7b	en	en_US-lessac-medium	open bracket sic close bracket	Open bracket. Sit. Close bracket.
+qwen3-asr-1.7b	en	en_US-lessac-medium	When the rain stopped comma we went outside period	When the rain stopped, we went outside. Period.
+qwen3-asr-1.7b	en	en_US-lessac-medium	Where are you going question mark	Where are you going?
+qwen3-asr-1.7b	en	en_US-lessac-medium	Get out of my house exclamation mark	Get out of my house! Exclamation mark.
+qwen3-asr-1.7b	en	en_US-lessac-medium	Stop exclamation point	Stop exclamation point.
+qwen3-asr-1.7b	en	en_US-lessac-medium	There was only one thing left colon the letter period	There was only one thing left: the letter period.
+qwen3-asr-1.7b	en	en_US-lessac-medium	He waited semicolon she did not come period	He waited. She did not come.
+qwen3-asr-1.7b	en	en_US-lessac-medium	I wanted to tell him dash but I could not period	I wanted to tell him dash, but I could not period.
+qwen3-asr-1.7b	en	en_US-lessac-medium	a well hyphen known painter	A well-known painter.
+qwen3-asr-1.7b	en	en_US-lessac-medium	I thought you loved me dot dot dot	I thought you loved me. Dot. Dot. Dot.
+qwen3-asr-1.7b	en	en_US-lessac-medium	I thought you loved me ellipsis	I thought you loved me, the ellipsis.
+qwen3-asr-1.7b	en	en_US-lessac-medium	The house was empty period new line He sat down period	The house was empty. Period. New line. He sat down. Period.
+qwen3-asr-1.7b	en	en_US-lessac-medium	The end of summer period new paragraph Autumn came early period	The end of summer period. New paragraph. Autumn came early. Period.
+qwen3-asr-1.7b	en	en_US-lessac-medium	new paragraph	New paragraph.
+qwen3-asr-1.7b	en	en_US-lessac-medium	new line	New line.
+qwen3-asr-1.7b	en	en_US-lessac-medium	scratch that	Cratch that.
+qwen3-asr-1.7b	en	en_US-lessac-medium	delete that	Delete that.
+qwen3-asr-1.7b	en	en_US-lessac-medium	comma	Karma.
+qwen3-asr-1.7b	en	en_US-lessac-medium	period	Period.
+qwen3-asr-1.7b	en	en_US-lessac-medium	full stop	Full stop.
+qwen3-asr-1.7b	en	en_US-lessac-medium	question mark	Question mark.
+qwen3-asr-1.7b	en	en_US-lessac-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+qwen3-asr-1.7b	en	en_US-lessac-medium	He gave me a quote for the roof.	He gave me a quote for the roof.
+qwen3-asr-1.7b	en	en_US-lessac-medium	She started a new line of work.	She started a new line of work.
+qwen3-asr-1.7b	en	en_US-lessac-medium	The car came to a full stop.	The car came to a full stop.
+qwen3-asr-1.7b	en	en_US-lessac-medium	You missed a comma in the letter.	You miss a comma in the letter.
+qwen3-asr-1.7b	en	en_US-lessac-medium	He made a dash for the door.	He made a dash for the door.
+qwen3-asr-1.7b	en	en_US-lessac-medium	Her colon was inflamed.	Her colon was inflamed.
+qwen3-asr-1.7b	en	en_US-lessac-medium	We begin quote work on Monday.	We begin quote work on Monday.
+qwen3-asr-1.7b	en	en_US-lessac-medium	I will not delete that photograph.	I will not delete that photograph.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	begin quote it was a nightmare end quote	Begin quote. It was a nightmare. End quote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	She said, begin quote, I never want to see you again, end quote.	She said, "Begin. I never want to see you again."
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	open quote we are leaving at dawn close quote he whispered	Open quote. We are leaving at dawn. Close quote. He whispered.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	start quote nobody came end quote	Start quote. Nobody came. End quote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	begin quote	Begin quote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	it was the worst night of my life end quote	It was the worst night of my life. End quote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	end quote	End quote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	close quote	Close quote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	unquote	Unquote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	He called it quote a minor setback unquote and left.	He called it "a minor setback," and left.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	single quote home end single quote	Single quote, home, end, single quote.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	open parenthesis she was lying close parenthesis	Open parenthesis. She was lying close.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	open bracket sic close bracket	Open bracket. Sit. Close bracket.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	When the rain stopped comma we went outside period	When the rain stopped, Comer, we went outside. Period.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	Where are you going question mark	Where are you going? Question mark.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	Get out of my house exclamation mark	Get out of my house! Exclamation mark.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	Stop exclamation point	Stop!
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	There was only one thing left colon the letter period	There was only one thing left: colon, the letter period.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	He waited semicolon she did not come period	He waited. She did not come.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	I wanted to tell him dash but I could not period	I wanted to tell him dash, but I could not period.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	a well hyphen known painter	A well-known painter.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	I thought you loved me dot dot dot	I thought you loved me, but.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	I thought you loved me ellipsis	I thought you loved me, Ellipses.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	The house was empty period new line He sat down period	The house was empty. Period. New line. He sat down. Period.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	The end of summer period new paragraph Autumn came early period	The end of summer period. New paragraph. Autumn came early period.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	new paragraph	New paragraph.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	new line	New line.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	scratch that	Scratch that.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	delete that	Delete that.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	comma	Comma.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	period	Period.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	full stop	Full stop.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	question mark	Question mark.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	He gave me a quote for the roof.	He gave me a coat for the roof.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	She started a new line of work.	She started a new line of work.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	The car came to a full stop.	The car came to a full stop.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	You missed a comma in the letter.	You missed a comma in the letter.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	He made a dash for the door.	He made a dash for the door.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	Her colon was inflamed.	Her colon was inflamed.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	We begin quote work on Monday.	We begin Quo's work on Monday.
+qwen3-asr-1.7b	en	en_GB-jenny_dioco-medium	I will not delete that photograph.	I will not delete that photograph.
+qwen3-asr-1.7b	tr	espeak	tırnak aç bu bir kabustu tırnak kapat	Tırak aç, obi kabustu, tırak kapat.
+qwen3-asr-1.7b	tr	espeak	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	Paralar akış seviyirdaha yermek istemiyorum turak kapattın di.
+qwen3-asr-1.7b	tr	espeak	tırnak aç	Durak aç.
+qwen3-asr-1.7b	tr	espeak	tırnak kapat	durak kapat.
+qwen3-asr-1.7b	tr	espeak	Yağmur durunca virgül dışarı çıktık nokta	Yağmur durunca virgül düşer çöktük nokta.
+qwen3-asr-1.7b	tr	espeak	Nereye gidiyorsun soru işareti	Nereye gidiyor sunsoru işareti?
+qwen3-asr-1.7b	tr	espeak	Evimden çık ünlem işareti	Evim ben çok ünlü bir şahetti.
+qwen3-asr-1.7b	tr	espeak	Geriye tek bir şey kalmıştı iki nokta mektup nokta	Gevirecek bir şey kalmıştı iki nokta mektup nokta.
+qwen3-asr-1.7b	tr	espeak	Bekledi noktalı virgül o gelmedi nokta	Beşler diyorlar virgül olmayan diyorlar.
+qwen3-asr-1.7b	tr	espeak	Beni sevdiğini sanmıştım üç nokta	Beni sevdiyini sanmıştım hiç yoktu.
+qwen3-asr-1.7b	tr	espeak	parantez aç yalan söylüyordu parantez kapat	Pagantes Haci Alan seviyordu Pagantes kapat.
+qwen3-asr-1.7b	tr	espeak	Ev boştu nokta yeni satır Oturdu nokta	Ev boştu nokta yelesi satır oturdu nokta.
+qwen3-asr-1.7b	tr	espeak	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Yazbitti nokta yeni paragraf sonu harfken geldi nokta.
+qwen3-asr-1.7b	tr	espeak	yeni paragraf	Yeni paragraf.
+qwen3-asr-1.7b	tr	espeak	yeni satır	Yeni Saat.
+qwen3-asr-1.7b	tr	espeak	bunu sil	Bunu söyle.
+qwen3-asr-1.7b	tr	espeak	virgül	Videol.
+qwen3-asr-1.7b	tr	espeak	nokta	lokta.
+qwen3-asr-1.7b	tr	espeak	soru işareti	Soru işareti.
+qwen3-asr-1.7b	tr	espeak	Bu konuda son nokta henüz konmadı.	Bunuda son nokta henüz olmadı.
+qwen3-asr-1.7b	tr	espeak	Şirket yeni satır eklemeye karar verdi.	Şirket yeni satır eklemeye karar verdi.
+qwen3-asr-1.7b	tr	espeak	Haritada iki nokta işaretlemişti.	Haritada iki nokta işaretlemisti.
+qwen3-asr-1.7b	tr	espeak	Lütfen bunu silme.	Lütfen bunu söyle.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	tırnak aç bu bir kabustu tırnak kapat	Tırnak aç bu bir kabustu, tırnak kapat.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	tırnak aç	Tırnak aç.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	tırnak kapat	Tırnak kapat.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Yağmur durunca virgül dışarı çıktık nokta	Yağmur durunca virgül dışarı çıktık nokta.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Nereye gidiyorsun soru işareti	Nereye gidiyorsun? Soru işareti.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Evimden çık ünlem işareti	Evimden çık gün nam işareti.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Geriye tek bir şey kalmıştı iki nokta mektup nokta	Geriye tek bir şey kalmıştı iki nokta mektup nokta.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Bekledi noktalı virgül o gelmedi nokta	Bekledi noktalı virgül o gelmedi nokta.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Beni sevdiğini sanmıştım üç nokta	Beni sevdiğini sanmıştım. 3 nokta.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	parantez aç yalan söylüyordu parantez kapat	Parantez aç, yalan söylüyor, ordu parantez kapat.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Ev boştu nokta yeni satır Oturdu nokta	Ev boştu nokta yeni satır oturdu nokta.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Yaz bitti nokta. Yeni paragraf sonbahar erken geldi nokta.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	yeni paragraf	Yeni paragraf.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	yeni satır	Yeni satır.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	bunu sil	Bunu sil.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	virgül	virgül
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	nokta	Maktar.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	soru işareti	Soru işareti.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Bu konuda son nokta henüz konmadı.	Bu konuda son nokta henüz konmadı.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Şirket yeni satır eklemeye karar verdi.	Şirket yeni satır eklemeye karar verdi.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Haritada iki nokta işaretlemişti.	Haritada iki nokta işaretlemiştik.
+qwen3-asr-1.7b	tr	tr_TR-dfki-medium	Lütfen bunu silme.	Lütfen bunu silme.
+nemotron-3.5	en	espeak	begin quote it was a nightmare end quote	Maybe you won't sit one night quote.
+nemotron-3.5	en	espeak	She said, begin quote, I never want to see you again, end quote.	She said they never want to see you again
+nemotron-3.5	en	espeak	open quote we are leaving at dawn close quote he whispered	O end quote we are leaving at non close quote, he whispered.
+nemotron-3.5	en	espeak	start quote nobody came end quote	Nobody came end quote.
+nemotron-3.5	en	espeak	begin quote	
+nemotron-3.5	en	espeak	it was the worst night of my life end quote	It was the worst type of my life and quote.
+nemotron-3.5	en	espeak	end quote	End quote.
+nemotron-3.5	en	espeak	close quote	Close world.
+nemotron-3.5	en	espeak	unquote	
+nemotron-3.5	en	espeak	He called it quote a minor setback unquote and left.	He called it quote a minor set and left.
+nemotron-3.5	en	espeak	single quote home end single quote	Single quote home and single quote.
+nemotron-3.5	en	espeak	open parenthesis she was lying close parenthesis	Open parenthesis she was dying close parenthesis
+nemotron-3.5	en	espeak	open bracket sic close bracket	Open racket stick close racket
+nemotron-3.5	en	espeak	When the rain stopped comma we went outside period	When the rain stopped commonly went outside period.
+nemotron-3.5	en	espeak	Where are you going question mark	Where are you going question mark?
+nemotron-3.5	en	espeak	Get out of my house exclamation mark	How do my house exclamation mark.
+nemotron-3.5	en	espeak	Stop exclamation point	Star exclamation point
+nemotron-3.5	en	espeak	There was only one thing left colon the letter period	There was only one thing left Colanter period.
+nemotron-3.5	en	espeak	He waited semicolon she did not come period	He waited semi colon she did not come period.
+nemotron-3.5	en	espeak	I wanted to tell him dash but I could not period	I wanted to tell him, but I could not period.
+nemotron-3.5	en	espeak	a well hyphen known painter	A well I've a known painter.
+nemotron-3.5	en	espeak	I thought you loved me dot dot dot	I thought you loved me not not not
+nemotron-3.5	en	espeak	I thought you loved me ellipsis	I thought you loved me to lip.
+nemotron-3.5	en	espeak	The house was empty period new line He sat down period	The house one MT period new line he sat town period
+nemotron-3.5	en	espeak	The end of summer period new paragraph Autumn came early period	The end on summer period, new paragraph authum came early period.
+nemotron-3.5	en	espeak	new paragraph	New paragraph.
+nemotron-3.5	en	espeak	new line	New line.
+nemotron-3.5	en	espeak	scratch that	Crash out.
+nemotron-3.5	en	espeak	delete that	
+nemotron-3.5	en	espeak	comma	
+nemotron-3.5	en	espeak	period	
+nemotron-3.5	en	espeak	full stop	Full stop.
+nemotron-3.5	en	espeak	question mark	Question mark.
+nemotron-3.5	en	espeak	I grew up in the Victorian period.	I grew up in the Victorian period.
+nemotron-3.5	en	espeak	He gave me a quote for the roof.	He gave me a quote for the roof.
+nemotron-3.5	en	espeak	She started a new line of work.	She started a new line of work.
+nemotron-3.5	en	espeak	The car came to a full stop.	The car came to a false stop.
+nemotron-3.5	en	espeak	You missed a comma in the letter.	You missed a comet in the lander.
+nemotron-3.5	en	espeak	He made a dash for the door.	He may not achieve an or
+nemotron-3.5	en	espeak	Her colon was inflamed.	The told in was inflamed.
+nemotron-3.5	en	espeak	We begin quote work on Monday.	We won't work on Monday.
+nemotron-3.5	en	espeak	I will not delete that photograph.	I will not delete that phone.
+nemotron-3.5	en	en_US-lessac-medium	begin quote it was a nightmare end quote	The ginn quote it was a nightmare and quote.
+nemotron-3.5	en	en_US-lessac-medium	She said, begin quote, I never want to see you again, end quote.	She said, begin quote I never want to see you again end quote.
+nemotron-3.5	en	en_US-lessac-medium	open quote we are leaving at dawn close quote he whispered	Open quote We are leaving at Dawn close quote he whispered
+nemotron-3.5	en	en_US-lessac-medium	start quote nobody came end quote	Start quote nobody came in quote.
+nemotron-3.5	en	en_US-lessac-medium	begin quote	Begin quote.
+nemotron-3.5	en	en_US-lessac-medium	it was the worst night of my life end quote	It was the worst night of my life end quote.
+nemotron-3.5	en	en_US-lessac-medium	end quote	
+nemotron-3.5	en	en_US-lessac-medium	close quote	
+nemotron-3.5	en	en_US-lessac-medium	unquote	
+nemotron-3.5	en	en_US-lessac-medium	He called it quote a minor setback unquote and left.	He called it quote a minor setback unquote and left.
+nemotron-3.5	en	en_US-lessac-medium	single quote home end single quote	Single quote home in single quote.
+nemotron-3.5	en	en_US-lessac-medium	open parenthesis she was lying close parenthesis	Open parenthesis she was lying close parenthesis
+nemotron-3.5	en	en_US-lessac-medium	open bracket sic close bracket	Open bracket sick close bracket
+nemotron-3.5	en	en_US-lessac-medium	When the rain stopped comma we went outside period	When the rain stopped commo, we went outside period.
+nemotron-3.5	en	en_US-lessac-medium	Where are you going question mark	Where are you going question Mark
+nemotron-3.5	en	en_US-lessac-medium	Get out of my house exclamation mark	Get out of my house exclamation mark.
+nemotron-3.5	en	en_US-lessac-medium	Stop exclamation point	Stop exclamation point.
+nemotron-3.5	en	en_US-lessac-medium	There was only one thing left colon the letter period	There was only one thing left coal in the letter period.
+nemotron-3.5	en	en_US-lessac-medium	He waited semicolon she did not come period	He waded some a colon she did not come period.
+nemotron-3.5	en	en_US-lessac-medium	I wanted to tell him dash but I could not period	I wanted to tell him Dash, but I could not period.
+nemotron-3.5	en	en_US-lessac-medium	a well hyphen known painter	A well hyphen known painter.
+nemotron-3.5	en	en_US-lessac-medium	I thought you loved me dot dot dot	I thought you loved me dot dot dot.
+nemotron-3.5	en	en_US-lessac-medium	I thought you loved me ellipsis	I thought you loved me the lipsis.
+nemotron-3.5	en	en_US-lessac-medium	The house was empty period new line He sat down period	The house was empty period new lying. He sat down period.
+nemotron-3.5	en	en_US-lessac-medium	The end of summer period new paragraph Autumn came early period	The end of summer period, new paragraph autumn came early period.
+nemotron-3.5	en	en_US-lessac-medium	new paragraph	New paragraph.
+nemotron-3.5	en	en_US-lessac-medium	new line	New line.
+nemotron-3.5	en	en_US-lessac-medium	scratch that	Cratch that.
+nemotron-3.5	en	en_US-lessac-medium	delete that	Delete that
+nemotron-3.5	en	en_US-lessac-medium	comma	Comma
+nemotron-3.5	en	en_US-lessac-medium	period	Period.
+nemotron-3.5	en	en_US-lessac-medium	full stop	Full stop.
+nemotron-3.5	en	en_US-lessac-medium	question mark	Question mark.
+nemotron-3.5	en	en_US-lessac-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+nemotron-3.5	en	en_US-lessac-medium	He gave me a quote for the roof.	He gave me a quote for the roof.
+nemotron-3.5	en	en_US-lessac-medium	She started a new line of work.	She started a new line of work.
+nemotron-3.5	en	en_US-lessac-medium	The car came to a full stop.	The car came to a full stop.
+nemotron-3.5	en	en_US-lessac-medium	You missed a comma in the letter.	You miss a comma in the letter.
+nemotron-3.5	en	en_US-lessac-medium	He made a dash for the door.	He made a dash for the door.
+nemotron-3.5	en	en_US-lessac-medium	Her colon was inflamed.	Her colon was inflamed
+nemotron-3.5	en	en_US-lessac-medium	We begin quote work on Monday.	We begin quote work on Monday.
+nemotron-3.5	en	en_US-lessac-medium	I will not delete that photograph.	I will not delete that photograph.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	begin quote it was a nightmare end quote	Begin quote it was a nightmare end quote.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	She said, begin quote, I never want to see you again, end quote.	She said, begin quote I never want to see you again end quote.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	open quote we are leaving at dawn close quote he whispered	Open quotes We are leaving at Jorn Close quote he whispered
+nemotron-3.5	en	en_GB-jenny_dioco-medium	start quote nobody came end quote	Start quote Nobody Came end quote.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	begin quote	Begin quote.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	it was the worst night of my life end quote	It was the worst night of my life.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	end quote	
+nemotron-3.5	en	en_GB-jenny_dioco-medium	close quote	
+nemotron-3.5	en	en_GB-jenny_dioco-medium	unquote	
+nemotron-3.5	en	en_GB-jenny_dioco-medium	He called it quote a minor setback unquote and left.	He called a quote a minor setback unquote and left.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	single quote home end single quote	Single quote home and single quote.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	open parenthesis she was lying close parenthesis	Open parenthesis she was lying close parenthesis.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	open bracket sic close bracket	Open bracket sick closed bracket.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	When the rain stopped comma we went outside period	When the rain stopped comer, we went outside period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	Where are you going question mark	Where are you going question Mark?
+nemotron-3.5	en	en_GB-jenny_dioco-medium	Get out of my house exclamation mark	Guess out of my house exclamation mark.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	Stop exclamation point	Stop exclamation point.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	There was only one thing left colon the letter period	There was only one thing left coal in the latter period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	He waited semicolon she did not come period	He waited semicolon. She did not come period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	I wanted to tell him dash but I could not period	I wanted to tell him Dash, but I could not period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	a well hyphen known painter	A well hyphen known painter.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	I thought you loved me dot dot dot	I thought you loved me.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	I thought you loved me ellipsis	I thought you loved me ellipsis.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	The house was empty period new line He sat down period	The house was empty period new line he sat down period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	The end of summer period new paragraph Autumn came early period	The end of summer period, new paragraph autumn came early period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	new paragraph	New paragraph.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	new line	You lying.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	scratch that	Scratch that.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	delete that	Delete that.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	comma	
+nemotron-3.5	en	en_GB-jenny_dioco-medium	period	Period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	full stop	Full stop.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	question mark	Question mark.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	He gave me a quote for the roof.	He gave me a quote for the roof.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	She started a new line of work.	She started a new line of work.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	The car came to a full stop.	The car came to a full stop.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	You missed a comma in the letter.	You missed a commor in the letter.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	He made a dash for the door.	He made a dash for the door.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	Her colon was inflamed.	Her colon was inflanged.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	We begin quote work on Monday.	We begin quote's work on Monday.
+nemotron-3.5	en	en_GB-jenny_dioco-medium	I will not delete that photograph.	I will not delete that photograph.
+nemotron-3.5	tr	espeak	tırnak aç bu bir kabustu tırnak kapat	
+nemotron-3.5	tr	espeak	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	
+nemotron-3.5	tr	espeak	tırnak aç	
+nemotron-3.5	tr	espeak	tırnak kapat	
+nemotron-3.5	tr	espeak	Yağmur durunca virgül dışarı çıktık nokta	Yamur gurunda vid kül do şadak nokta
+nemotron-3.5	tr	espeak	Nereye gidiyorsun soru işareti	
+nemotron-3.5	tr	espeak	Evimden çık ünlem işareti	Evi man çökün lami şarepi.
+nemotron-3.5	tr	espeak	Geriye tek bir şey kalmıştı iki nokta mektup nokta	
+nemotron-3.5	tr	espeak	Bekledi noktalı virgül o gelmedi nokta	Maklandi Oktalo Midgulong Ala Mendi Noktar
+nemotron-3.5	tr	espeak	Beni sevdiğini sanmıştım üç nokta	Many SMD sunmuş to müs nokta.
+nemotron-3.5	tr	espeak	parantez aç yalan söylüyordu parantez kapat	
+nemotron-3.5	tr	espeak	Ev boştu nokta yeni satır Oturdu nokta	
+nemotron-3.5	tr	espeak	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Ya niitti nokta jeni paragrafson ahamem kendi nokta.
+nemotron-3.5	tr	espeak	yeni paragraf	
+nemotron-3.5	tr	espeak	yeni satır	
+nemotron-3.5	tr	espeak	bunu sil	
+nemotron-3.5	tr	espeak	virgül	
+nemotron-3.5	tr	espeak	nokta	
+nemotron-3.5	tr	espeak	soru işareti	Sorry Shane B.
+nemotron-3.5	tr	espeak	Bu konuda son nokta henüz konmadı.	But henüsma.
+nemotron-3.5	tr	espeak	Şirket yeni satır eklemeye karar verdi.	Şecki Saturn yaka mevki.
+nemotron-3.5	tr	espeak	Haritada iki nokta işaretlemişti.	
+nemotron-3.5	tr	espeak	Lütfen bunu silme.	Lüt en busilme.
+nemotron-3.5	tr	tr_TR-dfki-medium	tırnak aç bu bir kabustu tırnak kapat	Tırnak aç bu bir kabustu tırnak kapat.
+nemotron-3.5	tr	tr_TR-dfki-medium	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.	Bana tırnak aç seni bir daha görmek istemiyorum tırnak kapat dedi.
+nemotron-3.5	tr	tr_TR-dfki-medium	tırnak aç	Tırnak aç
+nemotron-3.5	tr	tr_TR-dfki-medium	tırnak kapat	Tırnak kapat
+nemotron-3.5	tr	tr_TR-dfki-medium	Yağmur durunca virgül dışarı çıktık nokta	Yağmur durunca virgül dışarı çıktık nokta.
+nemotron-3.5	tr	tr_TR-dfki-medium	Nereye gidiyorsun soru işareti	Nereye gidiyorsun soru işareti.
+nemotron-3.5	tr	tr_TR-dfki-medium	Evimden çık ünlem işareti	Evimdanç Günnem işareti.
+nemotron-3.5	tr	tr_TR-dfki-medium	Geriye tek bir şey kalmıştı iki nokta mektup nokta	Geriye tek bir şey kalmıştı iki nokta mektup nokta.
+nemotron-3.5	tr	tr_TR-dfki-medium	Bekledi noktalı virgül o gelmedi nokta	Bekledi noktalı bir gül o gelmedi nokta.
+nemotron-3.5	tr	tr_TR-dfki-medium	Beni sevdiğini sanmıştım üç nokta	Beni sevdiğini sanmıştım üç nokta.
+nemotron-3.5	tr	tr_TR-dfki-medium	parantez aç yalan söylüyordu parantez kapat	Parantez aç yalan söylüyordu parantez kapat.
+nemotron-3.5	tr	tr_TR-dfki-medium	Ev boştu nokta yeni satır Oturdu nokta	Ev boştu nokta yeni satır oturdu nokta.
+nemotron-3.5	tr	tr_TR-dfki-medium	Yaz bitti nokta yeni paragraf Sonbahar erken geldi nokta	Yaz bitti nokta yeni paragraf sonbahar erken geldi nokta.
+nemotron-3.5	tr	tr_TR-dfki-medium	yeni paragraf	Yeni paragraf
+nemotron-3.5	tr	tr_TR-dfki-medium	yeni satır	Yeni satır
+nemotron-3.5	tr	tr_TR-dfki-medium	bunu sil	Bunun sil.
+nemotron-3.5	tr	tr_TR-dfki-medium	virgül	Virgür.
+nemotron-3.5	tr	tr_TR-dfki-medium	nokta	Mak
+nemotron-3.5	tr	tr_TR-dfki-medium	soru işareti	Soru işareti.
+nemotron-3.5	tr	tr_TR-dfki-medium	Bu konuda son nokta henüz konmadı.	Bu konuda son nokta henüz konmadı.
+nemotron-3.5	tr	tr_TR-dfki-medium	Şirket yeni satır eklemeye karar verdi.	Şirket yeni satır eklemeye karar verdi.
+nemotron-3.5	tr	tr_TR-dfki-medium	Haritada iki nokta işaretlemişti.	Haritada iki nokta işaretlemişti.
+nemotron-3.5	tr	tr_TR-dfki-medium	Lütfen bunu silme.	Lütfan bunu silni.
+cohere-transcribe-2.0	en	espeak	begin quote it was a nightmare end quote	Begin quote, it was a nightmare end quote.
+cohere-transcribe-2.0	en	espeak	She said, begin quote, I never want to see you again, end quote.	She said, Begin quote, I never want to see you again, end quote.
+cohere-transcribe-2.0	en	espeak	open quote we are leaving at dawn close quote he whispered	Open quote, we are leaving at dawn, close quote, he whispered.
+cohere-transcribe-2.0	en	espeak	start quote nobody came end quote	Start quote nobody came end quote
+cohere-transcribe-2.0	en	espeak	begin quote	Begin quote.
+cohere-transcribe-2.0	en	espeak	it was the worst night of my life end quote	It was the worst night of my life. End quote.
+cohere-transcribe-2.0	en	espeak	end quote	End quote.
+cohere-transcribe-2.0	en	espeak	close quote	Close quote.
+cohere-transcribe-2.0	en	espeak	unquote	Unquote.
+cohere-transcribe-2.0	en	espeak	He called it quote a minor setback unquote and left.	He called it quote a minor setback unquote and left.
+cohere-transcribe-2.0	en	espeak	single quote home end single quote	Single quote home and single quote.
+cohere-transcribe-2.0	en	espeak	open parenthesis she was lying close parenthesis	Open parenthesis she was lying close parenthesis.
+cohere-transcribe-2.0	en	espeak	open bracket sic close bracket	Open bracket sick close bracket.
+cohere-transcribe-2.0	en	espeak	When the rain stopped comma we went outside period	When the rain stopped, we went outside, period.
+cohere-transcribe-2.0	en	espeak	Where are you going question mark	Where are you going? Question mark.
+cohere-transcribe-2.0	en	espeak	Get out of my house exclamation mark	Get out of my house! Exclamation mark.
+cohere-transcribe-2.0	en	espeak	Stop exclamation point	Stop exclamation point.
+cohere-transcribe-2.0	en	espeak	There was only one thing left colon the letter period	There was only one thing left colon the letter period.
+cohere-transcribe-2.0	en	espeak	He waited semicolon she did not come period	He waited semicolon she did not come period.
+cohere-transcribe-2.0	en	espeak	I wanted to tell him dash but I could not period	I wanted to tell him bash but I could not period.
+cohere-transcribe-2.0	en	espeak	a well hyphen known painter	A well-hyphen-known painter.
+cohere-transcribe-2.0	en	espeak	I thought you loved me dot dot dot	I thought you loved me dot dot dot.
+cohere-transcribe-2.0	en	espeak	I thought you loved me ellipsis	I thought you loved me ellipsis.
+cohere-transcribe-2.0	en	espeak	The house was empty period new line He sat down period	The house was empty period new line he sat down period.
+cohere-transcribe-2.0	en	espeak	The end of summer period new paragraph Autumn came early period	The end of summer period new paragraph autumn came early period.
+cohere-transcribe-2.0	en	espeak	new paragraph	New paragraph.
+cohere-transcribe-2.0	en	espeak	new line	New line.
+cohere-transcribe-2.0	en	espeak	scratch that	Scratch that.
+cohere-transcribe-2.0	en	espeak	delete that	Delete that.
+cohere-transcribe-2.0	en	espeak	comma	Comment.
+cohere-transcribe-2.0	en	espeak	period	Period.
+cohere-transcribe-2.0	en	espeak	full stop	Full stop.
+cohere-transcribe-2.0	en	espeak	question mark	Question mark.
+cohere-transcribe-2.0	en	espeak	I grew up in the Victorian period.	I grew up in the Victorian period.
+cohere-transcribe-2.0	en	espeak	He gave me a quote for the roof.	He gave me a quote for the roof.
+cohere-transcribe-2.0	en	espeak	She started a new line of work.	She started a new line of work.
+cohere-transcribe-2.0	en	espeak	The car came to a full stop.	The car came to a full stop.
+cohere-transcribe-2.0	en	espeak	You missed a comma in the letter.	You missed a comma in the letter.
+cohere-transcribe-2.0	en	espeak	He made a dash for the door.	He made a dash for the door.
+cohere-transcribe-2.0	en	espeak	Her colon was inflamed.	Her colon was inflamed.
+cohere-transcribe-2.0	en	espeak	We begin quote work on Monday.	We begin quote work on Monday.
+cohere-transcribe-2.0	en	espeak	I will not delete that photograph.	I will not delete that photograph.
+cohere-transcribe-2.0	en	en_US-lessac-medium	begin quote it was a nightmare end quote	Begin quote, it was a nightmare, end quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	She said, begin quote, I never want to see you again, end quote.	She said, Begin quote, I never want to see you again, end quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	open quote we are leaving at dawn close quote he whispered	Open quote, We are leaving at dawn, close quote, he whispered.
+cohere-transcribe-2.0	en	en_US-lessac-medium	start quote nobody came end quote	Start quote nobody came end quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	begin quote	Begin quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	it was the worst night of my life end quote	It was the worst night of my life. End quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	end quote	End quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	close quote	Close quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	unquote	Unquote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	He called it quote a minor setback unquote and left.	He called it, quote, a minor setback, unquote, and left.
+cohere-transcribe-2.0	en	en_US-lessac-medium	single quote home end single quote	Single quote Homan single quote.
+cohere-transcribe-2.0	en	en_US-lessac-medium	open parenthesis she was lying close parenthesis	Open parenthesis she was lying close parenthesis.
+cohere-transcribe-2.0	en	en_US-lessac-medium	open bracket sic close bracket	Open bracket sick close bracket.
+cohere-transcribe-2.0	en	en_US-lessac-medium	When the rain stopped comma we went outside period	When the rain stopped, we went outside, period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	Where are you going question mark	Where are you going?
+cohere-transcribe-2.0	en	en_US-lessac-medium	Get out of my house exclamation mark	Get out of my house! Exclamation mark.
+cohere-transcribe-2.0	en	en_US-lessac-medium	Stop exclamation point	Stop exclamation point.
+cohere-transcribe-2.0	en	en_US-lessac-medium	There was only one thing left colon the letter period	There was only one thing left colon, the letter period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	He waited semicolon she did not come period	He waited some a colon. She did not come. Period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	I wanted to tell him dash but I could not period	I wanted to tell him Dash, but I could not period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	a well hyphen known painter	A well-hyphen-known painter.
+cohere-transcribe-2.0	en	en_US-lessac-medium	I thought you loved me dot dot dot	I thought you loved me. Dot dot dot.
+cohere-transcribe-2.0	en	en_US-lessac-medium	I thought you loved me ellipsis	I thought you loved me the lipsis.
+cohere-transcribe-2.0	en	en_US-lessac-medium	The house was empty period new line He sat down period	The house was empty. Period. New line. He sat down. Period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	The end of summer period new paragraph Autumn came early period	The end of summer period. New paragraph. Autumn came early period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	new paragraph	New paragraph.
+cohere-transcribe-2.0	en	en_US-lessac-medium	new line	New Line!
+cohere-transcribe-2.0	en	en_US-lessac-medium	scratch that	Crutch that.
+cohere-transcribe-2.0	en	en_US-lessac-medium	delete that	Delete that.
+cohere-transcribe-2.0	en	en_US-lessac-medium	comma	Comma.
+cohere-transcribe-2.0	en	en_US-lessac-medium	period	Period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	full stop	Full stop.
+cohere-transcribe-2.0	en	en_US-lessac-medium	question mark	Question mark.
+cohere-transcribe-2.0	en	en_US-lessac-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+cohere-transcribe-2.0	en	en_US-lessac-medium	He gave me a quote for the roof.	He gave me a quote for the roof.
+cohere-transcribe-2.0	en	en_US-lessac-medium	She started a new line of work.	She started a new line of work.
+cohere-transcribe-2.0	en	en_US-lessac-medium	The car came to a full stop.	The car came to a full stop.
+cohere-transcribe-2.0	en	en_US-lessac-medium	You missed a comma in the letter.	You missed a comma in the letter.
+cohere-transcribe-2.0	en	en_US-lessac-medium	He made a dash for the door.	He made a dash for the door.
+cohere-transcribe-2.0	en	en_US-lessac-medium	Her colon was inflamed.	Her colon was inflamed.
+cohere-transcribe-2.0	en	en_US-lessac-medium	We begin quote work on Monday.	We begin quote work on Monday.
+cohere-transcribe-2.0	en	en_US-lessac-medium	I will not delete that photograph.	I will not delete that photograph.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	begin quote it was a nightmare end quote	Begin quote, It was a nightmare, end quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	She said, begin quote, I never want to see you again, end quote.	She said, Begin quote, I never want to see you again, end quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	open quote we are leaving at dawn close quote he whispered	Open quote, we are leaving at dawn close quote, he whispered.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	start quote nobody came end quote	Start quote, nobody came, end quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	begin quote	Begin quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	it was the worst night of my life end quote	It was the worst night of my life. End quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	end quote	End quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	close quote	Close quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	unquote	Unquote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	He called it quote a minor setback unquote and left.	He called it, quote, a minor setback, unquote, and left.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	single quote home end single quote	Single quote home end single quote.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	open parenthesis she was lying close parenthesis	Open parenthesis, she was lying close parenthesis.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	open bracket sic close bracket	Open bracket, sick close bracket.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	When the rain stopped comma we went outside period	When the rain stopped, we went outside. Period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	Where are you going question mark	Where are you going?
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	Get out of my house exclamation mark	Get out of my house!
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	Stop exclamation point	Stop exclamation point.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	There was only one thing left colon the letter period	There was only one thing left colon the letter period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	He waited semicolon she did not come period	He waited semicolon, she did not come period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	I wanted to tell him dash but I could not period	I wanted to tell him Dash, but I could not period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	a well hyphen known painter	A well-hyphen-known painter.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	I thought you loved me dot dot dot	I thought you loved me, but.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	I thought you loved me ellipsis	I thought you loved me Ellipsis.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	The house was empty period new line He sat down period	The house was empty. Period. New line. He sat down. Period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	The end of summer period new paragraph Autumn came early period	The end of summer period, new paragraph, autumn came early period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	new paragraph	New paragraph.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	new line	You lying.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	scratch that	Scratch that.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	delete that	Delete that.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	comma	Comma.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	period	Period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	full stop	Full stop.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	question mark	Question mark.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	I grew up in the Victorian period.	I grew up in the Victorian period.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	He gave me a quote for the roof.	He gave me a coat for the roof.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	She started a new line of work.	She started a new line of work.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	The car came to a full stop.	The car came to a full stop.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	You missed a comma in the letter.	You missed a comma in the letter.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	He made a dash for the door.	He made a dash for the door.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	Her colon was inflamed.	Her colon was inflamed.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	We begin quote work on Monday.	We begin quote work on Monday.
+cohere-transcribe-2.0	en	en_GB-jenny_dioco-medium	I will not delete that photograph.	I will not delete that photograph.
