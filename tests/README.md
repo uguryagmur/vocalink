@@ -17,6 +17,8 @@ No test downloads anything or contacts the internet.
 | Where | What it covers |
 |---|---|
 | unit tests in `src/` | spoken punctuation, every file format, saving, model choice, downloads, settings |
+| `tests/mac-types.sh` | on Linux: the Mac code of the program still compiles (types only; not the assistant helper). Needs `rustup target add aarch64-apple-darwin` once |
+| `mac/check-page.sh` | on a Mac, by `mac.yml`: the page in the app's window has loaded and opens a file |
 | `tests/api.rs`, `files.rs`, `models.rs`, `cloud.rs` | the HTTP API of the real program; files on disk with a fake dialog; what other computers are offered; cloud services played by a local server |
 | `tests/assistant.rs` | the assistant's routes, and the real model when it is there |
 | `tests/ui/run.py` | the page in a browser with the real server; models and voice are faked |

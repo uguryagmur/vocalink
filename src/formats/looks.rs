@@ -62,7 +62,11 @@ pub fn recognised(mut doc: Doc) -> Doc {
     for block in &mut doc.blocks {
         let style = heading(block, normal, size);
         if style.is_some_and(|(s, _)| s == "title") {
-            block.align = None;
+            // Centred is what a title is by itself.
+            block.align = match block.align.take().as_deref() {
+                Some("center") => None,
+                other => Some(other.unwrap_or("left").into()),
+            };
         }
         for run in &mut block.runs {
             // What the whole document has is no formatting of its own.
@@ -93,12 +97,13 @@ fn heading(block: &Block, normal: f32, default: f32) -> Option<(&'static str, f3
     if !same || scale < LARGER || length > LONGEST {
         return None;
     }
-    // Our titles are centred.
-    let centred = block.align.as_deref() == Some("center");
+    // Our titles are centred, if they were not moved; then they have our size.
+    let ours = (size - heading_size(normal, SCALES[0].1)).abs() < 0.1;
+    let title = ours || block.align.as_deref() == Some("center");
     let far = |s: &(&str, f32)| (s.1 - scale).abs();
     SCALES
         .into_iter()
-        .filter(|(style, _)| centred || *style != "title")
+        .filter(|(style, _)| title || *style != "title")
         .min_by(|a, b| far(a).total_cmp(&far(b)))
 }
 
@@ -178,6 +183,29 @@ mod tests {
                 docx::write(&spelled_out(back.clone()), Some(&without_styles(&word))).unwrap();
             let (again, _) = docx::read(&without_styles(&again), "t").unwrap();
             assert_eq!(recognised(again).blocks, doc.blocks, "{size} saved again");
+        }
+    }
+
+    #[test]
+    fn a_title_is_known_wherever_it_stands() {
+        for align in [None, Some("left"), Some("right"), Some("justify")] {
+            let text = "Normal text goes on for quite a while, as it does in a letter.";
+            let mut doc = Doc {
+                blocks: vec![
+                    block("title", &[("The Harbour", false, false)]),
+                    block("p", &[(text, false, false)]),
+                ],
+                ..Doc::default()
+            };
+            doc.blocks[0].align = align.map(Into::into);
+            let written = spelled_out(doc.clone());
+            let mut read = written.clone();
+            read.blocks[0].style = "p".into();
+            // Left is not written into a file.
+            read.blocks[0].align = read.blocks[0].align.take().filter(|a| a != "left");
+            let back = recognised(read);
+            assert_eq!(back.blocks, doc.blocks, "{align:?}");
+            assert_eq!(spelled_out(back).blocks, written.blocks);
         }
     }
 

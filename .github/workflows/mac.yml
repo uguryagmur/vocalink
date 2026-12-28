@@ -19,8 +19,9 @@ jobs:
         run: |
           git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
 
+      # All failures at once: these machines can take long to get.
       - name: Tests
-        run: cargo test --release
+        run: cargo test --release --no-fail-fast
 
       - name: Build VocalInk.app
         run: STRICT=1 ./mac/build-app.sh
@@ -36,13 +37,13 @@ jobs:
           open -a "$PWD/dist/VocalInk.app" "$PWD/note.md"
           # The program has read the file it was started with ...
           for i in $(seq 60); do ls ~/VocalInk/docs/*.json >/dev/null 2>&1 && break; sleep 1; done
+          ls ~/VocalInk/docs/*.json || { cat ~/Library/Logs/VocalInk.log; exit 1; }
           sleep 10
           # ... and the page in its window asks for such files.
           page=0
           ./mac/check-page.sh 8737 ~/VocalInk "$PWD/note.md" || page=$?
           screencapture -x screen.png || true
           cat ~/Library/Logs/VocalInk.log || true
-          ls ~/VocalInk/docs/*.json
           test "$page" = 0
           pid=$(pgrep -x vocalink)
           echo "--- network sockets of the app:"

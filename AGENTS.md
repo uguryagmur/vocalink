@@ -188,6 +188,8 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
   the test files.
 - Every download carries the licences of what is built in: `tools/third-party.py`
   collects them and fails for a new dependency without one. Add vendored code to `OURS`.
+- GitHub's Macs can take long to get. `tests/mac-types.sh` checks on Linux whether the
+  Mac code compiles (part of `./test.sh`, once `rustup target add aarch64-apple-darwin`).
 - GitHub's test machine has 2 cores: a browser test must wait for what it needs
   (`p.wait`), never for a time. Try it with `taskset -c 0-2`.
 

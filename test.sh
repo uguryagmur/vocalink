@@ -47,6 +47,7 @@ first "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
 first "build tests" cargo test --release --workspace --no-run
 
 side "format" cargo fmt --all --check
+side "types on a Mac" tests/mac-types.sh
 side "licences" python3 tools/third-party.py "$logs/third-party.txt"
 side "unit tests" cargo test --release --workspace --lib --bins -- --nocapture
 for file in tests/*.rs; do

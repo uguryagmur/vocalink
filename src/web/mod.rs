@@ -20,6 +20,8 @@ use axum::{
     Json, Router,
 };
 use serde_json::{json, Value};
+#[cfg(target_os = "linux")]
+use std::net::IpAddr;
 use std::{
     io::Read as _,
     net::SocketAddr,
@@ -83,35 +85,53 @@ impl Codes {
 
 /// Whether a connection comes from a program of this user. Linux says whose
 /// each socket is; elsewhere nothing is known, and the code has to do.
+#[cfg(not(target_os = "linux"))]
+fn from_this_user(_: SocketAddr, _: u16) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
 fn from_this_user(peer: SocketAddr, port: u16) -> bool {
-    if !cfg!(target_os = "linux") {
-        return true;
-    }
-    #[cfg(unix)]
     // SAFETY: takes nothing and cannot fail.
     let us = unsafe { libc::getuid() };
-    #[cfg(not(unix))]
-    let us = 0;
-    // A browser may use an IPv6 socket for an IPv4 address.
+    let here = SocketAddr::from(([127, 0, 0, 1], port));
     ["/proc/net/tcp", "/proc/net/tcp6"]
         .iter()
         .filter_map(|table| std::fs::read_to_string(table).ok())
-        .any(|table| owner(&table, peer.port(), port) == Some(us))
+        .any(|table| owner(&table, peer, here) == Some(us))
 }
 
-/// The user of the socket that connects port `from` to port `to`, in the
-/// format of `/proc/net/tcp`.
-fn owner(table: &str, from: u16, to: u16) -> Option<u32> {
-    let port = |address: &str| u16::from_str_radix(address.rsplit(':').next()?, 16).ok();
+/// The user of the socket that is connected from one address to the other, in
+/// the format of `/proc/net/tcp`. The whole addresses count: another account can
+/// have the same port on 127.0.0.2.
+#[cfg(target_os = "linux")]
+fn owner(table: &str, from: SocketAddr, to: SocketAddr) -> Option<u32> {
+    let (from, to) = (listed(from), listed(to));
     table.lines().skip(1).find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
         let [_, local, remote, _, _, _, _, user, ..] = fields[..] else {
             return None;
         };
-        (port(local) == Some(from) && port(remote) == Some(to))
+        (from.iter().any(|a| a == local) && to.iter().any(|a| a == remote))
             .then(|| user.parse().ok())
             .flatten()
     })
+}
+
+/// An address as the tables write it. A browser may use an IPv6 socket for an
+/// IPv4 address.
+#[cfg(target_os = "linux")]
+fn listed(address: SocketAddr) -> Vec<String> {
+    let hex = |octets: &[u8]| {
+        let (words, _) = octets.as_chunks::<4>();
+        let words = words.iter().map(|w| u32::from_ne_bytes(*w));
+        let ip: String = words.map(|w| format!("{w:08X}")).collect();
+        format!("{ip}:{:04X}", address.port())
+    };
+    match address.ip() {
+        IpAddr::V4(ip) => vec![hex(&ip.octets()), hex(&ip.to_ipv6_mapped().octets())],
+        IpAddr::V6(ip) => vec![hex(&ip.octets())],
+    }
 }
 
 struct Error(anyhow::Error);
@@ -262,22 +282,38 @@ mod tests {
         assert!(!codes.take(&code, later + Duration::from_secs(1)));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_connection_shows_whose_it_is() {
+        let at = |text: &str| text.parse::<SocketAddr>().unwrap();
+        let here = at("127.0.0.1:8737");
+        // The second and third: another account took our browser's port on
+        // another address of this computer.
         let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
             0: 0100007F:2221 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1\n\
-            1: 0100007F:2221 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1000        0 2 1\n\
-            2: 0100007F:D431 0100007F:2221 01 00000000:00000000 00:00000000 00000000  1001        0 3 1\n";
-        assert_eq!(owner(table, 0xD431, 0x2221), Some(1001));
-        assert_eq!(owner(table, 0xD432, 0x2221), None);
-        // And for real.
+            1: 0100007F:D431 0100007F:2221 01 00000000:00000000 00:00000000 00000000  1000        0 2 1\n\
+            2: 0200007F:D431 0100007F:2221 01 00000000:00000000 00:00000000 00000000  1001        0 3 1\n";
+        if cfg!(target_endian = "little") {
+            assert_eq!(owner(table, at("127.0.0.1:54321"), here), Some(1000));
+            assert_eq!(owner(table, at("127.0.0.2:54321"), here), Some(1001));
+            assert_eq!(owner(table, at("127.0.0.3:54321"), here), None);
+            assert_eq!(owner(table, at("127.0.0.1:54322"), here), None);
+            let mapped = "0000000000000000FFFF00000100007F:2221";
+            assert_eq!(listed(here), ["0100007F:2221", mapped]);
+        }
+        // And for real, also through an IPv6 socket.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let to = listener.local_addr().unwrap();
-        let browser = std::net::TcpStream::connect(to).unwrap();
-        let from = browser.local_addr().unwrap();
-        assert!(from_this_user(from, to.port()));
-        if cfg!(target_os = "linux") {
-            assert!(!from_this_user(from, to.port() ^ 1));
+        let port = listener.local_addr().unwrap().port();
+        for to in [
+            format!("127.0.0.1:{port}"),
+            format!("[::ffff:127.0.0.1]:{port}"),
+        ] {
+            let _browser = std::net::TcpStream::connect(&to).unwrap();
+            let (_ours, peer) = listener.accept().unwrap();
+            assert!(from_this_user(peer, port), "{to}");
+            assert!(!from_this_user(peer, port ^ 1));
+            let other = SocketAddr::from(([127, 0, 0, 2], peer.port()));
+            assert!(!from_this_user(other, port));
         }
     }
 
