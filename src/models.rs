@@ -1,12 +1,16 @@
 //! The local speech models she can pick from, and their one-time download.
 
+use crate::command_models::COMMAND_MODELS;
 use anyhow::{bail, Context, Result};
 use std::{
     collections::HashMap,
     fs,
     io::{Read, Write},
-    path::PathBuf,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 pub struct ModelSpec {
@@ -93,14 +97,25 @@ pub enum Progress {
     Failed(String),
 }
 
-pub struct Models {
-    pub dir: PathBuf,
-    progress: Arc<Mutex<HashMap<&'static str, Progress>>>,
+struct Download {
+    progress: Progress,
+    /// Set when the model is deleted; only read and written under the lock, so
+    /// a cancelled download never touches a file again.
+    cancel: Arc<AtomicBool>,
 }
 
+type Downloads = Mutex<HashMap<&'static str, Download>>;
+
+pub struct Models {
+    pub dir: PathBuf,
+    downloads: Arc<Downloads>,
+}
+
+/// Speech and command models share one id space.
 pub fn spec(id: &str) -> Result<&'static ModelSpec> {
     CATALOG
         .iter()
+        .chain(COMMAND_MODELS.iter())
         .find(|m| m.id == id)
         .with_context(|| format!("unknown model {id}"))
 }
@@ -109,7 +124,7 @@ impl Models {
     pub fn new(dir: PathBuf) -> Models {
         Models {
             dir,
-            progress: Default::default(),
+            downloads: Default::default(),
         }
     }
 
@@ -122,37 +137,85 @@ impl Models {
     }
 
     pub fn progress(&self, m: &ModelSpec) -> Option<Progress> {
-        self.progress.lock().unwrap().get(m.id).cloned()
+        let downloads = self.downloads.lock().unwrap();
+        downloads.get(m.id).map(|d| d.progress.clone())
     }
 
     /// Starts a background download unless one is already running.
     pub fn download(&self, id: &str) -> Result<()> {
         let m = spec(id)?;
+        let cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut p = self.progress.lock().unwrap();
-            if matches!(p.get(m.id), Some(Progress::Running(_))) || self.downloaded(m) {
+            let mut p = self.downloads.lock().unwrap();
+            let running = |d: &Download| matches!(d.progress, Progress::Running(_));
+            if p.get(m.id).is_some_and(running) || self.downloaded(m) {
                 return Ok(());
             }
-            p.insert(m.id, Progress::Running(0));
+            let progress = Progress::Running(0);
+            let cancel = cancel.clone();
+            p.insert(m.id, Download { progress, cancel });
         }
-        let (path, progress) = (self.path(m), self.progress.clone());
+        let (path, downloads) = (self.path(m), self.downloads.clone());
         std::thread::spawn(move || {
-            let result = fetch(m, &path, &progress);
-            let mut p = progress.lock().unwrap();
+            let result = fetch(m, &path, &downloads, &cancel);
+            let mut p = downloads.lock().unwrap();
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             match result {
-                Ok(()) => p.remove(m.id),
-                Err(e) => p.insert(m.id, Progress::Failed(format!("{e:#}"))),
-            };
+                Ok(()) => {
+                    p.remove(m.id);
+                }
+                Err(e) => {
+                    let progress = Progress::Failed(format!("{e:#}"));
+                    p.insert(m.id, Download { progress, cancel });
+                }
+            }
         });
         Ok(())
     }
+
+    /// Cancels a running download and removes the model and its `.part`.
+    pub fn delete(&self, m: &'static ModelSpec) -> Result<()> {
+        // Nothing outside the models folder, whatever a catalog entry says.
+        if Path::new(m.file).file_name() != Some(m.file.as_ref()) {
+            bail!("bad file name for {}", m.id);
+        }
+        let mut downloads = self.downloads.lock().unwrap();
+        if let Some(d) = downloads.remove(m.id) {
+            d.cancel.store(true, Ordering::Relaxed);
+        }
+        let path = self.path(m);
+        for file in [path.with_extension("part"), path] {
+            match fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).with_context(|| format!("cannot delete {}", file.display()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The lock, unless the download has been cancelled.
+fn live<'a>(
+    downloads: &'a Downloads,
+    cancel: &AtomicBool,
+) -> Result<std::sync::MutexGuard<'a, HashMap<&'static str, Download>>> {
+    let guard = downloads.lock().unwrap();
+    if cancel.load(Ordering::Relaxed) {
+        bail!("cancelled");
+    }
+    Ok(guard)
 }
 
 /// Downloads to a `.part` file, resuming an interrupted one.
 fn fetch(
     m: &'static ModelSpec,
-    path: &std::path::Path,
-    progress: &Mutex<HashMap<&'static str, Progress>>,
+    path: &Path,
+    downloads: &Downloads,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<()> {
     fs::create_dir_all(path.parent().context("no parent")?)?;
     let part = path.with_extension("part");
@@ -169,14 +232,31 @@ fn fetch(
     }
     let response = request.call().context("download failed")?;
     let resumed = response.status() == 206;
-    let mut done = if resumed { have } else { 0 };
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .append(resumed)
-        .truncate(!resumed)
-        .open(&part)?;
-    let mut reader = response.into_reader();
+    let have = if resumed { have } else { 0 };
+    receive(m, response.into_reader(), have, path, downloads, cancel)
+}
+
+/// Appends what arrives to the `.part` file, after its first `have` bytes, and
+/// gives it the model's name once it is complete.
+fn receive(
+    m: &'static ModelSpec,
+    mut reader: impl Read,
+    have: u64,
+    path: &Path,
+    downloads: &Downloads,
+    cancel: &Arc<AtomicBool>,
+) -> Result<()> {
+    let part = path.with_extension("part");
+    let mut done = have;
+    let mut file = {
+        let _guard = live(downloads, cancel)?;
+        fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(have > 0)
+            .truncate(have == 0)
+            .open(&part)?
+    };
     let mut buf = vec![0u8; 1 << 20];
     loop {
         let n = reader.read(&mut buf).context("download interrupted")?;
@@ -185,10 +265,11 @@ fn fetch(
         }
         file.write_all(&buf[..n])?;
         done += n as u64;
-        progress
-            .lock()
-            .unwrap()
-            .insert(m.id, Progress::Running(done));
+        let download = Download {
+            progress: Progress::Running(done),
+            cancel: cancel.clone(),
+        };
+        live(downloads, cancel)?.insert(m.id, download);
     }
     if done != m.bytes {
         bail!(
@@ -197,6 +278,61 @@ fn fetch(
         );
     }
     file.sync_all()?;
+    let _guard = live(downloads, cancel)?;
     fs::rename(&part, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TINY: ModelSpec = ModelSpec {
+        id: "tiny",
+        name: "Tiny",
+        repo: "none/none",
+        file: "tiny.gguf",
+        bytes: 8,
+        langs: &["en"],
+        names: false,
+        note: "",
+    };
+
+    /// Deletes the model while its download is still arriving.
+    struct DeleteMidway<'a>(&'a Models, u32);
+    impl Read for DeleteMidway<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.1 += 1;
+            if self.1 == 2 {
+                self.0.delete(&TINY).unwrap();
+            }
+            if self.1 > 2 {
+                return Ok(0);
+            }
+            buf[..4].fill(1);
+            Ok(4)
+        }
+    }
+
+    #[test]
+    fn deleting_cancels_a_download_and_leaves_no_file() {
+        let dir = std::env::temp_dir().join(format!("vocalink-models-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let models = Models::new(dir.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        models.downloads.lock().unwrap().insert(
+            TINY.id,
+            Download {
+                progress: Progress::Running(0),
+                cancel: cancel.clone(),
+            },
+        );
+        let reader = DeleteMidway(&models, 0);
+        let path = models.path(&TINY);
+        let result = receive(&TINY, reader, 0, &path, &models.downloads, &cancel);
+        assert!(result.is_err());
+        assert!(models.progress(&TINY).is_none());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

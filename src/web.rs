@@ -1,12 +1,16 @@
 //! The local server behind the page. It listens on this computer only.
 
 use crate::{
+    command_models::COMMAND_MODELS,
+    commands::{self, Outcome},
     doc::{Block, Doc, STYLES},
     docx,
-    models::{Models, Progress, CATALOG},
+    judge::Judge,
+    models::{self, ModelSpec, Models, Progress, CATALOG},
     store::{Conflict, Store},
-    stt, tts,
+    stt, tts, worker,
 };
+use anyhow::Context as _;
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -23,8 +27,8 @@ use std::{io::Write as _, sync::Arc};
 pub struct App {
     pub store: Store,
     pub models: Models,
-    pub stt: stt::LocalStt,
-    pub detector: stt::Detector,
+    pub stt: worker::Stt,
+    pub judge: Judge,
     pub port: u16,
     /// Where "Save as Word" puts files.
     pub exports: std::path::PathBuf,
@@ -139,7 +143,10 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/api/ping", get(|| async { "vocalink" }))
         .route("/api/engines", get(engines))
-        .route("/api/models/{id}", post(download_model))
+        .route(
+            "/api/models/{id}",
+            post(download_model).delete(delete_model),
+        )
         .route("/api/docs", get(list).post(create))
         .route("/api/docs/{id}", get(load).put(save).delete(trash))
         .route("/api/docs/{id}/versions", get(versions))
@@ -155,8 +162,8 @@ pub fn router(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
-async fn engines(State(app): Shared) -> Json<Value> {
-    let models: Vec<Value> = CATALOG
+fn model_list(app: &App, specs: &[ModelSpec]) -> Vec<Value> {
+    specs
         .iter()
         .map(|m| {
             let (done, error) = match app.models.progress(m) {
@@ -166,19 +173,41 @@ async fn engines(State(app): Shared) -> Json<Value> {
             };
             json!({
                 "id": m.id, "name": m.name, "bytes": m.bytes, "langs": m.langs, "names": m.names,
-                "downloaded": app.models.downloaded(m), "progress": done, "error": error,
+                "note": m.note, "downloaded": app.models.downloaded(m), "progress": done,
+                "error": error,
             })
         })
-        .collect();
+        .collect()
+}
+
+async fn engines(State(app): Shared) -> Json<Value> {
     let apple = stt::apple_status();
+    let judge = app.judge.available();
     Json(json!({
-        "models": models,
+        "models": model_list(&app, &CATALOG),
+        "command_models": model_list(&app, &COMMAND_MODELS),
         "apple": { "available": apple.is_ok(), "reason": apple.err() },
+        "judge": {
+            "available": judge,
+            "reason": (!judge).then_some("the command helper was not built; see the README"),
+        },
     }))
 }
 
 async fn download_model(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
     app.models.download(&id)?;
+    Ok(Json(json!({})))
+}
+
+async fn delete_model(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
+    let spec = models::spec(&id)?;
+    app.models.delete(spec)?;
+    let path = app.models.path(spec);
+    // A worker that fails here is gone, and the model with it.
+    if let Err(e) = app.stt.unload(path.clone()).await {
+        eprintln!("unloading {id}: {e:#}");
+    }
+    tokio::task::spawn_blocking(move || app.judge.unload(&path)).await?;
     Ok(Json(json!({})))
 }
 
@@ -306,6 +335,15 @@ struct TranscribeQuery {
     lang: String,
     #[serde(default)]
     names: String,
+    /// "0" leaves spoken commands as words.
+    #[serde(default)]
+    commands: String,
+    /// The command model to ask about doubtful phrases; empty for rules only.
+    #[serde(default)]
+    smart: String,
+    /// "1" when a quotation is still open before the cursor.
+    #[serde(default)]
+    quote: String,
 }
 
 async fn transcribe(
@@ -315,7 +353,6 @@ async fn transcribe(
 ) -> Reply<Json<Value>> {
     // Stored before anything else can fail, so the words are never lost.
     let wav = app.store.save_audio(&q.doc, &body)?;
-    let pcm = stt::decode_wav(&body)?;
     let lang = if q.lang == "tr" { "tr" } else { "en" }.to_string();
     let names: Vec<String> = q
         .names
@@ -323,24 +360,83 @@ async fn transcribe(
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
         .collect();
-    if !app.detector.has_speech(&pcm)? {
-        return Ok(Json(json!({ "text": "" })));
+    let commands = q.commands != "0";
+    let mut judge = None;
+    let mut warning = None;
+    if commands && !q.smart.is_empty() {
+        match command_model(&app, &q.smart) {
+            Ok(model) => judge = Some(model),
+            Err(why) => warning = Some(format!("{why}; only the simple rules were used")),
+        }
     }
     let text = match q.engine.as_str() {
         "apple" => {
-            tokio::task::spawn_blocking(move || stt::apple_transcribe(&wav, &lang, &names))
-                .await??
+            if app.stt.has_speech(wav.clone()).await? {
+                let lang = lang.clone();
+                tokio::task::spawn_blocking(move || stt::apple_transcribe(&wav, &lang, &names))
+                    .await??
+            } else {
+                String::new()
+            }
         }
         _ => {
             let model = local_model(&app, &q.model, &lang)?;
-            app.stt.transcribe(model, pcm, lang, names).await?
+            app.stt.transcribe(model, wav, lang.clone(), names).await?
         }
     };
-    Ok(Json(json!({ "text": text })))
+    if !commands || text.is_empty() {
+        return Ok(Json(
+            json!({ "text": text, "action": null, "warning": warning }),
+        ));
+    }
+    let quote_open = q.quote == "1";
+    let reply = tokio::task::spawn_blocking(move || {
+        let outcome = commands::apply(&text, &lang, quote_open, &mut |doubt| {
+            let model = judge.as_ref()?;
+            match app.judge.ask(model, doubt) {
+                Ok(command) => Some(command),
+                Err(e) => {
+                    eprintln!("command helper: {e:#}");
+                    // Not tried again for this passage: each try can take long.
+                    judge = None;
+                    warning = Some(
+                        "the command helper did not work; only the simple rules were used"
+                            .to_string(),
+                    );
+                    None
+                }
+            }
+        });
+        let (text, action) = match outcome {
+            Outcome::Text(text) => (text, None),
+            Outcome::Undo => (String::new(), Some("undo")),
+        };
+        json!({ "text": text, "action": action, "warning": warning })
+    })
+    .await?;
+    Ok(Json(reply))
+}
+
+/// The file of the command model `id`, or why it cannot be used.
+fn command_model(app: &App, id: &str) -> Result<std::path::PathBuf, &'static str> {
+    let spec = COMMAND_MODELS
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or("this command helper is not known")?;
+    if !app.models.downloaded(spec) {
+        return Err("the command helper is not downloaded");
+    }
+    if !app.judge.available() {
+        return Err("the command helper is missing");
+    }
+    Ok(app.models.path(spec))
 }
 
 fn local_model(app: &App, id: &str, lang: &str) -> anyhow::Result<std::path::PathBuf> {
-    let spec = crate::models::spec(id)?;
+    let spec = CATALOG
+        .iter()
+        .find(|m| m.id == id)
+        .with_context(|| format!("unknown model {id}"))?;
     anyhow::ensure!(
         spec.langs.contains(&lang),
         "{} does not support this language",
@@ -379,4 +475,59 @@ async fn speak(Json(s): Json<Speak>) -> Reply<Response> {
 async fn quit(State(app): Shared) -> Json<Value> {
     app.quit.notify_one();
     Json(json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read as _;
+
+    fn status(port: u16, line: &str, headers: &str) -> String {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            s,
+            "{line} HTTP/1.1\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out.split(' ').nth(1).unwrap_or_default().to_string()
+    }
+
+    /// The app's window only exists on a Mac, so its secret is tested here.
+    #[test]
+    fn with_a_token_only_the_window_gets_in() {
+        let dir = std::env::temp_dir().join(format!("vocalink-web-{}", std::process::id()));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = Arc::new(App {
+            store: Store::open(&dir).unwrap(),
+            models: Models::new(dir.join("models")),
+            stt: worker::Stt::start(dir.join("models")),
+            judge: Judge::new(None),
+            port,
+            exports: dir.clone(),
+            token: Some("secret".into()),
+            quit: Default::default(),
+        });
+        runtime.spawn(async move { axum::serve(listener, router(app)).await });
+        let host = format!("Host: localhost:{port}\r\nx-vocalink: 1\r\n");
+        let cookie = format!("{host}Cookie: vocalink=secret\r\n");
+        for line in [
+            "GET /api/engines",
+            "DELETE /api/models/whisper-small",
+            "POST /api/transcribe?doc=1&engine=local&lang=en",
+        ] {
+            assert_eq!(status(port, line, &host), "403", "{line}");
+        }
+        assert_eq!(status(port, "GET /api/engines", &cookie), "200");
+        assert_eq!(
+            status(port, "DELETE /api/models/whisper-small", &cookie),
+            "200"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

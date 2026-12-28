@@ -2,6 +2,7 @@ mod command_models;
 mod commands;
 mod doc;
 mod docx;
+mod judge;
 mod models;
 mod sandbox;
 mod store;
@@ -10,6 +11,7 @@ mod tts;
 mod web;
 #[cfg(target_os = "macos")]
 mod window;
+mod worker;
 
 use anyhow::{bail, Context, Result};
 use std::{
@@ -22,7 +24,8 @@ use std::{
 
 const USAGE: &str = "usage:
   vocalink [--port N] [--data DIR] [--models DIR] [--browser] [--no-open]
-  vocalink transcribe [--models DIR] MODEL-ID LANG FILE.wav...   (prints file, ms, text)";
+  vocalink transcribe [--models DIR] MODEL-ID LANG FILE.wav...   (prints file, ms, text)
+  vocalink stt-worker [--models DIR] [--probe]   (used by the app itself)";
 
 struct Args {
     port: u16,
@@ -107,14 +110,36 @@ fn open_browser(url: &str) {
 }
 
 fn main() -> Result<()> {
-    // The engine logs several lines per passage; errors still reach us as values.
-    transcribe_cpp::disable_logging();
     let a = args()?;
     match a.rest.first().map(String::as_str) {
         None => serve(a),
-        Some("transcribe") => tokio::runtime::Runtime::new()?.block_on(transcribe(a)),
+        Some("transcribe") => {
+            offline()?;
+            transcribe(a)
+        }
+        Some("stt-worker") => {
+            offline()?;
+            if a.rest.get(1).is_some_and(|s| s == "--probe") {
+                sandbox::prove_no_network()?;
+                println!("blocked");
+                return Ok(());
+            }
+            worker::serve(&a.models)
+        }
         Some(_) => bail!(USAGE),
     }
+}
+
+/// For the processes that load a model: no network from here on, or no start.
+fn offline() -> Result<()> {
+    if let Err(e) = sandbox::cut_network() {
+        // The server reads this line and shows it.
+        println!("{}", serde_json::json!({ "error": format!("{e:#}") }));
+        return Err(e);
+    }
+    // The engine logs several lines per passage; errors still reach us as values.
+    transcribe_cpp::disable_logging();
+    Ok(())
 }
 
 /// 128 random bits as text.
@@ -124,7 +149,7 @@ fn secret() -> Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-async fn transcribe(a: Args) -> Result<()> {
+fn transcribe(a: Args) -> Result<()> {
     let [_, id, lang, files @ ..] = a.rest.as_slice() else {
         bail!(USAGE);
     };
@@ -133,13 +158,11 @@ async fn transcribe(a: Args) -> Result<()> {
     if !models.downloaded(spec) {
         bail!("{} is not downloaded", spec.name);
     }
-    let engine = stt::LocalStt::start();
+    let mut engine = stt::Engine::default();
     for file in files {
         let pcm = stt::decode_wav(&std::fs::read(file)?)?;
         let start = Instant::now();
-        let text = engine
-            .transcribe(models.path(spec), pcm, lang.clone(), Vec::new())
-            .await?;
+        let text = engine.run(&models.path(spec), &pcm, lang, &[])?;
         println!("{file}\t{}\t{text}", start.elapsed().as_millis());
     }
     Ok(())
@@ -163,9 +186,9 @@ fn serve(a: Args) -> Result<()> {
     let token = if own_window { Some(secret()?) } else { None };
     let app = Arc::new(web::App {
         store: store::Store::open(&a.data)?,
-        detector: stt::Detector::load(&a.models)?,
+        stt: worker::Stt::start(a.models.clone()),
+        judge: judge::Judge::new(judge::program()),
         models: models::Models::new(a.models),
-        stt: stt::LocalStt::start(),
         port: a.port,
         exports: a.exports,
         token: token.clone(),

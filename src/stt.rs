@@ -1,11 +1,11 @@
 //! Speech to text. Two engines: a local model (transcribe.cpp) and, on a Mac,
 //! Apple's own dictation through a small Swift helper.
 
-use anyhow::{anyhow, bail, Context, Result};
+use crate::worker::offline_command;
+use anyhow::{bail, Context, Result};
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{mpsc, Mutex},
+    process::Stdio,
     time::{Duration, Instant},
 };
 use transcribe_cpp::{Feature, Model, RunOptions, Session, VadOptions, VadSession};
@@ -13,18 +13,10 @@ use transcribe_cpp::{Feature, Model, RunOptions, Session, VadOptions, VadSession
 /// Silero speech detector (MIT), small enough to build into the program.
 const VAD_MODEL: &[u8] = include_bytes!("../assets/silero-vad-v6.2-F32.gguf");
 
-struct Job {
-    model: PathBuf,
-    pcm: Vec<f32>,
-    lang: String,
-    names: Vec<String>,
-    reply: tokio::sync::oneshot::Sender<Result<String>>,
-}
-
 /// Tells speech from clicks and room noise. Speech models invent sentences
 /// ("thanks for watching") when they are given those.
 pub struct Detector {
-    session: Mutex<VadSession>,
+    session: VadSession,
 }
 
 impl Detector {
@@ -36,78 +28,56 @@ impl Detector {
             std::fs::write(&path, VAD_MODEL)?;
         }
         let session = Model::load(&path)?.vad_session()?;
-        Ok(Detector {
-            session: Mutex::new(session),
-        })
+        Ok(Detector { session })
     }
 
-    pub fn has_speech(&self, pcm: &[f32]) -> Result<bool> {
-        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+    pub fn has_speech(&mut self, pcm: &[f32]) -> Result<bool> {
         // Low enough to keep a lone "No."
         let options = VadOptions {
             min_speech_ms: 100,
             ..Default::default()
         };
-        Ok(!session.run(pcm, &options)?.segments.is_empty())
+        Ok(!self.session.run(pcm, &options)?.segments.is_empty())
     }
 }
 
-/// One thread owns the loaded model; jobs run in the order they arrive.
-pub struct LocalStt {
-    tx: mpsc::Sender<Job>,
+/// The loaded speech model, kept for the next passage.
+#[derive(Default)]
+pub struct Engine {
+    loaded: Option<(PathBuf, Model, Session)>,
 }
 
-impl LocalStt {
-    pub fn start() -> LocalStt {
-        let (tx, rx) = mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            let mut loaded: Option<(PathBuf, Model, Session)> = None;
-            for job in rx {
-                let result = run(&mut loaded, &job);
-                let _ = job.reply.send(result);
-            }
-        });
-        LocalStt { tx }
-    }
-
-    pub async fn transcribe(
-        &self,
-        model: PathBuf,
-        pcm: Vec<f32>,
-        lang: String,
-        names: Vec<String>,
+impl Engine {
+    pub fn run(
+        &mut self,
+        path: &Path,
+        pcm: &[f32],
+        lang: &str,
+        names: &[String],
     ) -> Result<String> {
-        let (reply, result) = tokio::sync::oneshot::channel();
-        self.tx
-            .send(Job {
-                model,
-                pcm,
-                lang,
-                names,
-                reply,
-            })
-            .map_err(|_| anyhow!("the speech engine stopped"))?;
-        result.await.context("the speech engine crashed")?
+        if self.loaded.as_ref().is_none_or(|(p, ..)| p != path) {
+            // Free the previous model first, so two are never in memory together.
+            self.loaded = None;
+            let model = Model::load(path).context("cannot load the model")?;
+            let session = model.session()?;
+            self.loaded = Some((path.to_path_buf(), model, session));
+        }
+        let (_, model, session) = self.loaded.as_mut().context("no model")?;
+        let mut options = RunOptions {
+            language: Some(lang.to_string()),
+            ..Default::default()
+        };
+        if model.supports(Feature::Vocabulary) {
+            options.vocabulary = names.to_vec();
+        }
+        Ok(session.run(pcm, &options)?.text.trim().to_string())
     }
-}
 
-fn run(loaded: &mut Option<(PathBuf, Model, Session)>, job: &Job) -> Result<String> {
-    if loaded.as_ref().is_none_or(|(path, ..)| *path != job.model) {
-        // Free the previous model first, so two are never in memory together.
-        *loaded = None;
-        let model = Model::load(&job.model).context("cannot load the model")?;
-        let session = model.session()?;
-        *loaded = Some((job.model.clone(), model, session));
+    pub fn unload(&mut self, path: &Path) {
+        if self.loaded.as_ref().is_some_and(|(p, ..)| p == path) {
+            self.loaded = None;
+        }
     }
-    let (_, model, session) = loaded.as_mut().context("no model")?;
-    let mut options = RunOptions {
-        language: Some(job.lang.clone()),
-        ..Default::default()
-    };
-    if model.supports(Feature::Vocabulary) {
-        options.vocabulary = job.names.clone();
-    }
-    Ok(session.run(&job.pcm, &options)?.text.trim().to_string())
 }
 
 /// 16 kHz mono WAV to samples in [-1, 1].
@@ -156,7 +126,7 @@ pub fn apple_transcribe(wav: &Path, lang: &str, names: &[String]) -> Result<Stri
         "tr" => "tr-TR",
         _ => "en-US",
     };
-    let mut child = Command::new(helper)
+    let mut child = offline_command(helper)
         .arg(wav)
         .arg(locale)
         .args(names)
