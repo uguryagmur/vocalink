@@ -4,6 +4,8 @@
 import { Fragment, Slice, TextSelection } from "../../vendor/prosemirror.js";
 import { schema } from "./schema.js";
 import { inline, paragraph } from "./convert.js";
+import { changeCase } from "./format.js";
+import { setList, setListSource } from "./lists.js";
 import { inlinePairs, lines } from "./markdown.js";
 import { endOf, leafText, plain, posOf, range, search, sentencesOf, units, withMarks, words } from "./sentences.js";
 
@@ -232,9 +234,13 @@ export function replaceText(session, state, { find: query, with: text = "", all,
 
 // ------------------------------------------------------------------ format
 
-const WRAP = { b: "**", i: "*" };
-const CLASS = { b: "md-bold", i: "md-italic" };
-export const markName = (name) => ({ bold: "b", italic: "i", underline: "u" })[name] || name;
+const WRAP = { b: "**", i: "*", s: "~~" };
+const CLASS = { b: "md-bold", i: "md-italic", s: "md-strike" };
+const RICH = ["b", "i", "u", "s", "sub", "sup"];
+export const markName = (name) =>
+  ({ bold: "b", italic: "i", underline: "u", strikethrough: "s", subscript: "sub", superscript: "sup" })[name] || name;
+// What stands around the words in Markdown, or undefined.
+export const markdownMark = (mark) => WRAP[mark];
 
 // The part of each block that [from, to] covers.
 function parts(doc, from, to) {
@@ -248,14 +254,14 @@ function parts(doc, from, to) {
   return out;
 }
 
-// The bold or italic marks around [from, to] in one Markdown line.
+// The bold, italic or strikethrough marks around [from, to] in one Markdown line.
 export function pairAround(entry, mark, from, to) {
   const start = entry.pos + 1;
   return inlinePairs(entry).find((p) => p.cls === CLASS[mark] && from >= start + p.open[0] && to <= start + p.close[1] &&
     from <= start + p.close[0] && to >= start + p.open[1]);
 }
 
-// Puts ** or * around a range of Markdown, or takes them away.
+// Puts **, * or ~~ around a range of Markdown, or takes them away.
 export function markMarkdown(tr, from, to, mark, on) {
   const wrap = WRAP[mark];
   const list = lines(tr.doc);
@@ -276,6 +282,13 @@ export function markMarkdown(tr, from, to, mark, on) {
     while (a < b && text[a] === " ") a++;
     while (b > a && text[b - 1] === " ") b--;
     if (a >= b) continue;
+    // Pairs of the same kind inside would end the new one too early.
+    const inside = inlinePairs(entry).filter((p) => p.cls === CLASS[mark] && p.open[0] >= a && p.close[1] <= b)
+      .flatMap((p) => [p.open, p.close]).sort((x, y) => y[0] - x[0]);
+    for (const [x, y] of inside) {
+      tr.delete(start + x, start + y);
+      b -= y - x;
+    }
     tr.insertText(wrap, start + b).insertText(wrap, start + a);
   }
 }
@@ -289,7 +302,7 @@ export function format(session, state, target, mark, on) {
   }
   if (session.mode === "rich") {
     const type = schema.marks[mark];
-    if (!type || !["b", "i", "u"].includes(mark)) throw new Error("I do not know that format.");
+    if (!type || !RICH.includes(mark)) throw new Error("I do not know that format.");
     const set = on ?? !found.every(({ from, to }) => state.doc.rangeHasMark(from, to, type));
     for (const { from, to } of found) set ? tr.addMark(from, to, type.create()) : tr.removeMark(from, to, type);
   } else {
@@ -320,6 +333,26 @@ export function style(session, state, target, name) {
   const tr = state.tr;
   for (const { from, to } of [...found].reverse()) setStyleIn(session, tr, from, to, name);
   return { tr, said: named(target.unit, found.length) };
+}
+
+// kind: "bullet", "number" or null for normal text.
+export function list(session, state, target, kind) {
+  const found = find(session, state, target);
+  if (session.mode === "text" && kind === "number") throw new Error("Plain text files cannot hold numbered lists.");
+  const tr = state.tr;
+  const change = session.mode === "rich" ? setList : setListSource;
+  // All at once, so that the numbers go on from one found thing to the next.
+  change(tr, found[0].from, found.at(-1).to, kind);
+  const count = blocks(state.doc, found[0].from, found.at(-1).to);
+  return { tr, said: named("paragraph", count) };
+}
+
+const blocks = (doc, from, to) => parts(doc, from, to).filter((p) => p.node.content.size).length;
+
+// to: "upper", "lower", "title" or "sentence".
+export function recase(session, state, target, to) {
+  const found = find(session, state, target);
+  return { tr: changeCase(session, state, to, found), said: named(target.unit, found.length) };
 }
 
 // ------------------------------------------------------------------ moving

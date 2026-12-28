@@ -159,7 +159,7 @@
  },
  {
   "name": "format",
-  "description": "Make text bold, italic, underlined, or plain again.",
+  "description": "Make text bold, italic, underlined, struck through, subscript, superscript, or plain again.",
   "parameters": {
    "type": "object",
    "properties": {
@@ -216,6 +216,9 @@
       "bold",
       "italic",
       "underline",
+      "strikethrough",
+      "subscript",
+      "superscript",
       "plain"
      ]
     }
@@ -356,6 +359,143 @@
       "center",
       "right",
       "justify"
+     ]
+    }
+   },
+   "required": [
+    "target",
+    "to"
+   ]
+  }
+ },
+ {
+  "name": "list",
+  "description": "Turn paragraphs into a bulleted or numbered list, or back into normal text.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "kind": {
+     "enum": [
+      "bullets",
+      "numbers",
+      "none"
+     ]
+    }
+   },
+   "required": [
+    "target",
+    "kind"
+   ]
+  }
+ },
+ {
+  "name": "change_case",
+  "description": "Change text to capitals, small letters, title case or sentence case.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    },
+    "to": {
+     "enum": [
+      "capitals",
+      "small",
+      "title",
+      "sentence"
      ]
     }
    },

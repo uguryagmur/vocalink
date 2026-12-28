@@ -47,11 +47,13 @@ STORY = ["One is here. Two is here. Three is here.", "Alpha came. Beta went."]
 
 # ------------------------------------------------------------------ the list
 
-KEYED = ("delete replace rewrite compose format style align move select go_to insert_text undo redo read_aloud "
+KEYED = ("delete replace rewrite compose format style align list change_case move select go_to insert_text undo redo read_aloud "
          "stop_reading stop_dictating new_document open_document save close_document switch_document find "
          "set_language count_words answer").split()
 OTHERS = ("save_as export print rename_document next_tab previous_tab toggle_dictation undo_dictated bold italic "
-          "underline pause_reading read_next read_previous read_faster read_slower palette library sidebar versions "
+          "underline strikethrough subscript superscript grow_font shrink_font grow_font_point shrink_font_point clear_format "
+          "copy_format paste_format paste_plain indent_more indent_less line_spacing page_break link repeat replace_text find_next "
+          "go_to_place move_up move_down nbsp nbhyphen insert_date pause_reading read_next read_previous read_faster read_slower palette library sidebar versions "
           "settings models shortcuts setup theme focus_mode quit").split()
 
 
@@ -105,11 +107,24 @@ def test_filter(open_page):
             ("tr", "Son üç cümleyi sil.", "delete", {"target": target("sentence", "last", count=3)}),
             ("tr", "Son kelimeyi sil", "delete", {"target": target("word", "last", count=1)}),
             ("tr", "Son paragrafı sil.", "delete", {"target": target("paragraph", "last", count=1)}),
-            ("tr", "Bunu kalın yap.", "format", {"mark": "bold", "target": {"unit": "selection"}})):
+            ("tr", "Bunu kalın yap.", "format", {"mark": "bold", "target": {"unit": "selection"}}),
+            ("en", "Strike that through.", "format", {"mark": "strikethrough", "target": {"unit": "selection"}}),
+            ("en", "Make that a bulleted list.", "list", {"kind": "bullets", "target": {"unit": "selection"}}),
+            ("en", "Turn this into a numbered list", "list", {"kind": "numbers", "target": {"unit": "selection"}}),
+            ("en", "Put that in capitals.", "change_case", {"to": "capitals", "target": {"unit": "selection"}}),
+            ("tr", "Bunu numaralı liste yap.", "list", {"kind": "numbers", "target": {"unit": "selection"}}),
+            ("tr", "Bunu büyük harf yap.", "change_case", {"to": "capitals", "target": {"unit": "selection"}}),
+            ("tr", "Bunun üstünü çiz.", "format", {"mark": "strikethrough", "target": {"unit": "selection"}}),
+            ("de", "Mach daraus eine Aufzählung.", "list", {"kind": "bullets", "target": {"unit": "selection"}}),
+            ("de", "Streich das durch.", "format", {"mark": "strikethrough", "target": {"unit": "selection"}}),
+            ("es", "Pon eso en mayúsculas.", "change_case", {"to": "capitals", "target": {"unit": "selection"}}),
+            ("fr", "Barre ça.", "format", {"mark": "strikethrough", "target": {"unit": "selection"}})):
         equal(f"without a model: {said}", p.js("([l, s]) => intent.fixed(l, s, {unit: 'selection'})", [lang, said]), [call(tool, **args)])
     for lang, said in (("en", "Stop."), ("en", "Undo my buttons, she said."), ("en", "Delete the last word, he told her."),
                        ("en", "“Undo.”"), ("en", "Save?"), ("en", "Please delete that."), ("de", "Speichern."),
-                       ("tr", "Sil bunu, dedi adam."), ("en", "I will not undo that")):
+                       ("tr", "Sil bunu, dedi adam."), ("en", "I will not undo that"),
+                       ("en", "Make that a list of names, she said."), ("en", "Strike that bargain."), ("de", "Streich das durch, sagte der Mann."),
+                       ("fr", "Barre la porte."), ("es", "Tacha eso de la lista, dijo.")):
         equal(f"not without a model: {said}", p.js("([l, s]) => intent.fixed(l, s, null)", [lang, said]), None)
     long = " ".join(["delete"] + ["word"] * 25)
     equal("long passages are never asked about", p.js("(s) => [intent.could('en', s), intent.could('xx', s)]", long), [False, False])
@@ -277,7 +292,7 @@ def test_flow(open_page):
     equal("asked, and taken as dictation", [len(p.fake.asked), p.texts()[0].endswith("She told him to delete it.")], [1, True])
     sent = p.fake.asked[-1]
     equal("what the model gets", [sent["utterance"], sent["model"], sent["lang"], len(sent["tools"]), sorted(sent["context"])],
-          ["She told him to delete it.", "helper", "en", 25, ["after", "before", "mode", "selection", "title"]])
+          ["She told him to delete it.", "helper", "en", 27, ["after", "before", "mode", "selection", "title"]])
     p.hear("Delete the house, comma.", text="Delete the house,", raw="Delete the house comma")
     equal("decided with what was heard, written with the punctuation", [p.fake.asked[-1]["utterance"], p.texts()[0].endswith("Delete the house,")],
           ["Delete the house comma", True])
@@ -416,6 +431,50 @@ def test_failures(open_page):
     p.close()
 
 
+def test_formats_by_voice(open_page):
+    p = open_page()
+
+    def runs(mode, content, name, **args):
+        p.open(content, mode=mode)
+        p.hear("Please change it", [call(name, **args)])
+        return p.blocks(), p.messages()[-1]
+
+    first = target("paragraph", "first")
+    for mark, run in (("strikethrough", {"s": True}), ("subscript", {"v": "sub"}), ("superscript", {"v": "sup"})):
+        blocks, card = runs("rich", "Water", "format", target=first, mark=mark)
+        equal(f"rich {mark}", blocks[0]["runs"], [{"text": "Water", **run}])
+    p.hear("Make it plain", [call("format", target=first, mark="plain")])
+    equal("plain takes them away", p.blocks()[0]["runs"], [{"text": "Water"}])
+    blocks, _ = runs("markdown", "Water", "format", target=first, mark="strikethrough")
+    equal("Markdown strikethrough", p.texts(), ["~~Water~~"])
+    for mode, mark, hint in (("markdown", "subscript", "Markdown files cannot hold subscript. Save as Word to use it."),
+                             ("text", "bold", "Plain text files cannot hold bold. Save as Word or Markdown to use it.")):
+        _, card = runs(mode, "Water", "format", target=first, mark=mark)
+        check(f"{mode} says it cannot hold {mark}", hint in card and p.texts() == ["Water"], card)
+
+    every = target("paragraph", "all")
+    blocks, card = runs("rich", "Eggs", "list", target=every, kind="numbers")
+    equal("a list", [blocks[0].get("list"), "numbered list" in card], [{"kind": "number", "level": 0}, True])
+    p.hear("Please change it back", [call("list", target=every, kind="none")])
+    equal("and back to normal text", p.blocks()[0].get("list"), None)
+    for mode, kind, want in (("markdown", "bullets", "- Eggs"), ("markdown", "numbers", "1. Eggs"), ("text", "bullets", "- Eggs")):
+        runs(mode, "Eggs", "list", target=every, kind=kind)
+        equal(f"{mode} {kind}", p.texts(), [want])
+    p.js("editor.undo()")
+    equal("one Undo", p.texts(), ["Eggs"])
+    _, card = runs("text", "Eggs", "list", target=every, kind="numbers")
+    check("plain text has no numbered lists", "cannot hold numbered lists" in card, card)
+
+    for mode in ("rich", "markdown", "text"):
+        for to, want in (("capitals", "THE OLD HOUSE. IT FELL."), ("small", "the old house. it fell."),
+                         ("title", "The Old House. It Fell."), ("sentence", "The old house. It fell.")):
+            runs(mode, "the OLD house. it fell.", "change_case", target=every, to=to)
+            equal(f"{mode}: {to}", p.texts(), [want])
+    p.js("editor.undo()")
+    equal("case is one step", p.texts(), ["the OLD house. it fell."])
+    p.close()
+
+
 # ------------------------------------------------------------------ the microphone
 
 def states(p):
@@ -438,7 +497,7 @@ def test_dictation(open_page):
     told = states(p)
     check("level, state and what was heard are told", any(s.get("level", 0) > 0 for s in told)
           and any(s.get("state") == "listening" for s in told) and any(s.get("heard") == "From the microphone." for s in told), told[:3])
-    equal("the assistant is got ready", [p.fake.prepared[0]["model"], len(p.fake.prepared[0]["tools"])], ["helper", 25])
+    equal("the assistant is got ready", [p.fake.prepared[0]["model"], len(p.fake.prepared[0]["tools"])], ["helper", 27])
     p.js("app.dictation.stop()")
     check("stopping leaves nothing behind", p.js("app.dictation.finished()") and not p.js("app.dictation.busy"))
     p.js("app.prefs.set('engine', 'cloud')")
