@@ -81,7 +81,7 @@ impl Window {
     /// The last argument is for Linux, where the window is another program.
     pub fn open(origin: &str, folder: &Path, browser: fn(&str)) -> Option<Window> {
         // A Mac keeps the window's memory and size itself.
-        let folder = Some(folder).filter(|_| !cfg!(target_os = "macos"));
+        let folder = (!cfg!(target_os = "macos")).then_some(folder);
         Window::create(origin, folder, browser)
             .map_err(|e| eprintln!("no window of its own, using the browser: {e:#}"))
             .ok()
