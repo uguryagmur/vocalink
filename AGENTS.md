@@ -186,6 +186,10 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
   packages `linux/package.sh` switches that off; else it crashes elsewhere.
 - Cargo keeps test programs with old absolute paths when the folder is moved: touch
   the test files.
+- Every download carries the licences of what is built in: `tools/third-party.py`
+  collects them and fails for a new dependency without one. Add vendored code to `OURS`.
+- GitHub's test machine has 2 cores: a browser test must wait for what it needs
+  (`p.wait`), never for a time. Try it with `taskset -c 0-2`.
 
 ## Keeping this file true
 

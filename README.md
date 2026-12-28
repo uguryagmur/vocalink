@@ -83,8 +83,11 @@ What no app can promise, so look after these yourself:
   recordings are kept too (see below).
 
 On Linux, or with `--browser`, the page opens in your web browser. Other accounts
-on the computer cannot read it: the address holds a secret. But that browser's
-extensions can, so use a profile without extensions for confidential work.
+on the computer cannot open it: the address holds a code that works once, and on
+Linux only for you. (With `--browser` on a Mac, another account that is quicker than
+your browser could use the code; the normal app window has no such gap.) Your
+browser's extensions can read the page, so use a profile without extensions for
+confidential work.
 
 ## Using it
 
@@ -201,7 +204,7 @@ Error rates per language are in the app. How the models were compared:
   speech; safe to delete)
 - Mac: `~/Library/Application Support/VocalInk/models` holds the models,
   `~/Library/Logs/VocalInk.log` says what went wrong. Linux: the models
-  are in `~/.local/share/vocalink/models`
+  are in `~/.local/share/vocalink/models`.
 
 Back up `~/VocalInk`.
 

@@ -35,8 +35,11 @@ also needs the header `x-vocalink: 1`. Errors are
 
 `?k=` takes the program's secret (new at every start, kept in the file `session`
 of the data folder, readable by the user only; for scripts and tests) or a
-one-time code, good once within two minutes. A browser is only ever started with
-a code, because other accounts can read its command line.
+one-time code, good once within ten minutes. A browser is only ever started with
+a code, because other accounts can read its command line. On Linux a code also
+counts only over a connection of the user who runs the program (`/proc/net/tcp`
+says whose it is); another account's try does not use it up. A Mac does not tell,
+so there the code alone has to do; the app's own window is not affected.
 
 A second start of the program writes nothing: with the secret as its cookie it
 asks the running one.
