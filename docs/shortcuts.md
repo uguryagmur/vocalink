@@ -124,3 +124,4 @@ A browser may keep a few of these for itself; they all work in the VocalInk wind
 | Keyboard shortcuts | `Ctrl+/` or `F1` | `⌘/` or `F1` |
 | Change theme | `Ctrl+Shift+D` | `⌘⇧D` |
 | Focus mode | `Ctrl+Shift+F` | `⌘⇧F` |
+| Go to the newest message | `F6` | `F6` |

@@ -16,7 +16,7 @@ Windows 10 and 11, Linux x86_64)
 - **Commands of your own**: “When I say *my sign-off*, write …”.
 - **The keys and tools you know from Word**: lists, links, styles, find and replace.
 - **Your files**: Word, old Word, OpenDocument, RTF, Markdown, plain text and
-  HTML, in tabs, saved back to the file.
+  HTML, in tabs, saved back to the file. Arabic and Hebrew run right to left.
 - **Markdown looks finished while you write it**, diagrams included.
 - **Private**: the AI runs on your computer. The network switch is off by default.
 

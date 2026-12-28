@@ -64,7 +64,7 @@ On `127.0.0.1`, for the page only (a page asked for under `localhost` is sent th
 without its query). Every request needs the cookie that the page
 got when it was opened with `?k=`; every request that is not a GET
 also needs the header `x-vocalink: 1`. Errors are
-`{"error": text for the user, "code": null | "offline" | "conflict" | "changed_on_disk" | "no_file"}`.
+`{"error": text for the user, "code": null | "offline" | "conflict" | "changed_on_disk" | "file_gone" | "no_file"}`.
 
 `?k=` takes the program's secret (new at every start, kept in the file `session`
 of the data folder, readable by the user only; for scripts and tests) or a
@@ -99,7 +99,7 @@ asks the running one.
 | `GET /api/files/pending` | `{docs: [id], notes}`: what was opened from outside the page, each told once |
 | `POST /api/files/upload?name=x.md` file | `{docs: [doc], notes}`; a draft, because the page cannot know the path |
 | `POST /api/import?title=` .docx | `{doc, kept}` |
-| `POST /api/docs/{id}/save` `{force?}` | `{home, notes}`; writes the document's file. `no_file` without one; `changed_on_disk` when another program changed it, unless `force`. Refused, saying to use Save As, when the file cannot be built on without losing parts of it |
+| `POST /api/docs/{id}/save` `{force?}` | `{home, notes}`; writes the document's file. `no_file` without one; `changed_on_disk` when another program changed it and `file_gone` when it is not there any more, unless `force`. Refused, saying to use Save As, when the file cannot be built on without losing parts of it |
 | `POST /api/docs/{id}/reload` | `{doc, notes}`; takes over what another program wrote into the file, the text here becomes a version |
 | `POST /api/docs/{id}/save-as` `{format}` | shows the dialog: `{home, notes}`, `{cancelled: true}` or `{dialog: false}` |
 | `POST /api/docs/{id}/export?format=md` | `{path, notes}`; a new file in Downloads, the document keeps its home |
@@ -116,6 +116,7 @@ version.
 | `PATCH /api/settings` any part of it | the same, changed. `cloud.*.key` can be set (empty removes it) but is never sent back. `phrases` replaces the whole list (at most 100; `say` 100 characters, `write` 5000) |
 | `GET /api/hardware` | `{memory, cpu, cores, gpu, budget, summary}`; sizes in bytes |
 | `GET /api/languages` | `[{code, name, native, rtl}]`, only those with a good speech model |
+| `GET /api/docs/{id}/state` | `{rev, home, gone}`; asked when a window comes back to a document |
 | `GET`, `PATCH /api/prefs` `{key: text or null}` | the page's looks and habits, at most 100 KB (`prefs.json`) |
 | `GET /api/engines?lang=tr` | `{speech: [model], assistant: [model], recommended: {speech, assistant}, apple: {available, reason}, helper: {available, reason}, hidden}`; a model has `right` (an assistant: per cent of our test passages handled wholly right, or null) and `retired` (no longer offered, still usable) |
 | `POST /api/models/{id}?once=1` | `{}`, starts the download. 403 `offline` when the network is off and `once` is not 1 |
