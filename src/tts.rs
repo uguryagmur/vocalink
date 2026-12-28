@@ -6,6 +6,8 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
     fs,
+    io::Write as _,
+    path::PathBuf,
     process::Command,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -50,17 +52,61 @@ pub fn voices(lang: &str) -> Result<Vec<Voice>> {
     Ok(names.into_iter().map(|name| Voice { name }).collect())
 }
 
+/// Where one passage is turned into sound. Her sentence is in there, so only
+/// she may read it, and it is removed however the job ends.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch> {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "vocalink-{}-{}-{}",
+            std::process::id(),
+            now_ms(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir)?;
+        Ok(Scratch(dir))
+    }
+
+    /// A new file in the folder, also private: the speech program writes into it.
+    fn file(&self, name: &str, contents: &[u8]) -> Result<PathBuf> {
+        let path = self.0.join(name);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&path)?.write_all(contents)?;
+        Ok(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs the speech program and returns the sound it wrote to `output`.
+fn record(mut cmd: Command, output: &std::path::Path) -> Result<Vec<u8>> {
+    let status = cmd.output().context("the speech program is missing")?;
+    if !status.status.success() {
+        bail!(
+            "reading aloud failed: {}",
+            String::from_utf8_lossy(&status.stderr).trim()
+        );
+    }
+    Ok(fs::read(output)?)
+}
+
 pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<Vec<u8>> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
     let lang = if lang == "tr" { "tr" } else { "en" };
-    let base = std::env::temp_dir().join(format!(
-        "vocalink-{}-{}-{}",
-        std::process::id(),
-        now_ms(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let (input, output) = (base.with_extension("txt"), base.with_extension("wav"));
-    fs::write(&input, text)?;
+    let scratch = Scratch::new()?;
+    let input = scratch.file("say.txt", text.as_bytes())?;
+    let output = scratch.file("say.wav", b"")?;
     let rate = rate.clamp(0.5, 2.0);
 
     let mut cmd;
@@ -94,23 +140,34 @@ pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<V
             .arg("-f")
             .arg(&input);
     }
-    let result = (|| {
-        let status = cmd.output().context("the speech program is missing")?;
-        if !status.status.success() {
-            bail!(
-                "reading aloud failed: {}",
-                String::from_utf8_lossy(&status.stderr).trim()
-            );
-        }
-        Ok(fs::read(&output)?)
-    })();
-    let _ = fs::remove_file(input);
-    let _ = fs::remove_file(output);
-    result
+    record(cmd, &output)
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn her_sentence_is_private_and_never_left_behind() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        for program in ["/bin/false", "/no/such/program", "/bin/true"] {
+            let scratch = super::Scratch::new().unwrap();
+            let folder = scratch.0.clone();
+            let input = scratch.file("say.txt", b"The secret chapter.").unwrap();
+            let output = scratch.file("say.wav", b"").unwrap();
+            assert_eq!(
+                (mode(&folder), mode(&input), mode(&output)),
+                (0o700, 0o600, 0o600)
+            );
+            let result = {
+                let _scratch = scratch;
+                super::record(std::process::Command::new(program), &output)
+            };
+            assert_eq!(result.is_ok(), program == "/bin/true", "{program}");
+            assert!(!folder.exists(), "{program}");
+        }
+    }
+
     #[test]
     fn parses_say_voice_lines() {
         assert_eq!(

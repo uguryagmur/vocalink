@@ -2,11 +2,13 @@
 //! The words of the story are never written by a model: rules do the editing,
 //! and a small model is only asked whether a doubtful phrase was meant.
 //!
-//! A phrase is applied by the rules alone when it can hardly be anything else
-//! ("open parenthesis", "question mark"). It is doubtful when it is also an
-//! ordinary word ("period", "comma", "dash") or the words around it suggest
-//! prose ("a new line of work"). Without a model, the doubtful phrase counts as
-//! a command unless the words around it look like prose.
+//! A word is removed only on strong evidence that it was a command: a literal
+//! "period" left in the text is seen and fixed, a story word that vanishes is
+//! not. The evidence is the speech model's punctuation around the phrase (a
+//! pause), or the other half of a pair ("open parenthesis ... close
+//! parenthesis"). A phrase that is also an ordinary word ("period", "comma",
+//! "nokta") needs a pause on both sides. Everything else is doubtful: the model
+//! is asked, and without one the words stay.
 
 /// A phrase that could be a command or part of the story.
 pub struct Doubt<'a> {
@@ -194,6 +196,9 @@ const PUNCT: &[char] = &[',', '.', ';', ':', '!', '?', '…'];
 const DOUBLE_QUOTES: &[char] = &['"', '“', '”', '„', '«', '»'];
 
 struct Token<'a> {
+    /// What stood before this word in the text: spaces, line breaks, or "-"
+    /// for a part cut out of a word written with hyphens.
+    gap: &'a str,
     lead: &'a str,
     core: &'a str,
     trail: &'a str,
@@ -229,40 +234,76 @@ fn capitalise(word: &str, tr: bool) -> String {
     out
 }
 
+/// Whether a word written with hyphens holds a spoken command: the whole of it
+/// ("semi-colon", "new-line") or "hyphen" or "dash" in the middle of it
+/// ("well-hyphen-known"). Real compounds ("brand-new", "full-time") stay whole.
+fn spoken(parts: &[&str], tr: bool) -> bool {
+    let keys: Vec<String> = parts
+        .iter()
+        .map(|p| lower(p.trim_matches(|c: char| !c.is_alphanumeric()), tr))
+        .collect();
+    let joined = keys.join(" ");
+    let table = if tr { TR } else { EN };
+    keys.len() > 1
+        && keys.iter().all(|k| !k.is_empty())
+        && (table.iter().any(|c| c.0 == joined)
+            || keys[1..keys.len() - 1]
+                .iter()
+                .any(|k| matches!(k.as_str(), "hyphen" | "dash")))
+}
+
 fn tokens(text: &str, tr: bool) -> Vec<Token<'_>> {
-    let mut out = Vec::new();
+    let mut out: Vec<Token<'_>> = Vec::new();
+    let mut last_end = 0;
     for chunk in text.split_whitespace() {
         let at = chunk.as_ptr() as usize - text.as_ptr() as usize;
-        // "well-hyphen-known" and "semi-colon" are spoken commands too.
+        let gap = &text[last_end..at];
+        last_end = at + chunk.len();
         let parts: Vec<&str> = chunk.split('-').collect();
-        let spoken_hyphens = parts.len() > 1
-            && parts.iter().any(|p| {
-                let p = lower(p.trim_matches(|c: char| !c.is_alphanumeric()), tr);
-                matches!(p.as_str(), "hyphen" | "dash" | "semi" | "new" | "full")
-            });
+        let split = spoken(&parts, tr);
         let mut offset = at;
-        for part in if spoken_hyphens { parts } else { vec![chunk] } {
+        for (n, part) in if split { parts } else { vec![chunk] }
+            .into_iter()
+            .enumerate()
+        {
             let from = part.find(char::is_alphanumeric).unwrap_or(part.len());
             let to = part
                 .char_indices()
                 .rev()
                 .find(|(_, c)| c.is_alphanumeric())
                 .map_or(from, |(i, c)| i + c.len_utf8());
-            if !part.is_empty() {
-                out.push(Token {
-                    lead: &part[..from],
-                    core: &part[from..to],
-                    trail: &part[to..],
-                    key: lower(&part[from..to], tr),
-                    start: offset + from,
-                    end: offset + to,
-                    hyphenated: spoken_hyphens,
-                });
-            }
+            out.push(Token {
+                gap: if n == 0 { gap } else { "-" },
+                lead: &part[..from],
+                core: &part[from..to],
+                trail: &part[to..],
+                key: lower(&part[from..to], tr),
+                start: offset + from,
+                end: offset + to,
+                hyphenated: split,
+            });
             offset += part.len() + 1;
         }
     }
     out
+}
+
+/// The line and paragraph breaks in a stretch of white space.
+fn breaks(gap: &str) -> impl Iterator<Item = char> + '_ {
+    gap.chars().filter(|&c| c == '\n' || c == '\u{2029}')
+}
+
+/// Whether the speech model marked a pause after this word.
+fn paused(t: &Token) -> bool {
+    t.trail.contains(PUNCT) || t.core.is_empty() && t.lead.contains(PUNCT)
+}
+
+/// "p.m", "U.S", "e.g": the period after these belongs to the word.
+fn abbreviation(core: &str) -> bool {
+    core.contains('.')
+        && core.split('.').all(|part| {
+            (1..=2).contains(&part.chars().count()) && part.chars().all(char::is_alphabetic)
+        })
 }
 
 /// Whether the words of `phrase` start at `tokens[i]`; returns how many.
@@ -280,7 +321,7 @@ fn matches_at(tokens: &[Token], i: usize, phrase: &str) -> Option<usize> {
             let gap_ok = before.trail.is_empty()
                 || before.trail == ","
                 || (before.trail == "." && word == "dot");
-            if !gap_ok || !t.lead.is_empty() {
+            if !gap_ok || !t.lead.is_empty() || breaks(t.gap).next().is_some() {
                 return None;
             }
         }
@@ -357,6 +398,7 @@ fn verdict(
     applied: &[bool],
     n: usize,
     tr: bool,
+    quote_open: bool,
 ) -> (bool, bool) {
     let f = &found[n];
     let (first, next) = (f.at, f.at + f.len);
@@ -365,15 +407,21 @@ fn verdict(
     if compound || f.len == tokens.len() && !(f.ordinary && matches!(f.kind, Kind::Open { .. })) {
         return (true, false);
     }
+    // Whether the token at `j` belongs to a command that is applied.
+    let command = |j: usize| {
+        found[..n]
+            .iter()
+            .zip(applied)
+            .any(|(c, &yes)| yes && (c.at..c.at + c.len).contains(&j))
+    };
     // The word before, unless it belongs to a command or a pause parts them.
     let previous = |back: usize| {
         let j = first.checked_sub(back)?;
-        let parted = tokens[j..first].iter().any(|t| !t.trail.is_empty());
-        let command = found[..n]
-            .iter()
-            .zip(applied)
-            .any(|(c, &yes)| yes && (c.at..c.at + c.len).contains(&j));
-        (!parted && !command).then(|| tokens[j].key.as_str())
+        let parted = tokens[j..first].iter().any(paused)
+            || tokens[j + 1..=first]
+                .iter()
+                .any(|t| breaks(t.gap).next().is_some());
+        (!parted && !command(j)).then(|| tokens[j].key.as_str())
     };
     let determiners = if tr { DETERMINERS_TR } else { DETERMINERS_EN };
     let determined = |back| previous(back).is_some_and(|w| determiners.contains(&w));
@@ -381,8 +429,16 @@ fn verdict(
         !tr && tokens[next - 1].trail.is_empty() && tokens.get(next).is_some_and(|t| t.key == "of");
     let mut prose = determined(1) || followed_by_of;
     match f.kind {
-        // "the Victorian period", "a long pause and a period".
-        Kind::Mark('.') => prose |= !tr && determined(2),
+        // "the Victorian period", "a huge question mark".
+        Kind::Mark('.' | '?' | '!') => prose |= !tr && determined(2),
+        // "a brand new line". "the book new line Outside" starts a sentence.
+        Kind::Break(_) => {
+            let new_sentence = tokens[next - 1].trail.is_empty()
+                && tokens
+                    .get(next)
+                    .is_some_and(|t| t.core.starts_with(char::is_uppercase));
+            prose |= !tr && !new_sentence && determined(2);
+        }
         Kind::Open { begin: true, .. } => {
             prose |= previous(1).is_some_and(|w| !tr && BEFORE_VERB.contains(&w));
         }
@@ -408,31 +464,65 @@ fn verdict(
         return (false, false);
     }
     if f.misheard {
-        let at_end = next == tokens.len() || !tokens[next - 1].trail.is_empty();
+        let at_end = next == tokens.len() || paused(&tokens[next - 1]);
         return (at_end, !at_end);
     }
-    // "yeni satır eklemeye": a break in the middle of running words. Without a
-    // model it counts only if the speech model started a new sentence after it.
-    // "new paragraph" is hardly ever part of a story, so without a model it
-    // counts anyway; a model may still refuse it.
-    let running = matches!(f.kind, Kind::Break(_))
-        && previous(1).is_some()
-        && tokens[next - 1].trail.is_empty()
-        && tokens
-            .get(next)
-            .is_some_and(|t| t.core.starts_with(char::is_lowercase));
-    // An ordinary word is not asked about when it looks said as a command: the
-    // passage or a pause ends there, or a sure command follows. Models often
-    // said "no" to such a "period" in real speech model output.
-    let set_off = next == tokens.len()
-        || !tokens[next - 1].trail.is_empty()
+    // Where the speech model marked a pause. The start and the end of the
+    // passage are pauses too.
+    let new_line_at = |i: usize| {
+        tokens
+            .get(i)
+            .is_some_and(|t| breaks(t.gap).next().is_some())
+    };
+    let stop_before =
+        first > 0 && (paused(&tokens[first - 1]) || new_line_at(first) || command(first - 1));
+    let pause_before = first == 0 || stop_before;
+    let pause_after = next == tokens.len()
+        || paused(&tokens[next - 1])
+        || new_line_at(next)
         || found
             .get(n + 1)
             .is_some_and(|c| c.at == next && !c.ordinary);
-    (
-        !prose && (!running || f.kind == PARA),
-        prose || running || f.ordinary && !set_off,
-    )
+    let paired_later = |close: Kind| {
+        found[n + 1..]
+            .iter()
+            .any(|c| c.kind == close && c.at > next)
+    };
+    let paired_earlier = |open: &dyn Fn(Kind) -> bool| {
+        found[..n]
+            .iter()
+            .zip(applied)
+            .any(|(c, &yes)| yes && open(c.kind))
+    };
+    let evidence = match f.kind {
+        // "begin quote" and "tırnak aç" are hardly ever part of a story.
+        Kind::Open { single, .. } => {
+            tr || tokens[first].key == "begin"
+                || paired_later(Kind::Close { single })
+                || pause_before && pause_after
+        }
+        Kind::OpenBracket(c) => {
+            let close = if c == '(' { ')' } else { ']' };
+            paired_later(Kind::CloseBracket(close)) || pause_before && pause_after
+        }
+        // A quotation left open by an earlier passage is half the evidence.
+        Kind::Close { single } => {
+            paired_earlier(&|k| matches!(k, Kind::Open { single: s, .. } if s == single))
+                || quote_open && !single && (stop_before || pause_after)
+                || pause_before && pause_after
+        }
+        Kind::CloseBracket(c) => {
+            let open = if c == ')' { '(' } else { '[' };
+            paired_earlier(&|k| k == Kind::OpenBracket(open)) || pause_before && pause_after
+        }
+        // "Newline characters broke the file": words that run on are prose. A
+        // capital after it shows that the speech model began a new sentence.
+        Kind::Break(_) => pause_after || tokens[next].core.starts_with(char::is_uppercase),
+        Kind::Mark(_) | Kind::Dash | Kind::Hyphen if f.ordinary => pause_before && pause_after,
+        Kind::Mark(_) | Kind::Dash | Kind::Hyphen => pause_after,
+    };
+    let sure = evidence && !prose;
+    (sure, !sure)
 }
 
 struct Writer {
@@ -445,6 +535,10 @@ struct Writer {
     capital: Option<bool>,
     /// For each open quotation, whether it began a sentence of its own.
     quotes: Vec<bool>,
+    /// The last thing written was a command.
+    after_command: bool,
+    /// The last word written ends with the period of an abbreviation.
+    abbreviated: bool,
 }
 
 impl Writer {
@@ -460,26 +554,41 @@ impl Writer {
     }
 
     fn space(&mut self) {
-        let joined = self.glue
-            || self.out.is_empty()
-            || self
-                .out
-                .ends_with(['\n', '\u{2029}', '(', '[', '“', '‘', '—', '-']);
-        if !joined {
+        if !self.joined() {
             self.out.push(' ');
         }
         self.glue = false;
     }
 
+    /// Whether the next thing is written right against what is there.
+    fn joined(&self) -> bool {
+        self.glue || self.out.is_empty() || self.out.ends_with(['\n', '\u{2029}'])
+    }
+
+    /// Line breaks that were already in the text.
+    fn breaks(&mut self, gap: &str) {
+        if breaks(gap).next().is_some() {
+            self.flush();
+            self.out.extend(breaks(gap));
+            self.glue = true;
+        }
+    }
+
     fn word(&mut self, t: &Token, lead: &str, trail: &str, tr: bool) {
         self.flush();
-        if !t.core.is_empty() || !lead.is_empty() {
-            // Closing punctuation standing alone stays with the word before it.
-            let closing = t.core.is_empty() && lead.starts_with(PUNCT);
-            if !closing {
-                self.space();
+        self.breaks(t.gap);
+        // Closing punctuation standing alone stays with a command before it.
+        let closing = self.after_command && t.core.is_empty() && lead.starts_with(PUNCT);
+        if !closing && !self.joined() {
+            // The author's own spacing, or the hyphen of a compound.
+            if t.gap.is_empty() || self.after_command && t.gap == "-" {
+                self.out.push(' ');
+            } else {
+                self.out.push_str(t.gap);
             }
         }
+        self.glue = false;
+        self.after_command = false;
         self.out.push_str(lead);
         let small = if tr { SMALL_TR } else { SMALL_EN };
         match self.capital {
@@ -490,12 +599,22 @@ impl Writer {
         if !t.core.is_empty() {
             self.capital = None;
         }
-        self.pending.push_str(trail);
+        self.abbreviated = false;
+        match trail.strip_prefix('.') {
+            Some(rest) if !rest.starts_with('.') && abbreviation(t.core) => {
+                self.out.push('.');
+                self.abbreviated = true;
+                self.pending.push_str(rest);
+            }
+            _ => self.pending.push_str(trail),
+        }
     }
 
     /// `trail` is what the speech model wrote after the command; `more` says
     /// whether words follow it.
     fn command(&mut self, kind: Kind, trail: &str, more: bool) {
+        let abbreviated = std::mem::take(&mut self.abbreviated);
+        self.after_command = true;
         match kind {
             Kind::Open { single, begin } => {
                 if begin {
@@ -554,7 +673,10 @@ impl Writer {
             }
             Kind::Mark(c) => {
                 self.flush_without(PUNCT);
-                self.out.push(c);
+                // "5 p.m. period" needs no second one.
+                if !(abbreviated && c == '.') {
+                    self.out.push(c);
+                }
                 self.glue = false;
                 self.capital = match c {
                     '.' | '?' | '!' => Some(true),
@@ -619,7 +741,7 @@ pub fn apply(
     let found = find(&tokens, tr, quote_open);
     let mut applied = Vec::with_capacity(found.len());
     for (n, f) in found.iter().enumerate() {
-        let (default, doubtful) = verdict(&tokens, &found, &applied, n, tr);
+        let (default, doubtful) = verdict(&tokens, &found, &applied, n, tr, quote_open);
         let yes = if doubtful {
             let (start, end) = (tokens[f.at].start, tokens[f.at + f.len - 1].end);
             judge(&Doubt {
@@ -642,6 +764,8 @@ pub fn apply(
         glue: false,
         capital: None,
         quotes: Vec::new(),
+        after_command: false,
+        abbreviated: false,
     };
     let mut commands = found
         .iter()
@@ -661,6 +785,7 @@ pub fn apply(
                 w.pending.retain(|c| !DOUBLE_QUOTES.contains(&c));
                 trail.retain(|c| !DOUBLE_QUOTES.contains(&c));
             }
+            w.breaks(first.gap);
             let lead = first.lead.trim_matches(DOUBLE_QUOTES);
             if !lead.is_empty() {
                 w.flush();
@@ -690,6 +815,8 @@ pub fn apply(
         i += 1;
     }
     w.flush();
+    let end = tokens.last().map_or(0, |t| t.end + t.trail.len());
+    w.out.extend(breaks(&text[end..]));
     Outcome::Text(curl(w.out))
 }
 
@@ -840,20 +967,18 @@ mod tests {
                 ),
                 ("Stop exclamation point.", "Stop!"),
                 (
-                    "There was only one thing left colon the letter. Period.",
+                    "There was only one thing left, colon, the letter. Period.",
                     "There was only one thing left: the letter.",
                 ),
                 (
-                    "He waited semicolon. She did not come period",
+                    "He waited semicolon. She did not come, period",
                     "He waited; she did not come.",
                 ),
                 (
-                    "I wanted to tell him Dash, but I could not period.",
+                    "I wanted to tell him, Dash, but I could not, period.",
                     "I wanted to tell him—but I could not.",
                 ),
                 ("A well-hyphen-known painter.", "A well-known painter."),
-                ("A well hyphen known painter.", "A well-known painter."),
-                ("Well hyphen known.", "Well-known."),
                 (
                     "I thought you loved me dot dot dot",
                     "I thought you loved me…",
@@ -863,7 +988,7 @@ mod tests {
                     "I thought you loved me…",
                 ),
                 (
-                    "I thought you loved me ellipsis.",
+                    "I thought you loved me, ellipsis.",
                     "I thought you loved me…",
                 ),
                 (
@@ -876,7 +1001,7 @@ mod tests {
                     "The house was empty.\nHe sat down.",
                 ),
                 (
-                    "The end of summer period new paragraph autumn came early period.",
+                    "The end of summer, period, new paragraph, autumn came early, period.",
                     "The end of summer.\u{2029}Autumn came early.",
                 ),
                 ("New paragraph.", "\u{2029}"),
@@ -885,7 +1010,7 @@ mod tests {
                 ("Period.", "."),
                 ("Full stop.", "."),
                 ("Question mark.", "?"),
-                ("comma and then", ", and then"),
+                ("comma, and then", ", and then"),
             ],
         );
     }
@@ -920,14 +1045,22 @@ mod tests {
     }
 
     #[test]
-    fn a_new_paragraph_needs_no_pause() {
+    fn a_new_paragraph_needs_a_pause_or_a_new_sentence() {
         check(
             "en",
             false,
             &[
                 (
-                    "the night was long new paragraph the morning came",
+                    "the night was long, new paragraph, the morning came",
                     "the night was long\u{2029}The morning came",
+                ),
+                (
+                    "I closed the book new line Outside it was dark.",
+                    "I closed the book\nOutside it was dark.",
+                ),
+                (
+                    "the night was long new paragraph the morning came",
+                    "the night was long new paragraph the morning came",
                 ),
                 ("Start a new paragraph here.", "Start a new paragraph here."),
             ],
@@ -963,17 +1096,17 @@ mod tests {
                     "“Bu bir kabustu.”",
                 ),
                 (
-                    "Yağmur durunca virgül dışarı çıktık nokta",
+                    "Yağmur durunca, virgül, dışarı çıktık, nokta.",
                     "Yağmur durunca, dışarı çıktık.",
                 ),
                 ("Nereye gidiyorsun? Soru işareti.", "Nereye gidiyorsun?"),
                 ("Evimden çık ünlem işareti", "Evimden çık!"),
                 (
-                    "Geriye tek bir şey kalmıştı iki nokta mektup nokta.",
+                    "Geriye tek bir şey kalmıştı, iki nokta, mektup, nokta.",
                     "Geriye tek bir şey kalmıştı: mektup.",
                 ),
                 (
-                    "Bekledi noktalı virgül o gelmedi nokta",
+                    "Bekledi noktalı virgül. O gelmedi, nokta.",
                     "Bekledi; o gelmedi.",
                 ),
                 (
@@ -985,11 +1118,11 @@ mod tests {
                     "(yalan söylüyordu)",
                 ),
                 (
-                    "Ev boştu nokta yeni satır oturdu nokta.",
+                    "Ev boştu, nokta. Yeni satır. Oturdu, nokta.",
                     "Ev boştu.\nOturdu.",
                 ),
                 (
-                    "Yaz bitti nokta yeni paragraf ilkbahar nokta",
+                    "Yaz bitti, nokta, yeni paragraf, ilkbahar, nokta.",
                     "Yaz bitti.\u{2029}İlkbahar.",
                 ),
                 ("Virgül.", ","),
@@ -1028,9 +1161,9 @@ mod tests {
     fn the_model_cannot_undo_a_command_that_is_set_off() {
         for (said, want) in [
             ("He sat down. Period.", "He sat down."),
-            ("we went outside period", "we went outside."),
+            ("we went outside, period.", "we went outside."),
             (
-                "summer period new paragraph autumn",
+                "summer, period, new paragraph, autumn",
                 "summer.\u{2029}Autumn",
             ),
             ("A well-hyphen-known painter.", "A well-known painter."),
@@ -1048,8 +1181,84 @@ mod tests {
         assert_eq!(no, Outcome::Text("we went comma out".into()));
     }
 
-    /// No word that is not part of a command is ever lost, changed or moved,
-    /// whatever surrounds it and whatever the model answers.
+    #[test]
+    fn an_unclear_phrase_is_put_to_the_model() {
+        for said in [
+            "we went outside period",
+            "Her contract includes a long probation period.",
+            "Over time, comma by comma, she learned.",
+            "The store will open parentheses.",
+            "Yeni paragraf yazmaya başladım.",
+        ] {
+            let lang = if said.starts_with("Yeni") { "tr" } else { "en" };
+            let mut asked = 0;
+            apply(said, lang, false, &mut |_| {
+                asked += 1;
+                None
+            });
+            assert!(asked > 0, "not asked: {said}");
+        }
+    }
+
+    /// Story sentences with command words in them; a review found many altered.
+    const PROSE_EN: &[&str] = &[
+        // Real compounds keep their hyphens.
+        "It was a brand-new, new-found, full-time job.",
+        "She met a dash-cam salesman at the semi-final.",
+        "A well hyphen known painter.",
+        // Ordinary words that are also commands.
+        "Her contract includes a long probation period.",
+        "After a brief grace period, she left.",
+        "They reached the ascending colon.",
+        "Over time, comma by comma, she learned.",
+        "Colon cancer took my mother.",
+        "Victorian period dramas bore me.",
+        "He is still a big question mark.",
+        "We bought a brand new line.",
+        // Phrases that are rarely anything but commands, in running words.
+        "Open quotes are a sign of sloppiness.",
+        "You can close quotes early on Friday.",
+        "The store will open parentheses.",
+        "Newline characters broke the file.",
+        // Spacing and abbreviations.
+        "Well - that is it.",
+        "I waited — for hours — and left.",
+        "It's 3.5 miles — maybe more...",
+        "“Already curled,” she said.",
+        "Wait . Really ?",
+        "Two  spaces ( and brackets ) stay.",
+        // Line breaks that were already there.
+        "First paragraph.\n\nSecond one.\u{2029}Third.\n",
+    ];
+    const PROSE_TR: &[&str] = &[
+        "Geldiğimiz nokta, bir felaketti.",
+        "Elbisesinde kırmızı nokta.",
+        "En zayıf nokta burasıydı.",
+        "Elimde iki nokta kaldı.",
+        "Yeni paragraf yazmaya başladım.",
+        "Yüzü soru işareti gibiydi.",
+        "Işık - İzmir'de - söndü.",
+    ];
+
+    fn text_of(outcome: Outcome) -> String {
+        match outcome {
+            Outcome::Text(t) => t,
+            Outcome::Undo => "<undo>".into(),
+        }
+    }
+
+    #[test]
+    fn text_without_commands_is_untouched() {
+        for (lang, prose) in [("en", PROSE_EN), ("tr", PROSE_TR)] {
+            for said in prose {
+                assert_eq!(run(said, lang, false), *said);
+            }
+        }
+        assert_eq!(run("", "en", false), "");
+    }
+
+    /// Stories of several such sentences, with commands dictated between them,
+    /// whether or not a model is there to say "no".
     #[test]
     fn the_authors_words_survive() {
         let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -1059,81 +1268,57 @@ mod tests {
             seed ^= seed << 17;
             (seed % n as u64) as usize
         };
-        // None of these words is part of any command.
-        let en = [
-            "Anna",
-            "nightmare",
-            "was",
-            "the",
-            "A",
-            "of",
-            "to",
-            "we",
-            "I",
-            "don't",
-            "well-known",
-            "1984",
-            "scratch",
-            "that",
-        ];
-        let tr = ["Ayşe", "kabus", "bir", "Işık", "İzmir", "o", "son", "bunu"];
-        let marks = ["", "", "", ",", ".", "?", "!", "\"", "…"];
-        for round in 0..20_000 {
+        for round in 0..5_000 {
             let lang = if round % 2 == 0 { "en" } else { "tr" };
-            let is_tr = lang == "tr";
-            let (table, words): (_, &[&str]) = if is_tr { (TR, &tr) } else { (EN, &en) };
-            let vocabulary: Vec<&str> = table
-                .iter()
-                .flat_map(|c| c.0.split(' '))
-                .chain(["quote"])
-                .collect();
-            let (mut said, mut kept) = (Vec::new(), Vec::new());
-            for _ in 0..next(9) {
-                if next(3) == 0 {
-                    let command = table[next(table.len())].0;
-                    said.push(format!("{command}{}", marks[next(marks.len())]));
-                } else {
-                    let word = words[next(words.len())];
-                    let quote = if next(12) == 0 { "\"" } else { "" };
-                    said.push(format!("{quote}{word}{}", marks[next(marks.len())]));
-                    kept.push(lower(word, is_tr));
+            let (prose, command, mark): (_, &str, &str) = if lang == "tr" {
+                (PROSE_TR, "Yeni satır.", "\n")
+            } else {
+                (PROSE_EN, "New paragraph.", "\u{2029}")
+            };
+            let (mut said, mut want) = (String::new(), String::new());
+            for _ in 0..1 + next(5) {
+                let mut sentence = prose[next(prose.len())];
+                // An opening and a closing command in one passage are a pair.
+                if sentence.starts_with("You can close") {
+                    sentence = prose[0];
+                }
+                if !said.is_empty() && !said.ends_with('\n') {
+                    said.push(' ');
+                    if !want.ends_with(['\n', '\u{2029}']) {
+                        want.push(' ');
+                    }
+                }
+                said.push_str(sentence);
+                want.push_str(sentence);
+                if next(3) == 0 && said.ends_with('.') {
+                    said.push(' ');
+                    said.push_str(command);
+                    want.push_str(mark);
                 }
             }
-            let said = said.join(" ");
-            let answers = next(3);
-            let out = apply(&said, lang, next(2) == 0, &mut |_| match answers {
-                0 => None,
-                1 => Some(true),
-                _ => Some(next(2) == 0),
-            });
-            let Outcome::Text(out) = out else {
-                assert!(kept.len() <= 2, "undo swallowed words: {said}");
-                continue;
-            };
-            // A spoken hyphen or dash joins two words into one, so both sides
-            // are compared in the parts between hyphens.
-            let parts = |text: &str| -> Vec<String> {
-                text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
-                    .map(|w| lower(w.trim_matches('\''), is_tr))
-                    .filter(|w| !w.is_empty() && !vocabulary.contains(&w.as_str()))
-                    .collect()
-            };
-            let (survived, expected) = (parts(&out), parts(&kept.join(" ")));
-            assert_eq!(survived, expected, "said: {said}\nout: {out}");
+            let model_says_no = next(2) == 0;
+            let out = apply(&said, lang, false, &mut |_| model_says_no.then_some(false));
+            assert_eq!(text_of(out), want, "said: {said:?}");
         }
     }
 
     #[test]
-    fn text_without_commands_is_untouched() {
-        for said in [
-            "It's 3.5 miles — maybe more...",
-            "“Already curled,” she said.",
-            "Wait . Really ?",
-            "",
-        ] {
-            let got = run(said, "en", false);
-            let squeeze = |s: &str| s.replace(' ', "");
-            assert_eq!(squeeze(&got), squeeze(said));
-        }
+    fn abbreviations_and_line_breaks_outlive_commands() {
+        check(
+            "en",
+            false,
+            &[
+                ("5 p.m. comma", "5 p.m.,"),
+                ("the U.S. comma, and", "the U.S., and"),
+                ("5 p.m. period", "5 p.m."),
+                ("one\ntwo. New line.", "one\ntwo.\n"),
+                (
+                    "It was brand-new.\nOpen parenthesis, so - close parenthesis",
+                    "It was brand-new.\n(so -)",
+                ),
+                ("We stopped, full-stop.", "We stopped."),
+                ("He waited, semi-colon, and left.", "He waited; and left."),
+            ],
+        );
     }
 }
