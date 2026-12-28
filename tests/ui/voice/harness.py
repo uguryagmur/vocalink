@@ -21,7 +21,7 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
   import { createReading } from "/js/voice/reading.js";
   import { createAssistant } from "/js/voice/assistant.js";
 
-  const log = window.log = { messages: [], asked: [], answers: [], events: [], shown: [], docs: [], network: [] };
+  const log = window.log = { messages: [], asked: [], answers: [], events: [], shown: [], docs: [], network: [], done: [] };
   const prefs = new Map(), listeners = {};
   const editor = new Editor(document.querySelector("#mount"));
   const app = window.app = {
@@ -100,6 +100,7 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
     saveAs: async () => log.docs.push("saveAs"),
     export: async () => log.docs.push("export"),
     flush: async () => {},
+    dealtWith: async (id, recordings) => void log.done.push(...recordings),
     setTitle: async (id, title) => (tabs.find((d) => d.id === id).title = title),
     async change(settings) {
       Object.assign(current().settings, settings);

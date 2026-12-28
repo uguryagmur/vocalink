@@ -170,7 +170,7 @@ story, and answers in about two seconds where it is recommended. Among big ones 
 within about two seconds, and a dense 30B cannot do that. Without a graphics chip
 offer nothing above 9B. A model nobody could try says so in its `note`.
 
-**Weight quantization.** Speech models: `Q8_0`. It equals F16 (within 0.02 points)
+**Weight quantization.** Speech models: `Q8_0` (Whisper large v3: `Q5_K_M`, for its size). It equals F16 (within 0.02 points)
 and the files are small anyway; `Q4_K_M` costs up to 0.6 points and is not faster.
 Assistant: `Q4_K_M` or, better, a quantization-aware (QAT) or `UD-Q4_K_XL` file.
 Below 4 bits instructions suffer. Q6 or Q8 only where memory is plentiful and our

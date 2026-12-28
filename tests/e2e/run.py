@@ -153,6 +153,13 @@ def test_new_paragraph(p):
     got = p.paragraphs()
     check("'new paragraph' starts one", len(got) == 2 and "long" in got[0] and "cold" in got[1].lower(), got)
     check("and is not written", "paragraph" not in " ".join(got).lower(), got)
+    # Stored words need their recordings only for the time the user has chosen.
+    folder = p.tmp / "data" / "audio" / p.pg.evaluate("app.docs.current.id")
+    kept = lambda: sorted(f.name for f in folder.glob("*.wav"))
+    end = time.time() + 10
+    while time.time() < end and not all(n.endswith(".done.wav") for n in kept()):
+        p.pg.wait_for_timeout(100)
+    check("the recordings are marked as dealt with", kept() and all(n.endswith(".done.wav") for n in kept()), kept())
 
 
 def test_comma(p):

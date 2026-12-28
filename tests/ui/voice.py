@@ -968,17 +968,21 @@ def test_passages_are_sent_as_cut(open_page):
     p = open_page()
     p.open()
     p.fake.hold.add("assistant")
-    p.fake.replies = ["Delete the “last", "Second passage."]
+    p.fake.replies = [{"text": "Delete the “last", "recording": 1}, {"text": "Second passage.", "recording": 2}]
     p.js("app.dictation.start()")
     # Stored by the server while the model still thinks about the first.
     p.wait(lambda: p.fake.held and len(p.fake.queries) >= 2, timeout=30)
     equal("an open quotation of the passage before is known", [q["quote"] for q in p.fake.queries[:2]], ["0", "1"])
     equal("nothing is written out of turn", p.texts(), [""])
+    p.js("editor.insertDictated('Typed meanwhile.')")
+    equal("and no recording of theirs is called done", p.js("log.done"), [])
+    p.js("editor.undoDictated()")
     p.js("app.dictation.stop()")
     p.fake.hold.clear()
     p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
     check("all written", p.js("app.dictation.finished()"))
     check("in the order spoken", p.texts()[0].startswith("Delete the “last Second passage."), p.texts())
+    equal("now both recordings are", p.js("log.done"), [1, 2])
     p.close()
 
 

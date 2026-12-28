@@ -469,7 +469,7 @@ fn processor_will_do() -> bool {
 }
 
 const OLD_PROCESSOR: &str =
-    "VocalInk needs a processor with AVX2 (most from 2014 on), and this computer's has none.";
+    "VocalInk needs a processor with AVX2 (from about 2013 or later), and this computer's has none.";
 
 /// Set when there is nowhere to print to: the program was started by a click.
 #[cfg(windows)]

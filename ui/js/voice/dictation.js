@@ -8,6 +8,9 @@ import { encodeWav, RATE } from "./wav.js";
 const SILENCE_MS = 900, MAX_MS = 25000, MIN_VOICE_MS = 120;
 // How long a passage waits to hear whether the one before opened a quotation.
 const QUOTE_MS = 3000;
+// So many recordings are under way at once: a browser opens six connections, and
+// saving what is typed must never wait for a slow model.
+const MOST = 3;
 
 export function createDictation(app) {
   let recording = null, starting = null, queue = Promise.resolve(), tickets = 0;
@@ -16,6 +19,7 @@ export function createDictation(app) {
   // ticket -> what was heard, of those written down but not yet in their document;
   // and the writing down of the passage cut last.
   const unwritten = new Map();
+  const flying = new Set();
   let heard = Promise.resolve();
   // What the user would not send, to be tried again.
   const unsent = [];
@@ -193,11 +197,19 @@ export function createDictation(app) {
   // by words that are still on their way there.
   function quoteOpen(docId, ticket) {
     let open = docId === app.docs.current?.id && app.editor.quoteOpen();
-    for (const [before, { doc, text }] of unwritten) {
+    // In the order they were spoken; a slow answer comes after a later one.
+    for (const [before, { doc, text }] of [...unwritten].sort(([a], [b]) => a - b)) {
       if (before < ticket && doc === docId && /[“”]/.test(text)) open = text.lastIndexOf("“") > text.lastIndexOf("”");
     }
     return open;
   }
+
+  // Typing goes on while a passage waits, so "stored" is not enough for the
+  // server to know that its words are: it is told. Not told, it keeps the
+  // recording longer, so a failure needs no message.
+  const dealtWith = (docId, recording) => {
+    if (recording) app.docs.dealtWith(docId, [recording]).catch(() => {});
+  };
 
   function missed(passage) {
     lost.push(passage.docId);
@@ -217,7 +229,11 @@ export function createDictation(app) {
     const turn = passage.engine === "local" ? Promise.race([heard, new Promise((go) => setTimeout(go, QUOTE_MS))]) : heard;
     const written = turn.then(async () => {
       const audio = await wav;
-      const reply = await transcribe(audio, passage);
+      while (flying.size >= MOST) await Promise.race(flying);
+      const answer = transcribe(audio, passage);
+      const landed = answer.catch(() => {}).then(() => flying.delete(landed));
+      flying.add(landed);
+      const reply = await answer;
       if (reply) unwritten.set(ticket, { doc: passage.docId, text: reply.text });
       return { audio, reply };
     });
@@ -238,6 +254,7 @@ export function createDictation(app) {
         }
         app.emit("dictation", { heard: reply.text });
         await app.assistant.handle({ ...passage, ...reply, ticket });
+        dealtWith(passage.docId, reply.recording);
       } catch (e) {
         missed(passage);
         // An HTTP status means the server got the audio and stored it first.
@@ -260,7 +277,10 @@ export function createDictation(app) {
     // the user would not send them. Words are left as they were heard.
     writer(docId, lang) {
       const passage = { ...settled(docId, lang, false), commands: 0, smart: "" };
-      return (wav) => transcribe(wav, passage);
+      return async (wav) => {
+        const reply = await transcribe(wav, passage);
+        return reply && { ...reply, written: () => dealtWith(docId, reply.recording) };
+      };
     },
     toggle: () => (recording ? stop() : start()),
     // Words of this document (of any without one) are still on their way.

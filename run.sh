@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs the prototype on this computer and opens it in the browser.
-# Documents and models stay in ./data; nothing is installed system-wide.
+# Builds VocalInk from this folder and opens it; nothing is installed system-wide.
+# Documents are kept in ~/VocalInk, or in ./data where they were kept there before.
 set -euo pipefail
 cd "$(dirname "$0")"
 if ! command -v cmake >/dev/null; then

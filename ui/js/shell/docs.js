@@ -98,6 +98,16 @@ export function createDocs(app) {
     app.message(`This document was also changed in another window. What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
   }
 
+  // These recordings of a document are dealt with. The server keeps the others
+  // longer, so it is told only when what came of them is stored.
+  async function dealtWith(id, recordings) {
+    const entry = open.get(id);
+    if (entry) await save(entry);
+    if (entry && entry.changes !== entry.saved && open.get(id) === entry) return false;
+    await app.api(`/api/docs/${id}/recordings`, { method: "POST", json: { done: recordings } });
+    return true;
+  }
+
   // What was typed is stored by the server. False, and said, when it is not.
   async function flush(id = current) {
     const entry = open.get(id);
@@ -498,7 +508,7 @@ export function createDocs(app) {
       return [...open.values()].every((x) => x.changes === x.saved);
     },
     failed: (id = current) => Boolean(open.get(id)?.failed),
-    changed, flush, create, show, close, move, openFile, upload, takePending, saveAs, setTitle, change, remove, quit, restore,
+    changed, flush, dealtWith, create, show, close, move, openFile, upload, takePending, saveAs, setTitle, change, remove, quit, restore,
     open: openDoc,
     save: saveFile,
     export: exportDoc,

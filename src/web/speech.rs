@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{anyhow, ensure};
 use axum::{
     body::Bytes,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::header,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -24,6 +24,7 @@ use std::sync::Arc;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/transcribe", post(transcribe))
+        .route("/api/docs/{id}/recordings", post(dealt_with))
         .route("/api/voices", get(voices))
         .route("/api/speak", post(speak))
 }
@@ -58,8 +59,11 @@ async fn transcribe(
 ) -> Reply<Json<Value>> {
     // Stored before anything else can fail, so the words are never lost.
     let wav = app.store.save_audio(&q.doc, &body)?;
-    // Marked only when its words are safe; until then it stays longer.
     let recording = wav.clone();
+    // The page names it when its words are safe; until then it stays longer.
+    let number = recording
+        .file_stem()
+        .and_then(|n| n.to_str()?.parse::<u64>().ok());
     let language = languages::get(&q.lang);
     if language.code != q.lang {
         return Err(anyhow!("this language is not known").into());
@@ -125,14 +129,12 @@ async fn transcribe(
         ));
     }
     if !commands {
-        app.store.answered(&q.doc, recording, &text);
-        return Ok(Json(
-            json!({ "text": text, "raw": text, "action": null, "warning": warning }),
-        ));
+        return Ok(Json(json!({
+            "text": text, "raw": text, "action": null, "warning": warning, "recording": number
+        })));
     }
     let raw = text.clone();
     let quote_open = q.quote == "1";
-    let store = app.clone();
     let reply = tokio::task::spawn_blocking(move || {
         let outcome = commands::apply(&text, &lang, quote_open, &mut |doubt| {
             let model = judge.as_ref()?;
@@ -154,12 +156,26 @@ async fn transcribe(
             Outcome::Text(text) => (text, None),
             Outcome::Undo => (String::new(), Some("undo")),
         };
-        json!({ "text": text, "raw": raw, "action": action, "warning": warning })
+        json!({ "text": text, "raw": raw, "action": action, "warning": warning, "recording": number })
     })
     .await?;
-    let words = reply["text"].as_str().unwrap_or_default();
-    store.store.answered(&q.doc, recording, words);
     Ok(Json(reply))
+}
+
+#[derive(Deserialize)]
+struct DealtWith {
+    done: Vec<u64>,
+}
+
+/// The page has written these recordings down, or done what they said, and the
+/// document is stored.
+async fn dealt_with(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Json(body): Json<DealtWith>,
+) -> Reply<Json<Value>> {
+    app.store.dealt_with(&id, &body.done)?;
+    Ok(Json(json!({})))
 }
 
 /// The passage written down by the user's service on the internet. Silence is

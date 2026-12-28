@@ -339,7 +339,7 @@ fn speech_service(server: &Server, text: &'static str) {
 /// The page may be closed before it has stored the words, and speech may come
 /// back as nothing: the recording then stays.
 #[test]
-fn a_recording_is_marked_only_once_its_words_are_stored() {
+fn a_recording_is_marked_only_when_the_page_has_dealt_with_it() {
     let Some(audio) = speech("Yesterday my sister walked to the market.") else {
         eprintln!("SKIPPED recordings of speech: espeak-ng is missing");
         return;
@@ -349,44 +349,60 @@ fn a_recording_is_marked_only_once_its_words_are_stored() {
     let id = doc["id"].as_str().unwrap().to_string();
     let dir = server.data().join("data/audio").join(&id);
     let marked = || {
-        std::fs::read_dir(&dir)
-            .unwrap()
-            .filter(|e| {
-                let name = e.as_ref().unwrap().file_name();
-                name.to_string_lossy().ends_with(".done.wav")
+        let files = std::fs::read_dir(&dir).unwrap();
+        let mut names: Vec<_> = files
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter_map(|n| {
+                n.strip_suffix(".done.wav")
+                    .map(|n| n.parse::<u64>().unwrap())
             })
-            .count()
+            .collect();
+        names.sort();
+        names
     };
-    let say = |doc: &Value| {
+    let say = || {
         let path = format!("/api/transcribe?doc={id}&engine=cloud&lang=en");
         let r = server.request("POST", &path, &audio);
-        assert_eq!(r.status, 200, "{} for {}", r.json(), doc["id"]);
-        r.json()["text"].as_str().unwrap().to_string()
+        assert_eq!(r.status, 200, "{}", r.json());
+        r.json()
     };
-    let put = |doc: &mut Value| {
-        let body = doc.to_string();
-        let r = server.request("PUT", &format!("/api/docs/{id}"), body.as_bytes());
-        assert_eq!(r.status, 200);
-        doc["rev"] = r.json()["rev"].clone();
+    let done = |id: &str, numbers: Value| {
+        let body = json!({ "done": numbers }).to_string();
+        let path = format!("/api/docs/{id}/recordings");
+        server.request("POST", &path, body.as_bytes()).status
     };
 
     speech_service(&server, "(inaudible)");
-    assert_eq!(say(&doc), "");
-    assert_eq!(marked(), 0, "speech nobody wrote down");
+    let unheard = say();
+    assert_eq!(unheard["text"], "");
+    assert_eq!(unheard["recording"], Value::Null, "nobody wrote it down");
 
     speech_service(&server, "To the market.");
-    assert_eq!(say(&doc), "To the market.");
-    assert_eq!(marked(), 0, "the page has not stored it");
-    doc["title"] = json!("Another name");
-    put(&mut doc);
-    assert_eq!(marked(), 0, "the text is still the old one");
-    // With dictation going on, the save of the passage before comes now.
-    doc["blocks"][1]["runs"][0]["text"] = json!("What was said before.");
-    put(&mut doc);
-    assert_eq!(marked(), 0, "a save made without these words");
+    let first = say()["recording"].as_u64().unwrap();
+    let second = say()["recording"].as_u64().unwrap();
+    // A save with the words of the first, and one long after the second's answer:
+    // the server does not guess which words it holds.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
     doc["blocks"][1]["runs"][0]["text"] = json!("To the market.");
-    put(&mut doc);
-    assert_eq!(marked(), 1);
+    let r = server.request(
+        "PUT",
+        &format!("/api/docs/{id}"),
+        doc.to_string().as_bytes(),
+    );
+    assert_eq!(r.status, 200);
+    assert_eq!(marked(), [0u64; 0]);
+
+    let other = new_doc(&server, "Other")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(done(&other, json!([first])), 200);
+    assert_eq!(marked(), [0u64; 0], "of another document");
+    assert_eq!(done(&id, json!([first, 1])), 200);
+    assert_eq!(marked(), [first]);
+    assert_eq!(done(&id, json!([first, second])), 200, "again does no harm");
+    assert_eq!(marked(), [first, second]);
+    assert_ne!(done("..", json!([first])), 200);
 }
 
 #[test]

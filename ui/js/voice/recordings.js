@@ -188,6 +188,7 @@ async function writeDown(app, file, stamps) {
       failures = 0;
       const words = reply.text.replace(/\s+/g, " ").trim();
       if (words) append(app, id, stamps ? `[${time(from)}] ${words}` : words);
+      reply.written();
     }
     app.message(`“${file.name}” is written down.`, { kind: "done" });
   } finally {
