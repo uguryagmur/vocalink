@@ -23,7 +23,6 @@ use serde_json::{json, Value};
 #[cfg(target_os = "linux")]
 use std::net::IpAddr;
 use std::{
-    io::Read as _,
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -56,7 +55,10 @@ const CODE_LIVES: Duration = Duration::from_secs(600);
 /// 128 random bits as text.
 pub fn secret() -> std::io::Result<String> {
     let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    #[cfg(not(windows))]
+    std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut bytes)?;
+    #[cfg(windows)]
+    crate::sandbox::random(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -256,7 +258,7 @@ async fn quit(State(app): Shared) -> Json<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write as _;
+    use std::io::{Read as _, Write as _};
 
     fn status(port: u16, line: &str, headers: &str) -> String {
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

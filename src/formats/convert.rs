@@ -52,6 +52,10 @@ fn available() -> Result<(), &'static str> {
         }
         return Err("this Mac has no textutil, which is needed for this kind of file");
     }
+    if cfg!(windows) {
+        // LibreOffice is there on many computers, but could not be kept offline.
+        return Err("not possible on Windows yet: save it as a Word file (.docx) first");
+    }
     match soffice() {
         Some(_) => Ok(()),
         None => Err("install LibreOffice to open and save this kind of file"),
