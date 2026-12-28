@@ -20,8 +20,12 @@ run() { # name, command...: its output and exit code go to a file
     "$@" >"$log" 2>&1
     echo $? $((SECONDS - start)) >"$log.code"
 }
+# As many next to each other as there are cores, and two that wait for the lock
+# of `heavy`: more only makes them slower, and the browser tests unreliable.
+most=$(($(getconf _NPROCESSORS_ONLN) + 2))
 side() { # like run, next to the others
     names+=("$1")
+    while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.5; done
     run "$@" &
 }
 first() { # like run, before the others, and in the way of nothing

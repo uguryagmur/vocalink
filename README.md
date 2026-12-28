@@ -200,7 +200,8 @@ Error rates per language are in the app. How the models were compared:
 - `~/VocalInk/audio`: every dictated recording (about 115 MB per hour of
   speech; safe to delete)
 - Mac: `~/Library/Application Support/VocalInk/models` holds the models,
-  `~/Library/Logs/VocalInk.log` says what went wrong. Linux: `~/VocalInk/models`
+  `~/Library/Logs/VocalInk.log` says what went wrong. Linux: the models
+  are in `~/.local/share/vocalink/models`
 
 Back up `~/VocalInk`.
 

@@ -327,7 +327,9 @@ def test_first_run(open_page):
     p.js("app.run('setup')")
     p.wait("Boolean(document.querySelector('dialog.setup[open]'))")
     p.button("Continue")
+    p.wait("Boolean(document.querySelector('.setup [data-step=\"2\"]'))")
     p.button("Continue")
+    p.wait("Boolean(document.querySelector('.setup [data-step=\"4\"]'))")
     check("with everything downloaded it goes straight on", "Try it" in p.dialog(), p.dialog())
     p.close()
 
@@ -607,7 +609,7 @@ def test_quit(open_page):
     p.js("() => void app.run('quit')")
     p.wait("Boolean(document.querySelector('dialog[open]'))")
     p.button("Delete")
-    p.wait("document.body.textContent.startsWith('VocalInk has stopped')")
+    p.wait("Boolean(document.querySelector('.stopped'))")
     equal("then quits", [first in p.listed(), second in p.listed()], [True, True])
     p.close()
 
@@ -622,6 +624,7 @@ def test_honest_messages(open_page):
     check("a cancelled Save does not say Saved", "Saved" not in p.toasts(), p.toasts())
     p.key("Control+w")
     p.button("Keep in VocalInk")
+    p.wait("document.querySelector('#toasts').textContent.includes('Closed the document')")
     p.js("() => document.querySelector('#toasts').replaceChildren()")
     p.js("async () => app.docs.open((await app.api('/api/docs'))[0].id)")
     p.key("Control+s", 300)

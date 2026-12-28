@@ -428,7 +428,9 @@ export function createDocs(app) {
       await app.api("/api/quit", { method: "POST" }).catch((e) => {
         if (e.code !== "gone") throw e;
       });
-      document.body.replaceChildren(h("p", { class: "stopped" }, "VocalInk has stopped. You can close this window."));
+      // Hidden, not removed: what still comes in is drawn into the page.
+      for (const el of document.body.children) el.hidden = true;
+      document.body.append(h("p", { class: "stopped" }, "VocalInk has stopped. You can close this window."));
       window.ipc?.postMessage("exit");
     } finally {
       quitting = false;

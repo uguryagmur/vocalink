@@ -169,7 +169,7 @@ def test_close_another_tab(open_page):
     p.button("Keep in VocalInk")
     asks(p, "Save “D”?")
     p.button("Keep in VocalInk")
-    p.wait("document.body.textContent.startsWith('VocalInk has stopped')")
+    p.wait("Boolean(document.querySelector('.stopped'))")
     equal("quit keeps them", server_text(p, d), "Before leaving.")
     p.close()
 

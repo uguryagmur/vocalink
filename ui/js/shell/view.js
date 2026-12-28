@@ -32,8 +32,6 @@ export function createView(app) {
     pending ||= requestAnimationFrame(() => {
       pending = 0;
       const page = $("#mount .vi-page");
-      // Gone once VocalInk has stopped.
-      if (!page) return;
       const selection = getSelection();
       let block = selection.anchorNode;
       while (block && block.parentNode !== page) block = block.parentNode;
