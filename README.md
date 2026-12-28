@@ -1,8 +1,8 @@
 <p align="center"><img src="assets/brand/logo.png" alt="VocalInk" width="240"></p>
 
-Talk to write, then have any sentence, paragraph or chapter read back to you. For
-authors, lawyers and everybody else who thinks faster than they type. Free and
-open source; the writing and listening happen on your own computer.
+Talk to write, then have any sentence, paragraph or chapter read back to you. For authors, lawyers
+and everybody else who thinks faster than they type. Free and open source; the writing and listening
+happen on your own computer.
 
 **Download: <https://uguryagmur.github.io/vocalink/>** (Mac with Apple Silicon,
 Windows 10 and 11, Linux x86_64)
@@ -12,7 +12,7 @@ Windows 10 and 11, Linux x86_64)
 - **Say what to change**: “Remove the last three sentences”, “Make these a
   numbered list”, “Draw the characters”. One Undo takes it back. Text and an
   instruction can come in one breath; in doubt the words are written and **Do it
-  instead** is offered. A rewrite is shown first, old words beside new.
+  instead** is offered. A rewrite is shown first, old words beside new (can be switched off).
 - **Commands of your own**: “When I say *my sign-off*, write …”.
 - **The keys and tools you know from Word**: lists, links, styles, find and replace.
 - **Your files**: Word, old Word, OpenDocument, RTF, Markdown, plain text and
@@ -31,19 +31,22 @@ whether you trust them. Only go on with a file from this project's releases.
 | **Windows** 10 or 11, 64-bit | `…-windows-x64-setup.exe` (no administrator needed), or `…-windows-x64.zip` to unpack and run `vocalink.exe` | “Windows protected your PC”: **More info**, then **Run anyway** |
 | **Linux** x86_64, glibc 2.35 or later | `.deb` (`sudo apt install ./FILE`), `.rpm` (`sudo dnf install ./FILE`), or `.tar.gz` and `./install.sh` (for you only) | the system may say the package is not from its store |
 
-Windows and Linux need a processor with AVX2 (about 2013 or later). On Linux,
-reading aloud needs `espeak-ng`, old Word and OpenDocument files need
-LibreOffice, and the app's own window needs WebKitGTK 4.1 (else it opens in your
-browser).
+Windows and Linux need a processor with AVX2 (from about 2013 or later). On Linux, reading aloud
+needs `espeak-ng`; old Word, OpenDocument, RTF and HTML files need LibreOffice; and the app's own
+window needs WebKitGTK 4.1 (else it opens in your browser) and, for the microphone, GStreamer's
+“good” plugins. If you refused the microphone on a Mac or Windows, allow it in the system's privacy
+settings, under Microphone.
 
-At the first start VocalInk asks for your language, looks at your computer and
-suggests a speech model and an assistant. Nothing is downloaded before you say
-so. Settings → Language and AI models shows all that suit, and deletes them again.
+At the first start VocalInk asks for your language, looks at your computer and suggests a speech
+model and an assistant. Nothing is downloaded before you say so. Settings → Language & models shows
+all that suit, and deletes them again.
 
 ### Build it yourself
 
-1. Mac: `xcode-select --install`. Everywhere: Rust from <https://rustup.rs> and `cmake`
-   (`mac/build-app.sh` brings its own).
+1. Everywhere: Rust from <https://rustup.rs>, `cmake`, a C++ compiler and libclang.
+   Mac: `xcode-select --install` (the script fetches `cmake`). Linux packages:
+   the WebKitGTK 4.1 and GTK 3 development files, and Python 3. Windows: Visual
+   Studio's C++ tools, Python 3 and Inno Setup 6.
 2. `git clone https://github.com/uguryagmur/vocalink.git && cd vocalink`
 3. Mac: `./mac/build-app.sh`. Linux: `./run.sh`, or `./linux/package.sh` for the
    packages. Windows: `windows\package.ps1` (PowerShell).
@@ -57,10 +60,11 @@ What the app does:
   connection, unless you allow a single one: it asks, and says who would see your
   IP address. That is huggingface.co when you download a model (nothing about your
   writing is sent). There is no telemetry and no update check.
-- **Cloud AI is optional**, with your own key: any service that speaks OpenAI's or
-  Anthropic's protocol, for dictation, for instructions, or both. What you say, and
-  for instructions the text around the cursor, then goes to that service. The key
-  is kept in a file only you can read and never shown again.
+- **Cloud AI is optional**, with your own key: for dictation a service that speaks
+  OpenAI's protocol, for instructions OpenAI's or Anthropic's. Dictation then sends
+  your recordings and your list of names; instructions send what you say, the text
+  to change and around the cursor, and the title. The key is kept in a file only
+  you can read and never shown again.
 - **The AI models cannot reach the internet.** Each runs in its own process that
   switches networking off for itself before it loads anything; the operating
   system then refuses any connection. Automated tests check this.
@@ -113,15 +117,14 @@ extensions for confidential work.
 | Make your own command | Settings → Voice: “When I say … write …” |
 | Draw a diagram | Say “draw the characters”, or choose **Insert a diagram**: character map, story flow, timeline, mind map. From a Word or text document you get a new Markdown document |
 | Hear it | The loudspeaker button; ⌘1 to ⌘5 for sentence, paragraph, chapter, from here, selection |
-| Write down a recording | Drop the sound file on the window (up to 2 hours or 1 GB). If you stop it, the document marks what is missing |
+| Write down a recording | Drop the sound file on the window (at most 2 hours and 1 GB). If you stop it, the document marks what is missing |
 | See today's words | Click the word count: today and the last two weeks |
 | Get names spelled right | Correct one and VocalInk offers to remember it (not every model uses names) |
 | Find any function | ⌘K (Ctrl+K), then type a few letters |
 | Go back | Earlier versions (one is kept every 10 minutes of writing) |
 
-Closing a tab with unsaved changes asks, and so does quitting. Logging out or
-quitting from the Mac's Dock does not wait, so the last second of typing can be
-missing.
+Closing a tab with unsaved changes asks, and so does quitting. Logging out or quitting from the
+Mac's Dock does not wait, so the last second of typing can be missing.
 
 ### Instructions
 
@@ -176,8 +179,8 @@ Read & Speak (Mac), or Settings → Time & language → Speech (Windows).
 ## Files
 
 **Save** writes to the file you opened. An untouched copy of the original stays in
-`VocalInk/originals`. If another program changed the file meanwhile, VocalInk
-asks. A document without a file is a draft; it can also simply stay in VocalInk.
+`VocalInk/originals`. If another program changed the file meanwhile, VocalInk asks. A document
+without a file is a draft; it can also simply stay in VocalInk.
 
 | Saved as | Bold, italic | Strike, sub/superscript, links | Lists | Underline, indent, line spacing |
 |---|---|---|---|---|
@@ -192,13 +195,12 @@ when something is left out.
 
 ### Word
 
-The screen shows paragraphs, headings, lists, links, fonts, sizes, indents and
-line spacing. The rest of your file (margins, page numbers, headers, footnotes,
-tables, pictures, comments) is not shown but is kept in the saved file.
-Paragraphs you did not touch are saved exactly as they were. Where you did change
-something, the words you left alone keep their formatting, and footnote marks,
-pictures, fields and comments stay in the file. If you delete all the text around
-a footnote or picture, the mark stays and saving tells you.
+The screen shows paragraphs, headings, lists, links, fonts, sizes, indents and line spacing. The
+rest of your file (margins, page numbers, headers, footnotes, tables, pictures, comments) is not
+shown but is kept in the saved file. Paragraphs you did not touch are saved exactly as they were.
+Where you did change something, the words you left alone keep their formatting, and footnote marks,
+pictures, fields and comments stay in the file. If you delete all the text around a footnote or
+picture, the mark stays and saving tells you.
 
 This was checked with test documents and thousands of random edits, not with
 Microsoft Word itself. Open the first few saved files in Word and look.
@@ -209,8 +211,11 @@ VocalInk suggests the best pair for your language and memory. In short:
 
 | Memory | Speech | Assistant |
 |---|---|---|
-| 8 GB | a light one (0.3 to 1 GB) | Gemma 4 E2B |
-| 16 to 128 GB | the best for the language (1 to 3 GB) | Gemma 4 E4B; larger ones as further choices |
+| 8 GB | a small one where the language has one (0.5 to 2.4 GB download) | Gemma 4 E2B |
+| 16 to 128 GB | the best for the language (0.5 to 2.4 GB) | Gemma 4 E4B; larger ones as further choices |
+
+On 8 GB Windows and Linux computers, Arabic, Hindi and Czech get dictation but
+no assistant: the two do not fit together.
 
 If a better assistant than yours is recommended for your computer, VocalInk tells
 you once. Under a model that is not open source, Settings says so and on what
@@ -226,27 +231,35 @@ terms it is free. Error rates per language are in the app. How the models were c
 | What went wrong | `~/Library/Logs/VocalInk.log` | `%LOCALAPPDATA%\VocalInk\VocalInk.log` | the terminal, if started from one |
 
 In the folder: `docs` (the documents), `versions`, `trash` (Delete only moves a
-document there), `originals` and `audio`. Back up the whole folder. Removing the
-app leaves your writing and the models.
+document there), `originals` and `audio`. Back up the whole folder. If you use
+cloud AI, it also holds your key, readable, in `secrets.json`.
+
+## Remove it
+
+**`VocalInk` in your home (user) folder is your writing**: keep or copy it first. Quit, then:
+
+- **Mac:** move VocalInk to the Trash; delete `~/Library/Application Support/VocalInk`,
+  `~/Library/Logs/VocalInk.log` and `~/VocalInk`.
+- **Windows:** uninstall it in Settings → Apps (zip: delete its folder); delete
+  `%LOCALAPPDATA%\VocalInk` and `VocalInk` in your user folder.
+- **Linux:** `sudo apt remove vocalink`, `sudo dnf remove vocalink` or
+  `~/.local/share/vocalink/uninstall.sh`; delete `~/.local/share/vocalink` and `~/VocalInk`.
 
 ## Limits
 
-- No phone or tablet version, and no Mac with an Intel processor.
-- Tables, pictures, footnotes, headers and page numbers in Word files are kept,
-  not edited.
-- Windows: the AI uses the processor, not the graphics chip, and .doc,
-  OpenDocument, RTF and web page files cannot be opened yet. Linux: processor
-  only too, and the reading voice sounds robotic.
+No phone or tablet version, and no Mac with an Intel processor. On Windows and Linux the AI uses
+the processor, not the graphics chip; on Linux the reading voice sounds robotic. For files, see
+[Files](#files).
 
 ## Development
 
-    ./run.sh       # builds and opens the editor in the browser (Linux or Mac)
+    ./run.sh       # builds and starts it (Mac: its own window; Linux: the browser)
     ./test.sh      # every check, see tests/README.md
 
 `AGENTS.md` has the rules and how to add a format, an action, a language or a
 model; `docs/architecture.md` how the parts talk to each other;
-`docs/releasing.md` how a release is made. The AI uses 70 % of the processor's
-cores, at most 8; `VOCALINK_THREADS` changes it.
+`docs/releasing.md` how a release is made. The AI uses one thread per fast core
+(70 % of the cores where all are alike), at most 8; `VOCALINK_THREADS` changes it.
 
 ## Licence
 

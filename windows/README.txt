@@ -20,12 +20,22 @@ It is kept in the folder VocalInk in your user folder. Downloaded speech models
 are in %LOCALAPPDATA%\VocalInk\models.
 
 REMOVE
-Settings, Apps, Installed apps, VocalInk, Uninstall. Your writing and the
-models stay until you delete them yourself.
+The folder VocalInk in your user folder is your writing. Keep it, or copy
+what you need, before you delete it. Quit VocalInk first.
+Installed: Settings, Apps, then "Installed apps" (Windows 11) or "Apps &
+features" (Windows 10), VocalInk, Uninstall.
+Zip file: delete the folder you unpacked.
+To remove your data too, delete these folders:
+    %LOCALAPPDATA%\VocalInk   downloaded models, window settings, log
+    VocalInk                  in your user folder: your writing and recordings
+(Type %LOCALAPPDATA% into the address bar of File Explorer to get there.)
+Files you saved elsewhere stay.
 
 GOOD TO KNOW
-- You need a 64-bit Intel or AMD processor with AVX2 (most from 2014 on). On an
-  older one VocalInk says so and does not start.
+- If you refused the microphone: Windows Settings, Privacy (& security),
+  Microphone, and allow desktop apps to use it.
+- You need a 64-bit Intel or AMD processor with AVX2 (from about 2013 or
+  later). On an older one VocalInk says so and does not start.
 - VocalInk needs Windows' own Edge WebView2, which Windows 10 and 11 normally
   have. Without it VocalInk opens in your web browser.
 - The parts that understand speech run without any access to the internet.
