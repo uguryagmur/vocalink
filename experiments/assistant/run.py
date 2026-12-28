@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Measures `decide` and `write` of vocalink-assistant.
 
-    run.py decide MODEL.gguf tuning.tsv ... [--save OUT.jsonl] [--every 3] [--margins SURE,MAYBE] [--show]
-    run.py show OUT.jsonl ... [--margins SURE,MAYBE] [--show] [--by kind|lang]
+    run.py decide MODEL.gguf tuning.tsv ... [--save OUT.jsonl] [--every 3] [--margins FIRST,MAYBE,SURE] [--show]
+    run.py show OUT.jsonl ... [--margins FIRST,MAYBE,SURE] [--show] [--by kind|lang]
     run.py sweep OUT.jsonl
     run.py compare A.jsonl B.jsonl
     run.py write MODEL.gguf write_cases.tsv
@@ -139,38 +139,6 @@ def score(expected, calls):
     return decision, bool(same_names), args
 
 
-class Helper:
-    def __init__(self, model, kv, program):
-        start = time.monotonic()
-        self.child = subprocess.Popen(
-            [program, model, "--kv", kv],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-        hello = json.loads(self.child.stdout.readline())
-        assert hello.get("ready"), hello
-        self.start = time.monotonic() - start
-
-    def ask(self, request):
-        start = time.monotonic()
-        self.child.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
-        self.child.stdin.flush()
-        reply = json.loads(self.child.stdout.readline())
-        assert "error" not in reply, reply
-        return reply, time.monotonic() - start
-
-    def peak_mb(self):
-        status = pathlib.Path(f"/proc/{self.child.pid}/status").read_text()
-        line = next(l for l in status.splitlines() if l.startswith("VmHWM:"))
-        return int(line.split()[1]) * 1024 // 1_000_000
-
-    def close(self):
-        self.child.stdin.close()
-        self.child.wait()
-
-
 def squeeze(text):
     return "".join(text.split())
 
@@ -183,8 +151,8 @@ def judge(case, parts, margins=None):
         calls = part.get("calls") or part.get("maybe") or []
         kind = "text" if not calls else "done" if "calls" in part else "offered"
         if margins and calls:
-            sure, maybe = margins
-            kind = "done" if part["lead"] > sure else "offered" if part["lead"] > maybe else "text"
+            _, maybe, sure = margins
+            kind = "done" if part["score"] > sure else "offered" if part["score"] > maybe else "text"
         end = at + len(squeeze(part.get("heard") or part.get("text") or ""))
         spans.append((at, end, kind, calls))
         at = end
@@ -345,16 +313,11 @@ def decide(args):
         request = {"op": "decide", "lang": case["lang"], "utterance": case["heard"].replace(" | ", " "),
                    "tools": tools, "context": {"before": case["before"]}}
         if args.margins:
-            request["margins"] = dict(zip(("sure", "maybe"), args.margins))
+            request["margins"] = dict(zip(("first", "maybe", "sure"), args.margins))
         reply, took = helper.ask(request)
         assert "error" not in reply, (case, reply)
-        # A helper from before `parts` takes the passage as a whole.
-        if "parts" not in reply:
-            calls = reply["calls"]
-            reply["parts"] = [{"heard": request["utterance"], "calls": calls, "lead": reply["lead"]} if calls
-                              else {"text": request["utterance"]}]
         seconds.append(took)
-        rows.append({**case, "parts": reply["parts"], "leads": reply.get("leads"), "seconds": round(took, 2)})
+        rows.append({**case, "parts": reply["parts"], "leads": reply["leads"], "scores": reply["scores"], "seconds": round(took, 2)})
         if out:
             out.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
             out.flush()

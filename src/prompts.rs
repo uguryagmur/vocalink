@@ -142,6 +142,47 @@ const EXAMPLES: &[Example] = &[
     ("en", &[("Wash the rice, remove the lid and stir.", "[]")]),
 ];
 
+/// The second question about a sentence that the first took for an instruction:
+/// without the tools the model sees the story in it better, and both together
+/// are right far more often than either (experiments/assistant/RESULTS.md).
+pub const SECOND: &str = "An author dictates a book to a writing app. Nearly everything said is a line of \
+the book. Sometimes the author stops dictating and speaks to the app, to change \
+the text or the document. You see one thing that was said. Answer app if the \
+author speaks to the app. Answer book if it is a line of the book: somebody in the \
+story says it or is said to say it (he said, she whispered), it tells what \
+happened, people talk to each other about their own world, or it is a step of a \
+recipe, a manual or a contract.";
+
+const SECOND_EXAMPLES: &[(&str, &str)] = &[
+    ("Delete it all, she begged.", "book"),
+    ("Delete all of it.", "app"),
+    ("Take out the last two words.", "app"),
+    ("She took out the last page.", "book"),
+    ("Come here and sit down.", "book"),
+    ("Read me the last page.", "app"),
+    ("Read it, his father ordered.", "book"),
+    ("um, make this one italic please", "app"),
+    ("Bunu sil, dedi annem.", "book"),
+    ("Bunu sil.", "app"),
+    ("Remove the lid and stir.", "book"),
+    ("Write a short scene about the lake.", "app"),
+    ("Schreib mir bald.", "book"),
+    ("Schreib den Satz neu.", "app"),
+    ("Should I underline it? Never.", "book"),
+    ("Where did I mention the lake?", "app"),
+];
+
+pub fn second_user(words: &str) -> String {
+    format!("Said: {}", json!(words))
+}
+
+pub fn second_examples() -> Vec<(String, &'static str)> {
+    SECOND_EXAMPLES
+        .iter()
+        .map(|(words, answer)| (second_user(words), *answer))
+        .collect()
+}
+
 const WRITE: &str = "You write and change text in a writing app, exactly as the user \
 asks. Answer with the new text only: no introduction, no explanation, no quotation \
 marks around it. Keep the language of the passage unless you are asked to translate \

@@ -6,7 +6,6 @@ use crate::{engine::Engine, prompts};
 use anyhow::{anyhow, Result};
 use llama_cpp_2::{
     json_schema_to_grammar,
-    llama_batch::LlamaBatch,
     sampling::LlamaSampler,
     token::{logit_bias::LlamaLogitBias, LlamaToken},
 };
@@ -17,18 +16,28 @@ use serde_json::{json, Value};
 /// to be offered: a story sentence that is carried out is the worst mistake.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct Margins {
-    sure: f32,
+    /// Below this the first question alone settles that it is text.
+    first: f32,
     maybe: f32,
+    sure: f32,
 }
 
 /// Models differ in how sure they are, so each kind has its own margins.
 fn margins(architecture: &str, parameters: u64) -> Margins {
     let _ = (architecture, parameters);
     Margins {
-        sure: 1.0,
+        first: -3.0,
         maybe: 0.0,
+        sure: 1.0,
     }
 }
+
+/// How much the second question counts beside the first.
+const SECOND: f32 = 0.5;
+
+/// A sentence after an instruction is taken as going on with it only when the
+/// first question says so by this much.
+const CORRECTION: f32 = 1.0;
 
 /// Room for five calls with their texts.
 const ANSWER: usize = 600;
@@ -51,16 +60,12 @@ pub struct Decide {
     /// The first token of an empty list, and of a list with a call in it.
     none: Vec<LlamaToken>,
     some: Vec<LlamaToken>,
+    /// The answers to the second question.
+    app: Vec<LlamaToken>,
+    book: Vec<LlamaToken>,
     /// The grammar for the tools it was last made from.
     grammar: Option<(Value, String)>,
     margins: Margins,
-}
-
-/// Where the model is about to answer for a sentence.
-struct Place {
-    batch: LlamaBatch<'static>,
-    /// The next free position.
-    at: usize,
 }
 
 impl Decide {
@@ -68,6 +73,8 @@ impl Decide {
         Ok(Decide {
             none: engine.single(&["[]", "[]\n"])?,
             some: engine.single(&["[{", "[{\"", "["])?,
+            app: engine.single(&["app", "App"])?,
+            book: engine.single(&["book", "Book"])?,
             grammar: None,
             margins: margins(
                 &engine.model.meta_val_str("general.architecture")?,
@@ -86,14 +93,13 @@ impl Decide {
         Ok(grammar.clone())
     }
 
-    /// Writes calls. `none`: the list may stay empty.
-    fn sampler(&self, engine: &Engine, grammar: &str, none: bool) -> Result<LlamaSampler> {
+    /// Writes at least one call.
+    fn sampler(&self, engine: &Engine, grammar: &str) -> Result<LlamaSampler> {
         let grammar = LlamaSampler::grammar(engine.model, grammar, "root")
             .map_err(|_| anyhow!("the tools make a bad grammar"))?;
         let biases: Vec<_> = self
             .none
             .iter()
-            .filter(|_| !none)
             .map(|&t| LlamaLogitBias::new(t, f32::NEG_INFINITY))
             .collect();
         Ok(LlamaSampler::chain_simple([
@@ -103,156 +109,154 @@ impl Decide {
         ]))
     }
 
-    /// Reads the fixed start of the prompt for these tools, so that the first
-    /// question does not have to wait for it.
+    /// Reads the fixed starts of both questions, so that the first passage does
+    /// not have to wait for it.
     pub fn prepare(&mut self, engine: &mut Engine, tools: &Value) -> Result<()> {
         self.grammar(tools)?;
-        let opening = prompts::decide_system(tools);
-        engine.open(&engine.template.opening(&opening, &prompts::examples(tools)))?;
+        engine.open(&second_opening(engine))?;
+        engine.open(&decide_opening(engine, tools))?;
         Ok(())
     }
 
-    fn lead(&self, engine: &Engine, place: usize) -> f32 {
-        engine.score(place, &self.some) - engine.score(place, &self.none)
-    }
-
-    /// The calls written from `place` on.
-    fn calls(
-        &self,
-        engine: &mut Engine,
-        place: &mut Place,
-        grammar: &str,
-        none: bool,
-    ) -> Result<String> {
-        let mut sampler = self.sampler(engine, grammar, none)?;
-        let batch = std::mem::replace(&mut place.batch, LlamaBatch::new(1, 1));
-        let written = engine.write(batch, &mut place.at, &mut sampler, ANSWER)?;
-        // An answer that does not end is no answer: the words stay.
-        Ok(written.unwrap_or_else(|| prompts::NONE.to_string()))
-    }
-
-    /// Asks about `parts` together: the lead and the calls of each.
-    ///
-    /// "[]" is put after every sentence that is not decided yet, because that
-    /// is nearly always the answer, and one reading then does for the whole
-    /// passage. Where a call is ahead instead, the model writes it, and the
-    /// sentences after it are read again.
-    fn ask(
+    /// How far "a call" is ahead of "no call" for each of `sentences`, read
+    /// together. "[]" is put after each, because that is nearly always the
+    /// answer: one reading then does for the whole passage.
+    fn leads(
         &self,
         engine: &mut Engine,
         opening: &str,
-        parts: &[&str],
+        sentences: &[&str],
         q: &Question,
-        grammar: &str,
-        maybe: f32,
-    ) -> Result<Vec<(f32, String)>> {
-        let mut user = prompts::decide_user(&q.lang, parts, &q.context);
+    ) -> Result<Vec<f32>> {
+        let user = prompts::decide_user(&q.lang, sentences, &q.context);
+        let mut tokens = engine.tokens(&engine.template.question(&user), false);
+        let mut places = Vec::new();
+        for i in 0..sentences.len() {
+            let mut line = prompts::number(i, sentences.len());
+            if i > 0 {
+                line.insert_str(0, prompts::NONE);
+            }
+            tokens.extend(engine.tokens(&line, false));
+            places.push(tokens.len() - 1);
+        }
+        let start = engine.open(opening)?;
+        engine.read_at(&tokens, start, &places)?;
+        Ok(places
+            .iter()
+            .map(|&p| engine.score(p, &self.some) - engine.score(p, &self.none))
+            .collect())
+    }
+
+    /// The second question, without the tools: how far "app" is ahead of "book".
+    fn second(&self, engine: &mut Engine, words: &str) -> Result<f32> {
+        let start = engine.open(&second_opening(engine))?;
+        let user = prompts::second_user(words);
+        let tokens = engine.tokens(&engine.template.question(&user), false);
+        engine.read(&tokens, start)?;
+        let last = tokens.len() - 1;
+        Ok(engine.score(last, &self.app) - engine.score(last, &self.book))
+    }
+
+    /// The calls that `words` ask for. `before`: what was said just before.
+    fn calls(
+        &mut self,
+        engine: &mut Engine,
+        opening: &str,
+        words: &str,
+        before: &str,
+        q: &Question,
+    ) -> Result<Value> {
+        let grammar = self.grammar(&q.tools)?;
+        let mut context = q.context.clone();
+        if !before.is_empty() {
+            let text = context["before"].as_str().unwrap_or_default();
+            let text = format!("{} {before}", text.trim_end());
+            if !context.is_object() {
+                context = json!({});
+            }
+            context["before"] = json!(text);
+        }
+        let mut user = prompts::decide_user(&q.lang, &[words], &context);
         if q.sure {
             user.push_str(prompts::SURE);
         }
-        let question = engine.tokens(&engine.template.question(&user), false);
-        let count = parts.len();
-        let mut done: Vec<(f32, String)> = Vec::new();
-        let mut start = engine.open(opening)?;
-        let mut tokens = question.clone();
-        while done.len() < count {
-            let mut places = Vec::new();
-            for i in done.len()..count {
-                let mut line = prompts::number(i, count);
-                if i > done.len() {
-                    line.insert_str(0, prompts::NONE);
-                }
-                tokens.extend(engine.tokens(&line, false));
-                places.push(tokens.len() - 1);
-            }
-            let batch = engine.read_at(&tokens, start, &places)?;
-            let mut place = Place {
-                batch,
-                at: start + tokens.len(),
-            };
-            let first = done.len();
-            for i in first..count {
-                let lead = self.lead(engine, places[i - first]);
-                if lead <= maybe {
-                    done.push((lead, prompts::NONE.to_string()));
-                    continue;
-                }
-                if i + 1 < count {
-                    // Back to where the answer for this sentence starts.
-                    let mut back = question.clone();
-                    let answers: String = done
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (_, calls))| prompts::number(i, count) + calls)
-                        .collect();
-                    let answers = answers + &prompts::number(i, count);
-                    back.extend(engine.tokens(&answers, false));
-                    let at = engine.open(opening)?;
-                    place.batch = engine.read(&back, at)?;
-                    place.at = at + back.len();
-                }
-                let calls = self.calls(engine, &mut place, grammar, q.sure)?;
-                done.push((lead, calls));
-                break;
-            }
-            start = place.at;
-            tokens.clear();
-        }
-        Ok(done)
+        let tokens = engine.tokens(&engine.template.question(&user), false);
+        let mut at = engine.open(opening)?;
+        let batch = engine.read(&tokens, at)?;
+        at += tokens.len();
+        let mut sampler = self.sampler(engine, &grammar)?;
+        // An answer that does not end is no answer: the words stay.
+        let calls = engine.write(batch, &mut at, &mut sampler, ANSWER)?;
+        Ok(calls
+            .and_then(|calls| serde_json::from_str(&calls).ok())
+            .unwrap_or_else(|| json!([])))
     }
 
-    /// `{"parts": [...]}` as the page gets them, each instruction with `lead`,
-    /// how far a call was ahead of none.
+    /// `{"parts": [...]}` as the page gets them, each instruction with `score`,
+    /// how sure the model was.
     pub fn answer(&mut self, engine: &mut Engine, q: &Question) -> Result<Value> {
         // Made first: a grammar that cannot be built must not cost a long read.
-        let grammar = self.grammar(&q.tools)?;
-        let limits = q.margins.unwrap_or(self.margins);
-        let system = prompts::decide_system(&q.tools);
-        let opening = engine
-            .template
-            .opening(&system, &prompts::examples(&q.tools));
-        let read = |calls: &str| -> Value {
-            serde_json::from_str(calls).unwrap_or_else(|_| json!([]))
-        };
+        self.grammar(&q.tools)?;
+        let opening = decide_opening(engine, &q.tools);
         if q.sure {
-            let whole = [q.utterance.trim()];
-            let all = f32::NEG_INFINITY;
-            let found = self.ask(engine, &opening, &whole, q, &grammar, all)?;
-            return Ok(json!({ "parts": [
-                { "heard": whole[0], "calls": read(&found[0].1), "lead": found[0].0 }
-            ] }));
+            let words = q.utterance.trim();
+            let calls = self.calls(engine, &opening, words, "", q)?;
+            return Ok(json!({ "parts": [{ "heard": words, "calls": calls }] }));
         }
         let sentences = prompts::sentences(&q.utterance);
         if sentences.is_empty() {
-            return Ok(json!({ "parts": [], "leads": [] }));
+            return Ok(json!({ "parts": [], "scores": [] }));
         }
-        let found = self.ask(engine, &opening, &sentences, q, &grammar, limits.maybe)?;
+        let limits = q.margins.unwrap_or(self.margins);
+        let leads = self.leads(engine, &opening, &sentences, q)?;
+        let mut scores: Vec<f32> = Vec::new();
+        for (i, &lead) in leads.iter().enumerate() {
+            let follows = i > 0 && scores[i - 1] > limits.maybe && lead > CORRECTION;
+            scores.push(if lead < limits.first {
+                f32::NEG_INFINITY
+            } else if follows {
+                // "Delete the last sentence. No, the last two." is one wish.
+                let both = format!("{} {}", sentences[i - 1], sentences[i]);
+                lead + SECOND * self.second(engine, &both)?
+            } else {
+                lead + SECOND * self.second(engine, sentences[i])?
+            });
+        }
         let mut parts = Vec::new();
         let mut from = 0;
         while from < sentences.len() {
-            let is_call = |i: usize| found[i].0 > limits.maybe;
+            let is_call = |i: usize| scores[i] > limits.maybe;
             let to = (from..sentences.len())
                 .take_while(|&i| is_call(i) == is_call(from))
                 .last()
                 .unwrap_or(from);
             let words = sentences[from..=to].join(" ");
-            let (mut lead, mut calls) = found[from].clone();
-            if is_call(from) && to > from {
-                // "Delete the last sentence. No, the last two." is one wish.
-                (lead, calls) = self
-                    .ask(engine, &opening, &[&words], q, &grammar, limits.maybe)?
-                    .remove(0);
-            }
-            parts.push(if lead <= limits.maybe {
+            let score = scores[from..=to].iter().copied().fold(f32::INFINITY, f32::min);
+            parts.push(if !is_call(from) {
                 json!({ "text": words })
-            } else if lead > limits.sure {
-                json!({ "heard": words, "calls": read(&calls), "lead": lead })
             } else {
-                json!({ "text": words, "maybe": read(&calls), "lead": lead })
+                let calls = self.calls(engine, &opening, &words, &sentences[..from].join(" "), q)?;
+                if score > limits.sure {
+                    json!({ "heard": words, "calls": calls, "score": score })
+                } else {
+                    json!({ "text": words, "maybe": calls, "score": score })
+                }
             });
             from = to + 1;
         }
-        let leads: Vec<f32> = found.iter().map(|(lead, _)| *lead).collect();
-        Ok(json!({ "parts": parts, "leads": leads }))
+        Ok(json!({ "parts": parts, "leads": leads, "scores": scores }))
     }
+}
+
+/// The fixed starts of the two questions.
+fn decide_opening(engine: &Engine, tools: &Value) -> String {
+    engine
+        .template
+        .opening(&prompts::decide_system(tools), &prompts::examples(tools))
+}
+
+fn second_opening(engine: &Engine) -> String {
+    engine
+        .template
+        .opening(prompts::SECOND, &prompts::second_examples())
 }
