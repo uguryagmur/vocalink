@@ -1,6 +1,8 @@
 // The only place where the page asks the server.
 
 export const GONE = "VocalInk is not running. Do not reload this page: start VocalInk again and your text will be saved.";
+// Its login has run out, or is from an earlier start of the program.
+const LOCKED = "VocalInk no longer knows this page. Open VocalInk again from your applications, and go on there.";
 
 // The parsed answer: JSON as an object, anything else (sound) as bytes.
 export async function api(path, { method = "GET", json, body, keepalive } = {}) {
@@ -18,7 +20,7 @@ export async function api(path, { method = "GET", json, body, keepalive } = {}) 
   }
   if (!res.ok) {
     const answer = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(answer.error || `The request failed (${res.status}).`), { code: answer.code ?? null, status: res.status });
+    throw Object.assign(new Error(answer.error || (res.status === 403 ? LOCKED : `The request failed (${res.status}).`)), { code: answer.code ?? null, status: res.status });
   }
   return res.headers.get("content-type")?.startsWith("application/json") ? res.json() : res.arrayBuffer();
 }

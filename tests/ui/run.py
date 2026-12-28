@@ -614,6 +614,14 @@ def test_quit(open_page):
     p.close()
 
 
+def test_a_page_without_login_says_what_to_do(open_page):
+    p = open_page()
+    p.context.route("**/api/hardware", lambda r: r.fulfill(status=403))
+    said = p.js("app.api('/api/hardware').catch((e) => e.message)")
+    check("it says to open VocalInk again", "Open VocalInk again" in said, said)
+    p.close()
+
+
 def test_honest_messages(open_page):
     p = open_page()
     p.new_doc("a draft", title="Draft")
