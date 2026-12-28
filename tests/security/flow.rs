@@ -10,7 +10,7 @@ use std::{
 };
 
 /// Models that are already on the developer's machine; only read.
-const REAL_MODELS: &str = "/home/admin/Shop/ai/dactilo/data/models";
+const REAL_MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models");
 
 /// Where real models are looked for: VOCALINK_MODELS, else the developer's.
 fn real(spec: &ModelSpec) -> Option<PathBuf> {

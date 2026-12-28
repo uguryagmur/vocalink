@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 BINARY = ROOT / "target" / "release" / "vocalink"
-MODELS = Path(os.environ.get("VOCALINK_MODELS", "/home/admin/Shop/ai/dactilo/data/models"))
+MODELS = Path(os.environ.get("VOCALINK_MODELS", Path(__file__).resolve().parents[2] / "data/models"))
 # The first one found is used: these wrote the synthetic voice down well, in this order.
 PREFERRED = ["cohere-transcribe-2.0", "whisper-large-v3-turbo", "nemotron-3.5", "whisper-small"]
 

@@ -1300,6 +1300,11 @@ function combo(e) {
   else if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
   else if (/^(Digit|Numpad)\d$/.test(e.code)) key = e.code.at(-1);
   else if (e.key === "Escape") key = "Escape";
+  // Punctuation by what the key prints, so that ⌘, and ⌘. are where her
+  // keyboard (Turkish Q, for one) has them; otherwise by where the key is.
+  else if (e.key === ",") key = "Comma";
+  else if (e.key === ".") key = "Period";
+  else if (e.key === "/") key = "Slash";
   const mods = [(MAC ? e.metaKey : e.ctrlKey) && "mod", MAC && e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift"];
   return [...mods.filter(Boolean), key].join("+");
 }

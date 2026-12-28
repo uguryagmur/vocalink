@@ -413,6 +413,8 @@ fn verdict(
     }
     // "yeni satır eklemeye": a break in the middle of running words. Without a
     // model it counts only if the speech model started a new sentence after it.
+    // "new paragraph" is hardly ever part of a story, so without a model it
+    // counts anyway; a model may still refuse it.
     let running = matches!(f.kind, Kind::Break(_))
         && previous(1).is_some()
         && tokens[next - 1].trail.is_empty()
@@ -428,7 +430,7 @@ fn verdict(
             .get(n + 1)
             .is_some_and(|c| c.at == next && !c.ordinary);
     (
-        !prose && !running,
+        !prose && (!running || f.kind == PARA),
         prose || running || f.ordinary && !set_off,
     )
 }
@@ -915,6 +917,21 @@ mod tests {
         ] {
             assert_eq!(run(said, "tr", false), said);
         }
+    }
+
+    #[test]
+    fn a_new_paragraph_needs_no_pause() {
+        check(
+            "en",
+            false,
+            &[
+                (
+                    "the night was long new paragraph the morning came",
+                    "the night was long\u{2029}The morning came",
+                ),
+                ("Start a new paragraph here.", "Start a new paragraph here."),
+            ],
+        );
     }
 
     #[test]

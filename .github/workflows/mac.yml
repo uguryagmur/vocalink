@@ -60,18 +60,12 @@ jobs:
             dist/VocalInk.app/Contents/MacOS/vocalink transcribe --models models whisper-small en hello.wav | tee out.txt
           grep -qi 'brown fox' out.txt
 
-      # The default command model, if the program lists one.
+      # The lighter command model: the runner has only 7 GB of memory.
       - name: Get the command model
         run: |
-          repo=$(sed -n 's/.*repo: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
-          file=$(sed -n 's/.*file: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
-          id=$(sed -n 's/.*id: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
-          if [ -z "$id" ]; then
-            echo "::warning::src/command_models.rs lists no model, so the command helper is not run"
-          else
-            curl -sfL -o "models/$file" "https://huggingface.co/$repo/resolve/main/$file"
-            echo "SMART=$id" >> "$GITHUB_ENV"
-          fi
+          curl -sfL -o models/Qwen3.5-2B-Q4_K_M.gguf \
+            https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+          echo "SMART=qwen3.5-2b" >> "$GITHUB_ENV"
 
       # No sandbox-exec here: the running program has to cut its helpers off itself.
       - name: The running program writes speech down through its sandboxed helpers

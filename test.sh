@@ -47,10 +47,8 @@ browser_test() { # name, script
     fi
 }
 
-# The three allowed lints are old findings in src/ and llm/.
 step "format" cargo fmt --all --check
-step "clippy" cargo clippy --release --workspace --all-targets -- -D warnings \
-    -A clippy::if_same_then_else -A clippy::needless_update -A clippy::useless_format
+step "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
 step "build" cargo build --release
 others=()
 for file in tests/*.rs; do

@@ -31,7 +31,6 @@ impl Detector {
         }
         let options = VadSessionOptions {
             n_threads: threads::for_ai(),
-            ..Default::default()
         };
         let session = Model::load(&path)?.vad_session_with(&options)?;
         Ok(Detector { session })
