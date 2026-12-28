@@ -161,10 +161,7 @@ impl Job {
         let have = fs::metadata(&part).map(|md| md.len()).unwrap_or(0);
         let have = if have < file.bytes { have } else { 0 };
         self.permit.check()?;
-        let url = format!(
-            "https://{HOST}/{}/resolve/main/{}",
-            self.model.repo, file.path
-        );
+        let url = self.model.url(file);
         let mut request = self.permit.agent().get(&url);
         if have > 0 {
             request = request.set("Range", &format!("bytes={have}-"));
@@ -241,6 +238,7 @@ mod tests {
         name: "Tiny",
         purpose: Purpose::Speech,
         repo: "none/none",
+        revision: "0",
         files: &[ModelFile {
             path: "tiny.gguf",
             bytes: 8,

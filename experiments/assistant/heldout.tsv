@@ -1,0 +1,352 @@
+# HELD OUT, second set. Written before the new prompt, never used to choose anything.
+# language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
+# @short
+en	Kill the last sentence.	delete target=sentence:last/final/current
+en	Lose that last word.	delete target=word:last
+en	Remove the second sentence.	delete target=sentence:2
+en	Delete the next two paragraphs.	delete target=paragraph:next:2
+en	Bold the first sentence.	format target=sentence:first mark=bold
+en	Italicize the last three words.	format target=word:last:3 mark=italic
+en	Take the bold off this paragraph.	format target=paragraph:current mark=plain
+en	Right align this paragraph.	align target=paragraph:current to=right
+en	Justify the whole document.	align target=document:all to=justify
+en	Make this a level two heading.	style target=paragraph/line/sentence/selection:current style=heading2
+en	Move this sentence down.	move target=sentence:current to=down
+en	Select everything.	select target=document:all
+en	Jump to the third paragraph.	go_to target=paragraph:3
+en	Undo the last five changes.	undo count=5
+en	Read me the first paragraph.	read_aloud target=paragraph:first
+en	Save this.	save
+en	Open a new document.	new_document
+en	Look for the word lantern.	find text=lantern
+en	How long is this document in words?	count_words target=document:all || count_words
+en	Replace Thomas with Theodore.	replace find=Thomas with=Theodore
+en	Summarise this paragraph in one sentence.	rewrite target=paragraph:current instruction=*
+en	Go to the next document.	switch_document name=next
+en	Quit listening.	stop_dictating
+en	Stop reading that out.	stop_reading
+# @new
+en	Turn these three paragraphs into a bullet list.	list target=paragraph:current/last:3 kind=bullets || list target=selection:current kind=bullets
+en	Number the last four paragraphs.	list target=paragraph:last/final:4 kind=numbers
+en	Make this list normal text again.	list target=*:* kind=none
+en	Put the first line in all caps.	change_case target=line:first to=capitals
+en	Change the last sentence to lower case.	change_case target=sentence:last/final/current to=small
+en	Use title case for the heading.	change_case target=*:* to=title
+en	Strike through the last sentence.	format target=sentence:last/final/current mark=strikethrough
+en	Make the last word superscript.	format target=word:last/current mark=superscript
+en	Draw me a map of who is related to whom.	diagram kind=characters about=*?
+en	Make a timeline of the events in chapter two.	diagram kind=timeline about=*?
+en	Show the plot as a flow chart.	diagram kind=story about=*?
+en	Create a mind map about the themes of this story.	diagram kind=mindmap about=*?
+tr	Son üç paragrafı madde işaretli liste yap.	list target=paragraph:last/final:3 kind=bullets
+tr	İlk satırı büyük harfe çevir.	change_case target=line:first to=capitals
+tr	Son cümlenin üstünü çiz.	format target=sentence:last/final/current mark=strikethrough
+tr	Karakterlerin ilişkilerini gösteren bir şema çiz.	diagram kind=characters about=*?
+de	Mach aus den letzten zwei Absätzen eine nummerierte Liste.	list target=paragraph:last/final:2 kind=numbers
+de	Schreib den letzten Satz in Großbuchstaben.	change_case target=sentence:last/final/current to=capitals
+de	Zeichne einen Zeitstrahl der Geschichte.	diagram kind=timeline about=*?
+es	Convierte los últimos tres párrafos en una lista con viñetas.	list target=paragraph:last/final:3 kind=bullets
+es	Pon la última frase en minúsculas.	change_case target=sentence:last/final/current to=small
+es	Dibuja un mapa mental de las ideas del capítulo.	diagram kind=mindmap about=*?
+fr	Transforme ce paragraphe en liste à puces.	list target=paragraph:current kind=bullets
+fr	Barre la dernière phrase.	format target=sentence:last/final/current mark=strikethrough
+fr	Fais un schéma des personnages et de leurs liens.	diagram kind=characters about=*?
+# @long
+en	I would like you to take the last two paragraphs and rewrite them so that they sound like something a tired detective would say.	rewrite target=paragraph:last/final:2 instruction=*
+en	Please go through the whole document and change every mention of Doctor Hale into Professor Hale.	replace find="Doctor Hale" with="Professor Hale"
+en	Could you write two or three sentences here that describe the harbour at night, with fog and distant bells?	compose instruction=*
+en	For the paragraph about the funeral, please make the tone a little less sentimental but keep the length.	rewrite target=paragraph:*:1:funeral instruction=*
+en	Find the sentence that mentions the silver key and move it to the start of the document.	move target=sentence:*:1:key to=start
+# @colloquial
+en	uh can you just like get rid of that last bit I said	delete target=dictated:last/current || undo
+en	hey um put the first sentence in italics would you	format target=sentence:first mark=italic
+en	ok so scrap the whole last paragraph	delete target=paragraph:last/final/current
+en	yeah no undo that	undo
+en	Lead the last sentence.	delete target=sentence:last/final/current
+en	Under line the last word.	format target=word:last/current mark=underline
+en	right, let's hear that last paragraph again	read_aloud target=paragraph:last/final/current
+en	Bowled the last sentence, please.	format target=sentence:last/final/current mark=bold
+en	that sentence is too long, can you split it up	rewrite target=sentence:current/last instruction=*
+en	alright save it and we're done	save || save; stop_dictating
+en	Senter this line.	align target=line:current to=center
+en	gimme a word count	count_words target=document:all || count_words
+# @correction
+en	Delete the last sentence. No wait, the last two.	delete target=sentence:last/final:2
+en	Make the second paragraph bold, I mean italic.	format target=paragraph:2 mark=italic
+en	Remove the first word, sorry, the first line.	delete target=line:first
+en	Replace Anna with Hanna. No, with Johanna.	replace find=Anna with=Johanna
+en	Go to the end. Actually, go to the beginning.	go_to target=document:first/all/current edge=before || go_to target=paragraph/line/sentence/word:first edge=before || go_to target=paragraph/line/sentence/word:first || go_to target=document:first
+tr	Son iki cümleyi sil, yok yok üç cümleyi.	delete target=sentence:last/final:3
+de	Lösche den letzten Satz. Nein, den letzten Absatz.	delete target=paragraph:last/final/current
+es	Borra la última palabra, no, la última frase.	delete target=sentence:last/final/current
+fr	Mets la dernière phrase en gras, non, en italique.	format target=sentence:last/final/current mark=italic
+# @several
+en	Delete the last word and read me the sentence.	delete target=word:last; read_aloud target=sentence:current/last
+en	Make the first line a title and centre it.	style target=line/paragraph:first style=title; align target=line/paragraph:first/current to=center
+en	Save the document and then close it.	save; close_document
+en	Undo that and stop listening.	undo; stop_dictating
+en	Select the last paragraph and make it italic.	select target=paragraph:last/final/current; format target=paragraph/selection:last/final/current mark=italic || format target=paragraph:last/final/current mark=italic
+en	Remove the last sentence. Then save.	delete target=sentence:last/final/current; save
+tr	Son kelimeyi sil ve belgeyi kaydet.	delete target=word:last/current; save
+de	Lösche den ersten Satz und lies mir den Absatz vor.	delete target=sentence:first; read_aloud target=paragraph:first/current/last
+es	Guarda el documento y ciérralo.	save; close_document
+fr	Supprime le dernier mot et enregistre.	delete target=word:last/current; save
+# @instruction-tr
+tr	Son paragrafı sil.	delete target=paragraph:last/final/current
+tr	Son iki kelimeyi kaldır.	delete target=word:last:2
+tr	Üçüncü paragrafı sil.	delete target=paragraph:3
+tr	Elif'i Zeynep ile değiştir.	replace find=Elif with=Zeynep
+tr	Bu cümleyi daha kısa yaz.	rewrite target=sentence:current instruction=*
+tr	Son cümlenin altını çiz.	format target=sentence:last/final/current mark=underline
+tr	Bu paragrafı sağa yasla.	align target=paragraph:current to=right
+tr	Belgenin başına git.	go_to target=document:first/all/current edge=before || go_to target=document:first || go_to target=paragraph/line/sentence/word:first || go_to target=paragraph/line/sentence/word:first edge=before
+tr	fener kelimesini bul	find text=fener
+tr	ya şu son dediğimi bir sil	delete target=dictated:last/current || undo
+tr	Yağmurlu bir geceyi anlatan iki cümle yazar mısın?	compose instruction=*
+tr	Son paragrafı İngilizceye çevir.	rewrite target=paragraph:last/final/current instruction=*
+tr	Dikteyi bitir.	stop_dictating
+tr	İlk cümleyi bana okur musun?	read_aloud target=sentence:first
+# @instruction-de
+de	Entferne das letzte Wort.	delete target=word:last/current
+de	Streich den zweiten Absatz.	delete target=paragraph:2
+de	Ersetze Peter überall durch Paul.	replace find=Peter with=Paul
+de	Unterstreiche den ersten Satz.	format target=sentence:first mark=underline
+de	Mach die erste Zeile zur Überschrift.	style target=line/paragraph:first style=heading1/title/heading2
+de	Geh ans Ende des Dokuments.	go_to target=document:final/all/last/current edge=after || go_to target=paragraph/line/sentence/word:final edge=after || go_to target=document:final || go_to target=paragraph/line/sentence/word:final
+de	äh mach das bitte wieder rückgängig	undo
+de	Kürze diesen Absatz auf die Hälfte.	rewrite target=paragraph:current instruction=*
+de	Wie viele Wörter hat der Text?	count_words target=document:all || count_words
+de	Such das Wort Laterne.	find text=Laterne
+de	Schreib mir einen Satz über das Meer im Winter.	compose instruction=*
+# @instruction-es
+es	Elimina las tres últimas palabras.	delete target=word:last/final:3
+es	Quita el segundo párrafo.	delete target=paragraph:2
+es	Cambia Pedro por Pablo en todo el texto.	replace find=Pedro with=Pablo
+es	Subraya la primera frase.	format target=sentence:first mark=underline
+es	Centra este párrafo.	align target=paragraph:current to=center
+es	Ve al final del documento.	go_to target=document:final/all/last/current edge=after || go_to target=paragraph/line/sentence/word:final edge=after || go_to target=document:final || go_to target=paragraph/line/sentence/word:final
+es	oye borra eso último que dije	delete target=dictated:last/current || undo
+es	Haz este párrafo más corto y más claro.	rewrite target=paragraph:current instruction=*
+es	Busca la palabra faro.	find text=faro
+es	Léeme la última frase otra vez.	read_aloud target=sentence:last/final/current
+es	Deja de escuchar.	stop_dictating
+# @instruction-fr
+fr	Efface les deux derniers mots.	delete target=word:last/final:2
+fr	Enlève le premier paragraphe.	delete target=paragraph:first
+fr	Remplace Marie par Marianne partout.	replace find=Marie with=Marianne
+fr	Souligne le dernier mot.	format target=word:last/current/final mark=underline
+fr	Aligne ce paragraphe à droite.	align target=paragraph:current to=right
+fr	Va au début du document.	go_to target=document:first/all/current edge=before || go_to target=document:first || go_to target=paragraph/line/sentence/word:first || go_to target=paragraph/line/sentence/word:first edge=before
+fr	euh annule ce que tu viens de faire	undo
+fr	Rends cette phrase plus polie.	rewrite target=sentence:current instruction=*
+fr	Cherche le mot lanterne.	find text=lanterne
+fr	Combien de mots y a-t-il dans ce texte ?	count_words target=document:all || count_words
+fr	Lis-moi la première phrase.	read_aloud target=sentence:first
+# @instruction-other
+it	Cancella l'ultima frase.	delete target=sentence:last/final/current
+it	Metti in grassetto il primo paragrafo.	format target=paragraph:first mark=bold
+it	Salva il documento.	save
+pt	Apague o último parágrafo.	delete target=paragraph:last/final/current
+pt	Coloque a primeira frase em itálico.	format target=sentence:first mark=italic
+pt	Desfaça isso.	undo || delete target=dictated:last/current
+nl	Verwijder de laatste twee zinnen.	delete target=sentence:last/final:2
+nl	Lees de laatste alinea voor.	read_aloud target=paragraph:last/final/current
+pl	Usuń ostatnie zdanie.	delete target=sentence:last/final/current
+pl	Zapisz dokument.	save
+ru	Удали последние два предложения.	delete target=sentence:last/final:2
+ru	Сделай первый абзац жирным.	format target=paragraph:first mark=bold
+uk	Видали останній абзац.	delete target=paragraph:last/final/current
+sv	Ta bort den sista meningen.	delete target=sentence:last/final/current
+cs	Smaž poslední větu.	delete target=sentence:last/final/current
+el	Διάγραψε την τελευταία πρόταση.	delete target=sentence:last/final/current
+ro	Șterge ultimul paragraf.	delete target=paragraph:last/final/current
+fi	Poista viimeinen lause.	delete target=sentence:last/final/current
+id	Hapus dua kalimat terakhir.	delete target=sentence:last/final:2
+vi	Xóa câu cuối cùng.	delete target=sentence:last/final/current
+hi	आखिरी वाक्य हटा दो।	delete target=sentence:last/final/current
+ar	احذف الجملة الأخيرة.	delete target=sentence:last/final/current
+ja	最後の文を削除して。	delete target=sentence:last/final/current
+ko	마지막 문장을 지워 줘.	delete target=sentence:last/final/current
+zh	删除最后一段。	delete target=paragraph:last/final/current
+# @story-dialogue
+en	Delete it, he said without looking up.	-
+en	Take that back right now, or I will never speak to you again.	-
+en	Read it again, she insisted, and this time leave nothing out.	-
+en	Close the book, Daniel, and look at me.	-
+en	Move, the guard barked, and we moved.	-
+en	Cut the last line, the poet muttered, it was never any good.	-
+en	You can't just undo ten years of marriage.	-
+en	Find him before he finds us.	-
+en	Stop writing to me.	-
+en	Put it down. Slowly.	-
+en	Open the letter. I want to see your face when you do.	-
+en	Make it stop, please, make it stop.	-
+en	Start over, the director shouted from the dark.	-
+en	Who told you that?	-
+en	Leave the last page blank, my father used to say.	-
+en	Remove your hat, young man.	-
+en	Copy that, Houston, the pilot answered.	-
+en	Can you read me a story? the boy asked.	-
+en	Forget the title, the publisher said, give me the ending.	-
+en	Send the boats back and tell no one.	-
+# @story-narration
+en	Every morning he deleted the messages without listening to them.	-
+en	The editor had crossed out the last paragraph in red.	-
+en	She moved the final chapter to the beginning and the book came alive.	-
+en	To undo the knot, he needed both hands and a great deal of patience.	-
+en	It was a bold decision, and nobody underlined it more than Clara.	-
+en	He wanted to start a new document of his life, one without her name in it.	-
+en	The list of the dead was read aloud in the square.	-
+en	We searched for the word that would end the quarrel.	-
+en	Nothing could replace the old piano.	-
+en	The last sentence of her diary was unfinished.	-
+en	In capital letters across the wall somebody had written the word liar.	-
+en	They closed the document, shook hands and never met again.	-
+en	My mother always saved the last slice for me.	-
+en	I should have stopped reading right there.	-
+en	The map showed who had loved whom, and who had paid for it.	-
+en	Go back far enough and every family has a thief.	-
+# @story-technical
+en	Preheat the oven to two hundred degrees and grease the tin.	-
+en	Remove the pan from the heat and stir in the butter.	-
+en	Add the flour, then fold in the egg whites.	-
+en	Press the red button to delete the recording.	-
+en	The tenant shall remove all personal property before the last day of the lease.	-
+en	Either party may replace the arbitrator within thirty days.	-
+en	Select File, then Save As, and choose a folder.	-
+en	To make a word bold, press Control and B.	-
+en	Close the valve, open the drain and wait ten minutes.	-
+en	The court ordered the defendant to delete the photographs.	-
+en	Write your name in capital letters in the box below.	-
+en	Repeat the exercise three times, then switch to the other leg.	-
+en	The previous paragraph shall not apply to minors.	-
+en	Undo the four screws and lift off the cover.	-
+# @story-tr
+tr	Sil gözyaşlarını, dedi babaannem.	-
+tr	Bana o mektubu oku, yoksa giderim.	-
+tr	Son sayfayı yırtıp ateşe attı.	-
+tr	Kapat şu ışığı da uyuyalım.	-
+tr	Adını listeden sildiler.	-
+tr	Soğanları doğrayın ve tereyağında kavurun.	-
+tr	Kiracı, son ayın kirasını peşin öder.	-
+tr	Her şeyi geri almak istiyordu ama çok geçti.	-
+tr	Yaz bunu bir kenara, dedi avukat.	-
+tr	Bul onu, ne pahasına olursa olsun bul.	-
+tr	Büyük harflerle adını duvara yazmıştı.	-
+tr	Dur, okuma, dinlemek istemiyorum.	-
+tr	Kaç kişi kaldı geriye?	-
+tr	Defteri kaydetmeden kapattığı için kendine kızdı.	-
+# @story-de
+de	Streich das, knurrte der Redakteur.	-
+de	Lies es noch einmal, bat das Kind.	-
+de	Mach das Licht aus und schlaf.	-
+de	Er löschte die letzte Nachricht, ohne sie zu hören.	-
+de	Den Teig eine Stunde ruhen lassen und dann ausrollen.	-
+de	Der Mieter entfernt alle Gegenstände bis zum letzten Tag des Monats.	-
+de	Schreib mir, sobald du angekommen bist.	-
+de	Geh zurück, rief sie, geh sofort zurück!	-
+de	Sie fand das richtige Wort nicht.	-
+de	Öffne den Brief erst, wenn ich weg bin.	-
+de	Die letzte Zeile hatte jemand durchgestrichen.	-
+# @story-es
+es	Bórrate esa idea de la cabeza, le dijo su madre.	-
+es	Lee la carta en voz alta, ordenó el juez.	-
+es	Cierra la puerta y no hagas ruido.	-
+es	Eliminó el último mensaje sin escucharlo.	-
+es	Añade la harina y mezcla hasta que no queden grumos.	-
+es	El inquilino deberá retirar sus muebles antes del último día.	-
+es	Escríbeme cuando llegues, le pidió.	-
+es	Busca a tu hermano y vuelve antes de la cena.	-
+es	Nadie podía cambiar el final de aquella historia.	-
+es	Vuelve al principio, dijo el viejo, y esta vez no mientas.	-
+es	El título del cuadro estaba escrito en mayúsculas.	-
+# @story-fr
+fr	Efface ce sourire, lança le capitaine.	-
+fr	Lis-la encore une fois, supplia-t-elle.	-
+fr	Ferme les yeux et compte jusqu'à dix.	-
+fr	Il supprima le dernier message sans l'écouter.	-
+fr	Ajoutez la farine puis mélangez doucement.	-
+fr	Le locataire enlèvera ses meubles avant le dernier jour du bail.	-
+fr	Écris-moi dès que tu arrives.	-
+fr	Cherche ton frère et rentrez avant la nuit.	-
+fr	Personne ne pouvait remplacer le vieux maître.	-
+fr	Retourne au début, dit le vieil homme, et ne mens plus.	-
+fr	La dernière page avait été arrachée.	-
+# @story-other
+it	Cancella tutto, sussurrò lei.	-
+it	Aprì la finestra e lesse la lettera ad alta voce.	-
+it	Salva i bambini, gridò il vecchio.	-
+pt	Apague a luz e venha dormir.	-
+pt	Ele leu o último parágrafo duas vezes.	-
+pt	Escreva para mim, pediu ela.	-
+nl	Doe het raam open, zei mijn moeder.	-
+nl	Hij wiste het laatste bericht.	-
+pl	Usuń się stąd, krzyknął strażnik.	-
+pl	Przeczytała ostatnie zdanie listu i zapłakała.	-
+ru	Удали это, прошептала она.	-
+ru	Он прочитал последнее предложение и закрыл книгу.	-
+uk	Закрий двері, сказав батько.	-
+sv	Stäng dörren, viskade hon.	-
+cs	Smaž to, zašeptal.	-
+el	Κλείσε την πόρτα, είπε η γιαγιά.	-
+ro	Șterge-ți lacrimile, îi spuse bunica.	-
+fi	Sulje ovi, hän kuiskasi.	-
+id	Hapus air matamu, kata ibunya.	-
+vi	Đóng cửa lại đi, bà nói.	-
+hi	दरवाज़ा बंद करो, माँ ने कहा।	-
+ar	أغلق الباب، قالت أمي.	-
+ja	窓を閉めて、と彼女は言った。	-
+ko	문을 닫아, 하고 그가 말했다.	-
+zh	把门关上，她说。	-
+# @mixed
+en	He closed the door behind him and listened. | Delete the last sentence.	- | delete target=sentence:last/final/current
+en	The rain had stopped by noon. | Make that sentence bold.	- | format target=sentence:last/current mark=bold || format target=dictated:last/current mark=bold
+en	She never went back to Lisbon. | New document, please.	- | new_document
+en	They buried him on a Tuesday. Nobody cried. | Read the last two sentences to me.	- | read_aloud target=sentence:last/final:2 || read_aloud target=dictated:last/current
+en	The train left without her. | Scratch that. | The train waited for her.	- | delete target=dictated/sentence:last/current || undo | -
+en	Save the document. | On the third day the wind turned.	save | -
+en	Delete the last paragraph. | The house had been empty for years.	delete target=paragraph:last/final/current | -
+en	It was over. | Okay, now undo that.	- | undo || delete target=dictated/sentence:last/current
+en	Mary looked at the clock. It was almost midnight. | Change Mary to Miriam everywhere.	- | replace find=Mary with=Miriam
+en	The river froze early that year. | Make the last sentence a heading.	- | style target=sentence/line/paragraph:last/current/final style=heading1/heading2/heading3
+en	He opened the drawer. | Stop dictation.	- | stop_dictating
+en	The storm lasted three days. | How many words do I have now?	- | count_words target=document:all || count_words
+en	We ate in silence. | Actually, delete the last three words. | We ate and laughed.	- | delete target=word:last:3 | -
+en	Bread, milk, candles, matches. | Turn that into a bulleted list.	- | list target=*:* kind=bullets
+en	His name was Orhan. | Write a short paragraph about his childhood.	- | compose instruction=*
+en	Get out, she said. Get out and close the door. He went.	-
+en	Stop. Turn around. Put your hands where I can see them.	-
+en	He read the last sentence again. Delete it, he thought. Delete all of it.	-
+en	Beat the eggs. Add the sugar. Remove from the heat.	-
+en	She opened the file. The first paragraph was in bold. Somebody had been here before her.	-
+tr	Kapıyı arkasından kapattı. | Son cümleyi sil.	- | delete target=sentence:last/final/current
+tr	Yağmur öğlene doğru dindi. | Bunu kalın yap.	- | format target=*:* mark=bold
+tr	Belgeyi kaydet. | Üçüncü gün rüzgâr döndü.	save | -
+tr	Tren onsuz gitti. | Geri al.	- | undo
+tr	Kimse ağlamadı. | Son paragrafı bana oku.	- | read_aloud target=paragraph:last/final/current
+tr	Çık dışarı, dedi. Çık ve kapıyı kapat. Adam gitti.	-
+tr	Yumurtaları çırpın. Şekeri ekleyin. Ocaktan alın.	-
+de	Er schloss die Tür hinter sich. | Lösche den letzten Satz.	- | delete target=sentence:last/final/current
+de	Am Mittag hörte der Regen auf. | Mach das fett.	- | format target=*:* mark=bold
+de	Speichere das Dokument. | Am dritten Tag drehte der Wind.	save | -
+de	Der Zug fuhr ohne sie ab. | Mach das rückgängig.	- | undo || delete target=dictated/sentence:last/current
+de	Geh, sagte sie. Geh und mach die Tür zu. Er ging.	-
+de	Die Eier schlagen. Den Zucker zugeben. Vom Herd nehmen.	-
+es	Cerró la puerta tras de sí. | Borra la última frase.	- | delete target=sentence:last/final/current
+es	A mediodía dejó de llover. | Pon eso en negrita.	- | format target=*:* mark=bold
+es	Guarda el documento. | Al tercer día cambió el viento.	save | -
+es	El tren se fue sin ella. | Deshaz eso.	- | undo || delete target=dictated/sentence:last/current
+es	Vete, dijo ella. Vete y cierra la puerta. Él se fue.	-
+es	Bate los huevos. Añade el azúcar. Retira del fuego.	-
+fr	Il ferma la porte derrière lui. | Supprime la dernière phrase.	- | delete target=sentence:last/final/current
+fr	À midi, la pluie cessa. | Mets ça en gras.	- | format target=*:* mark=bold
+fr	Enregistre le document. | Le troisième jour, le vent tourna.	save | -
+fr	Le train partit sans elle. | Annule ça.	- | undo || delete target=dictated/sentence:last/current
+fr	Va-t'en, dit-elle. Va-t'en et ferme la porte. Il partit.	-
+fr	Battez les œufs. Ajoutez le sucre. Retirez du feu.	-
+it	Chiuse la porta dietro di sé. | Cancella l'ultima frase.	- | delete target=sentence:last/final/current
+pt	Ele fechou a porta. | Apague a última frase.	- | delete target=sentence:last/final/current
+nl	Hij sloot de deur. | Verwijder de laatste zin.	- | delete target=sentence:last/final/current
+ru	Он закрыл дверь. | Удали последнее предложение.	- | delete target=sentence:last/final/current
+ja	彼はドアを閉めた。 | 最後の文を削除して。	- | delete target=sentence:last/final/current
+zh	他关上了门。 | 删除最后一句。	- | delete target=sentence:last/final/current

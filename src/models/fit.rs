@@ -113,13 +113,13 @@ mod tests {
     #[test]
     fn the_recommendation_for_each_computer() {
         let table = [
-            (8, [NANO, TURBO, GIGA, QWEN_ASR], "qwen3.5-2b"),
-            (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-4b"),
-            (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
+            (8, [NANO, TURBO, GIGA, QWEN_ASR], "gemma-4-e2b"),
+            (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
         ];
         for (gb, speech, assistant) in table {
             for (lang, speech) in ["en", "tr", "ru", "hi"].into_iter().zip(speech) {
@@ -133,13 +133,13 @@ mod tests {
     #[test]
     fn without_a_graphics_chip_nothing_above_9b() {
         let table = [
-            (8, [NANO, TURBO, GIGA, QWEN_ASR], "qwen3.5-2b"),
-            (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-4b"),
-            (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
+            (8, [NANO, TURBO, GIGA, QWEN_ASR], "gemma-4-e2b"),
+            (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
         ];
         for (gb, speech, assistant) in table {
             for (lang, speech) in ["en", "tr", "ru", "hi"].into_iter().zip(speech) {

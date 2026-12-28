@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Compares every file of the catalog with what Hugging Face has: size and
-sha256. Run it after changing src/models/catalog.rs (needs the internet)."""
+"""Compares every file of the catalog with what Hugging Face has at the pinned
+revision: size and sha256. Run it after changing src/models/catalog.rs (needs the
+internet)."""
 
-import json, subprocess, sys, urllib.request
+import json, re, subprocess, sys, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-BINARY = Path(__file__).resolve().parents[2] / "target" / "release" / "vocalink"
+ROOT = Path(__file__).resolve().parents[2]
+BINARY = ROOT / "target" / "release" / "vocalink"
+CATALOG = (ROOT / "src" / "models" / "catalog.rs").read_text(encoding="utf-8")
+REVISIONS = dict(re.findall(r'repo: "([^"]+)",\s*revision: "([0-9a-f]{40})"', CATALOG))
 
 
 def problems(model):
-    url = f"https://huggingface.co/api/models/{model['repo']}/tree/main?recursive=true"
+    revision = REVISIONS.get(model["repo"])
+    if not revision:
+        yield "is not pinned to a commit"
+        return
+    url = f"https://huggingface.co/api/models/{model['repo']}/tree/{revision}?recursive=true"
     there = {f["path"]: f for f in json.load(urllib.request.urlopen(url, timeout=60))}
     for file in model["files"]:
         found = there.get(file["path"])

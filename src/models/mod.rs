@@ -60,6 +60,9 @@ pub struct ModelSpec {
     pub purpose: Purpose,
     /// "owner/name" on huggingface.co.
     pub repo: &'static str,
+    /// The commit of the repository the files are from: makers replace files
+    /// under the same name, and the checksum would refuse the new ones.
+    pub revision: &'static str,
     /// The first one is loaded; more only when the model comes in parts.
     pub files: &'static [ModelFile],
     pub languages: Languages,
@@ -82,6 +85,16 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
+    pub fn url(&self, file: &ModelFile) -> String {
+        format!(
+            "https://{}/{}/resolve/{}/{}",
+            download::HOST,
+            self.repo,
+            self.revision,
+            file.path
+        )
+    }
+
     pub fn bytes(&self) -> u64 {
         self.files.iter().map(|f| f.bytes).sum()
     }

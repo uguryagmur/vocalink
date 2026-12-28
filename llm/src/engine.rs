@@ -71,14 +71,25 @@ impl<'a> Engine<'a> {
         self.model.vocab().tokenize(text.as_bytes(), start, true)
     }
 
-    /// Reads `tokens` into the context from position `at`.
+    /// Reads `tokens` into the context from position `at`; the last one is
+    /// scored.
     pub fn read(&mut self, tokens: &[LlamaToken], at: usize) -> Result<LlamaBatch<'static>> {
+        self.read_at(tokens, at, &[tokens.len().saturating_sub(1)])
+    }
+
+    /// The same, scoring what follows each of `places`.
+    pub fn read_at(
+        &mut self,
+        tokens: &[LlamaToken],
+        at: usize,
+        places: &[usize],
+    ) -> Result<LlamaBatch<'static>> {
         if at + tokens.len() > CONTEXT as usize {
             bail!("the passage is too long");
         }
         let mut batch = LlamaBatch::new(CONTEXT as usize, 1);
         for (i, &token) in tokens.iter().enumerate() {
-            batch.add(token, (at + i) as i32, &[0], i + 1 == tokens.len())?;
+            batch.add(token, (at + i) as i32, &[0], places.contains(&i))?;
         }
         self.context.decode(&mut batch)?;
         Ok(batch)
@@ -125,21 +136,21 @@ impl<'a> Engine<'a> {
         Ok(ids)
     }
 
-    /// The highest score any of `ids` has as the token after `batch`.
-    pub fn score(&self, batch: &LlamaBatch, ids: &[LlamaToken]) -> f32 {
-        let logits = self.context.get_logits_ith(batch.n_tokens() - 1);
+    /// The highest score any of `ids` has after token `place` of the last batch.
+    pub fn score(&self, place: usize, ids: &[LlamaToken]) -> f32 {
+        let logits = self.context.logits_ith(place as i32);
         ids.iter()
             .map(|t| logits[t.0 as usize])
             .fold(f32::NEG_INFINITY, f32::max)
     }
 
     /// Writes on from `batch`, whose first free position is `at`, until the
-    /// model ends its turn. `None` when it did not within `most` tokens: half an
+    /// model ends its turn; `at` moves on. `None` when it did not within `most` tokens: half an
     /// answer is never used.
     pub fn write(
         &mut self,
         mut batch: LlamaBatch,
-        mut at: usize,
+        at: &mut usize,
         sampler: &mut LlamaSampler,
         most: usize,
     ) -> Result<Option<String>> {
@@ -150,13 +161,13 @@ impl<'a> Engine<'a> {
                 return Ok(Some(String::from_utf8_lossy(&out).into_owned()));
             }
             out.extend(self.model.vocab().token_to_piece(token, false, None));
-            if at >= CONTEXT as usize {
+            if *at >= CONTEXT as usize {
                 break;
             }
             batch.clear();
-            batch.add(token, at as i32, &[0], true)?;
+            batch.add(token, *at as i32, &[0], true)?;
             self.context.decode(&mut batch)?;
-            at += 1;
+            *at += 1;
         }
         Ok(None)
     }

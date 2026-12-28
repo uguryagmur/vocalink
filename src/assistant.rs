@@ -70,13 +70,14 @@ impl Assistant {
         })
     }
 
-    /// The calls the model makes of what was heard, unchecked; none means that
-    /// it was dictation.
+    /// The parts of what was heard, see `docs/architecture.md`, with unchecked
+    /// calls. `sure`: the user made clear that it is an instruction.
     pub fn decide(
         &self,
         model: &Path,
         lang: &str,
         utterance: &str,
+        sure: bool,
         tools: &Value,
         context: &Value,
     ) -> Result<Value> {
@@ -84,11 +85,12 @@ impl Assistant {
             "op": "decide",
             "lang": lang,
             "utterance": utterance,
+            "sure": sure,
             "tools": tools,
             "context": context,
         });
         self.ask(model, &question, self.ask_timeout, |reply| {
-            reply["calls"].is_array().then(|| reply["calls"].clone())
+            reply["parts"].is_array().then(|| reply["parts"].clone())
         })
     }
 
@@ -224,16 +226,16 @@ mod tests {
             r#"echo '{"ready":true}'
             while read -r line; do
                 case $line in
-                *'"op":"decide"'*) echo '{"calls":[{"tool":"save","args":{}}],"lead":3}' ;;
+                *'"op":"decide"'*) echo '{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}],"score":3}]}' ;;
                 *'"op":"write"'*'"text":"long"'*) echo '{"error":"the passage is too long"}' ;;
                 *'"op":"write"'*) echo '{"text":"New."}' ;;
                 esac
             done"#,
         );
-        let calls = assistant
-            .decide(&script, "en", "Save.", &json!([]), &json!({}))
+        let parts = assistant
+            .decide(&script, "en", "Save.", false, &json!([]), &json!({}))
             .unwrap();
-        assert_eq!(calls, json!([{ "tool": "save", "args": {} }]));
+        assert_eq!(parts[0]["calls"], json!([{ "tool": "save", "args": {} }]));
         let write = |text| assistant.write(&script, "en", "shorter", text, &json!({}));
         assert_eq!(write("Old.").unwrap(), "New.");
         let error = write("long").unwrap_err();

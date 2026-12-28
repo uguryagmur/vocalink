@@ -29,10 +29,10 @@ pub fn answer(engine: &mut Engine, q: &Question) -> Result<Value> {
     let user = format!("Text:\n{}", q.text);
     let tokens = engine.tokens(&engine.template.question(&user), false);
     let batch = engine.read(&tokens, at)?;
-    let end = at + tokens.len();
+    let mut end = at + tokens.len();
     let most = ANSWER.min(CONTEXT as usize - end);
     let answer = engine
-        .write(batch, end, &mut sampler, most)?
+        .write(batch, &mut end, &mut sampler, most)?
         .context("the text has too much in it; choose a shorter passage")?;
     serde_json::from_str(&answer).context("the answer was not complete")
 }

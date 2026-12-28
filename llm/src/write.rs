@@ -32,11 +32,11 @@ pub fn answer(engine: &mut Engine, q: &Question) -> Result<String> {
     let user = prompts::write_user(&q.lang, &q.instruction, &q.text, &q.context);
     let tokens = engine.tokens(&engine.template.question(&user), false);
     let batch = engine.read(&tokens, at)?;
-    let end = at + tokens.len();
+    let mut end = at + tokens.len();
     let most = (2 * engine.tokens(&q.text, false).len() + NEW).min(CONTEXT as usize - end);
     let mut sampler = LlamaSampler::greedy();
     let text = engine
-        .write(batch, end, &mut sampler, most)?
+        .write(batch, &mut end, &mut sampler, most)?
         .context("the passage is too long")?;
     Ok(text.trim().to_string())
 }

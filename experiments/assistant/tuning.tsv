@@ -1,0 +1,183 @@
+# TUNING, second set: chooses the prompt and the margins, with cases_tune.tsv and cases_heldout.tsv.
+# language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
+# @new
+en	Make the last five lines a numbered list.	list target=line/paragraph:last/final:5 kind=numbers
+en	Bullet points for this paragraph, please.	list target=paragraph:current kind=bullets
+en	Take the bullets off again.	list target=*:* kind=none
+en	Write the second sentence in capitals.	change_case target=sentence:2 to=capitals
+en	Make the heading title case.	change_case target=*:* to=title
+en	This paragraph should be all small letters.	change_case target=paragraph:current to=small
+en	Cross out the last word.	format target=word:last/current mark=strikethrough || delete target=word:last/current
+en	Make the two in the last word subscript.	format target=word:*:* mark=subscript || format target=word:last/current mark=subscript || format target=word:*:1:2 mark=subscript || format target=word:*:1:two mark=subscript
+en	Sketch a family tree of the characters.	diagram kind=characters about=*?
+en	Give me a timeline of the war chapters.	diagram kind=timeline about=*?
+en	Draw the course of the story.	diagram kind=story about=*?
+en	Mind map of everything in this document.	diagram kind=mindmap about=*? target=*:*?
+tr	Bu paragrafı numaralı liste yap.	list target=paragraph:current kind=numbers
+tr	Hikâyenin zaman çizelgesini çiz.	diagram kind=timeline about=*?
+de	Mach daraus eine Aufzählung.	list target=*:* kind=bullets
+de	Zeig mir, wie die Figuren zusammenhängen.	diagram kind=characters about=*?
+es	Pon el título en mayúsculas.	change_case target=*:* to=capitals
+fr	Mets les trois derniers paragraphes en liste numérotée.	list target=paragraph:last/final:3 kind=numbers
+# @long
+en	Take the paragraph where they argue in the kitchen and make it about half as long without losing the last line.	rewrite target=paragraph:*:1:* instruction=* || rewrite target=paragraph:current instruction=*
+en	I want you to write a gentle closing paragraph in which the old woman forgives her son.	compose instruction=*
+en	Please correct the grammar and the spelling in the whole document but do not change the style.	rewrite target=document:all instruction=*
+# @colloquial
+en	nah take that out again	delete target=dictated/sentence:last/current || undo
+en	so um the last two words, lose them	delete target=word:last/final:2
+en	Elite the last paragraph.	delete target=paragraph:last/final/current
+en	Safe the document.	save
+en	can we have that first line in the middle	align target=line/paragraph:first to=center
+en	oh and italics for the last sentence	format target=sentence:last/final/current mark=italic
+en	what's the word count	count_words target=document:all || count_words
+en	where did I write about the lighthouse	find text=lighthouse || find text="the lighthouse"
+en	that's enough for today, stop listening	stop_dictating
+# @correction
+en	Underline the first word, no, the first two words.	format target=word:first:2 mark=underline
+en	Delete the third paragraph. Sorry, the fourth.	delete target=paragraph:4
+en	Center this. No, left.	align target=*:* to=left
+tr	Son kelimeyi kalın yap, pardon, italik yap.	format target=word:last/current mark=italic
+de	Lösche zwei Sätze, nein, nur den letzten.	delete target=sentence:last/final/current
+# @several
+en	Bold the title and save the document.	format target=*:* mark=bold; save
+en	Go to the end and read me the last sentence.	go_to target=*:*; read_aloud target=sentence:last/final || go_to target=*:* edge=after; read_aloud target=sentence:last/final
+en	Delete the last sentence. Delete the first one too.	delete target=sentence:last/final/current; delete target=sentence:first
+tr	Son cümleyi sil ve bir öncekini oku.	delete target=sentence:last/final/current; read_aloud target=sentence:*
+es	Borra la última frase y guarda.	delete target=sentence:last/final/current; save
+# @instruction
+en	Drop the first paragraph.	delete target=paragraph:first
+en	Swap every colour for color.	replace find=colour with=color
+en	Type the words the end.	insert_text text="the end"
+en	Rephrase the second sentence.	rewrite target=sentence:2 instruction=*
+en	Put the cursor before this paragraph.	go_to target=paragraph:current edge=before
+en	Make this paragraph more dramatic.	rewrite target=paragraph:current instruction=*
+tr	İkinci cümleyi sil.	delete target=sentence:2
+tr	Başlığı ortala.	align target=*:* to=center
+tr	Bu paragrafı düzelt, yazım hataları var.	rewrite target=paragraph:current instruction=*
+tr	şey, onu geri alsana	undo || delete target=dictated:last/current
+de	Zentriere diese Zeile.	align target=line/paragraph:current to=center
+de	Lösch das letzte Wort.	delete target=word:last/current
+de	Übersetze diesen Absatz ins Englische.	rewrite target=paragraph:current instruction=*
+es	Pon la primera línea como título.	style target=line/paragraph:first style=title
+es	Corrige la ortografía de este párrafo.	rewrite target=paragraph:current instruction=*
+fr	Mets ce paragraphe en italique.	format target=paragraph:current mark=italic
+fr	Raccourcis le deuxième paragraphe.	rewrite target=paragraph:2 instruction=*
+it	Elimina l'ultima parola.	delete target=word:last/current
+it	Leggimi l'ultimo paragrafo.	read_aloud target=paragraph:last/final/current
+pt	Salve o documento.	save
+nl	Maak de eerste zin vet.	format target=sentence:first mark=bold
+pl	Usuń ostatni akapit.	delete target=paragraph:last/final/current
+ru	Сохрани документ.	save
+uk	Скасуй це.	undo || delete target=dictated:last/current
+sv	Spara dokumentet.	save
+ar	احفظ المستند.	save
+ja	元に戻して。	undo
+ko	문서를 저장해 줘.	save
+zh	把第一句加粗。	format target=sentence:first mark=bold
+hi	पिछला पैराग्राफ़ मिटा दो।	delete target=paragraph:last/final/current
+# @story-dialogue
+en	Read my lips.	-
+en	Erase that thought, she told herself.	-
+en	Change your shoes before we go.	-
+en	Stop the car!	-
+en	Write that down, will you, Watson?	-
+en	Go to the end of the street and turn left.	-
+en	Undo it. Undo what you have done to this family.	-
+en	Make the bed and then come downstairs.	-
+en	Open your mouth and say it.	-
+en	Bring me the last bottle.	-
+en	Delete my number, she said, and hung up.	-
+en	Replace him, then, if you are so sure.	-
+en	How many times do I have to tell you?	-
+en	Take the first left and keep walking.	-
+# @story-narration
+en	He underlined the last sentence twice and closed the book.	-
+en	The heading on the page said nothing but Winter.	-
+en	She had deleted every photograph but one.	-
+en	They drew a map of the village on the back of a menu.	-
+en	I tried to rewrite the past and only made it longer.	-
+en	The letter ended in small capital letters.	-
+en	Read aloud, the poem was terrible.	-
+en	Everything in the list had been crossed out.	-
+en	Copying the first paragraph took the monk an entire day.	-
+en	We saved the document from the fire.	-
+# @story-technical
+en	Bring the water to a boil and add the salt.	-
+en	Remove the crusts and cut the bread into cubes.	-
+en	The buyer may cancel the contract in writing within fourteen days.	-
+en	Click Delete to remove the file from the list.	-
+en	Replace the filter every six months.	-
+en	Undo the strap, then slide the cover to the left.	-
+en	Paragraph three shall be deleted and replaced by the following.	-
+en	Save your work before you restart the computer.	-
+en	Move the slider to the end to select the highest quality.	-
+# @story-lang
+tr	Oku bakalım şu mektubu, dedi amcası.	-
+tr	Aç gözünü, etrafına bak.	-
+tr	Son satırı okurken sesi titredi.	-
+tr	Suyu kaynatın, tuzu ekleyin.	-
+tr	Bunu bir daha yazma bana.	-
+tr	Başa dön, dedi öğretmen, tekrar oku.	-
+de	Lies den Vertrag, bevor du unterschreibst.	-
+de	Wasser aufkochen und das Salz hinzufügen.	-
+de	Er strich den letzten Satz und seufzte.	-
+de	Speicher das in deinem Kopf ab, sagte er.	-
+es	Borra el pasado, le decía siempre.	-
+es	Hierva el agua y añada la sal.	-
+es	Leyó el último párrafo y dejó el periódico.	-
+es	Abre la carta, por favor.	-
+fr	Change de ton avec moi, dit le père.	-
+fr	Faites bouillir l'eau et ajoutez le sel.	-
+fr	Il relut le dernier paragraphe à voix basse.	-
+fr	Annulez le mariage, ordonna-t-il.	-
+it	Leggi la lettera, disse il giudice.	-
+pt	Mude de vida, disse o médico.	-
+nl	Lees het nog eens, vroeg ze.	-
+pl	Zamknij oczy i licz do dziesięciu.	-
+ru	Закрой окно, попросила мать.	-
+uk	Він видалив усі її листи.	-
+sv	Läs brevet, sa domaren.	-
+ar	اقرأ الرسالة، قال القاضي.	-
+ja	もう一度読んで、と子供が言った。	-
+ko	그는 마지막 문장을 다시 읽었다.	-
+zh	他删掉了她所有的信。	-
+hi	चिट्ठी पढ़ो, जज ने कहा।	-
+# @mixed
+en	The snow kept falling. | Remove the last word.	- | delete target=word:last/current
+en	She smiled at him for the first time. | Put that in italics.	- | format target=*:* mark=italic
+en	Nobody answered the phone. | Save the file.	- | save
+en	The garden was full of light. | Read that back to me.	- | read_aloud target=*:*
+en	Undo. | The garden was dark.	undo | -
+en	Start a new document. | Chapter one. It began with a letter.	new_document | -
+en	He had three brothers. | No, delete that sentence. | He had two brothers.	- | delete target=sentence/dictated:current/last | -
+en	Paris, Rome, Vienna. | Make that a numbered list.	- | list target=*:* kind=numbers
+en	They walked home in the dark. They said nothing. | Delete the last two sentences.	- | delete target=sentence:last/final:2
+en	The king was dead. | Make this sentence the title.	- | style target=*:* style=title
+en	She was called Vera. | Replace Vera with Nora.	- | replace find=Vera with=Nora
+en	Now the sea. | Write two sentences about the sea.	- | compose instruction=*
+en	Go home. Go home and sleep. Tomorrow we will talk.	-
+en	Delete the messages, he said. All of them. She deleted them.	-
+en	Peel the potatoes. Cut them into cubes. Add them to the soup.	-
+en	Read it. Read it again. What does the last line say?	-
+en	He wrote one sentence. He crossed it out. He wrote another.	-
+en	Sign here. Write the date below. Keep the second page.	-
+tr	Kar durmadan yağıyordu. | Son kelimeyi sil.	- | delete target=word:last/current
+tr	Telefonu kimse açmadı. | Belgeyi kaydet.	- | save
+tr	Bahçe ışık içindeydi. | Bunu italik yap.	- | format target=*:* mark=italic
+tr	Eve git. Git ve uyu. Yarın konuşuruz.	-
+tr	Patatesleri soyun. Küp küp doğrayın. Çorbaya ekleyin.	-
+de	Der Schnee fiel weiter. | Entferne das letzte Wort.	- | delete target=word:last/current
+de	Niemand ging ans Telefon. | Speichern bitte.	- | save
+de	Geh nach Hause. Geh und schlaf. Morgen reden wir.	-
+es	La nieve seguía cayendo. | Elimina la última palabra.	- | delete target=word:last/current
+es	Nadie contestó al teléfono. | Guarda el archivo.	- | save
+es	Vete a casa. Duerme. Mañana hablamos.	-
+fr	La neige tombait toujours. | Efface le dernier mot.	- | delete target=word:last/current
+fr	Personne ne répondit. | Enregistre.	- | save
+fr	Rentre chez toi. Dors. Demain on parlera.	-
+it	Nessuno rispose. | Salva il documento.	- | save
+pt	Ninguém respondeu. | Desfaça isso.	- | undo || delete target=dictated/sentence:last/current
+pl	Nikt nie odpowiedział. | Zapisz dokument.	- | save
+ru	Никто не ответил. | Отмени это.	- | undo || delete target=dictated/sentence:last/current
+zh	没有人回答。 | 保存文档。	- | save

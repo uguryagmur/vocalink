@@ -16,6 +16,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Cohere Transcribe 2",
         purpose: Purpose::Speech,
         repo: "handy-computer/cohere-transcribe-2.0-gguf",
+        revision: "c5ee570b152bafdede71a08da15a10526d889209",
         files: &[ModelFile {
             path: "cohere-transcribe-2.0-Q8_0.gguf",
             bytes: 2_352_361_856,
@@ -52,6 +53,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Cohere Transcribe 2 nano (light)",
         purpose: Purpose::Speech,
         repo: "handy-computer/cohere-transcribe-2.0-nano-gguf",
+        revision: "e964315c3683c5c767418452ccce0819f455ac11",
         files: &[ModelFile {
             path: "cohere-transcribe-2.0-nano-Q8_0.gguf",
             bytes: 527_797_280,
@@ -86,6 +88,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "GigaAM multilingual 2",
         purpose: Purpose::Speech,
         repo: "handy-computer/gigaam-multilingual-v2-e2e-rnnt-gguf",
+        revision: "900498822f139362454a97a487a9e9778ca57b01",
         files: &[ModelFile {
             path: "gigaam-multilingual-v2-e2e-rnnt-Q8_0.gguf",
             bytes: 827_548_800,
@@ -118,6 +121,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Parakeet ultra",
         purpose: Purpose::Speech,
         repo: "handy-computer/parakeet-ultra-gguf",
+        revision: "a1539be1b849ea7463b88343e5277b373d0c4ea9",
         files: &[ModelFile {
             path: "parakeet-ultra-Q8_0.gguf",
             bytes: 740_363_168,
@@ -150,6 +154,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Canary 1B v2",
         purpose: Purpose::Speech,
         repo: "handy-computer/canary-1b-v2-gguf",
+        revision: "692af661b140183b60e44f55ad03c59e1e77d078",
         files: &[ModelFile {
             path: "canary-1b-v2-Q8_0.gguf",
             bytes: 1_144_290_016,
@@ -185,6 +190,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Whisper large v3 turbo",
         purpose: Purpose::Speech,
         repo: "handy-computer/whisper-large-v3-turbo-gguf",
+        revision: "18ada752005f5fddef499256f9a458d0b37a203a",
         files: &[ModelFile {
             path: "whisper-large-v3-turbo-Q8_0.gguf",
             bytes: 886_381_728,
@@ -228,6 +234,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Whisper large v3",
         purpose: Purpose::Speech,
         repo: "handy-computer/whisper-large-v3-gguf",
+        revision: "274ad1d1cf680b7ee53cc70f78461394cd3a344b",
         files: &[ModelFile {
             path: "whisper-large-v3-Q5_K_M.gguf",
             bytes: 1_161_143_008,
@@ -270,6 +277,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Qwen3-ASR 1.7B",
         purpose: Purpose::Speech,
         repo: "handy-computer/Qwen3-ASR-1.7B-gguf",
+        revision: "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f",
         files: &[ModelFile {
             path: "Qwen3-ASR-1.7B-Q8_0.gguf",
             bytes: 2_185_030_624,
@@ -308,6 +316,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Nemotron 3.5 (fast)",
         purpose: Purpose::Speech,
         repo: "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf",
+        revision: "53ce288f69326b415aeef030cfcb02a08a8096dd",
         files: &[ModelFile {
             path: "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
             bytes: 751_094_240,
@@ -328,6 +337,7 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Whisper small (light, less accurate)",
         purpose: Purpose::Speech,
         repo: "handy-computer/whisper-small-gguf",
+        revision: "4afdc7942ecf1997f359deae48a63506b062eac4",
         files: &[ModelFile {
             path: "whisper-small-Q8_0.gguf",
             bytes: 269_751_136,
@@ -343,28 +353,54 @@ pub const CATALOG: &[ModelSpec] = &[
         needs_gpu: false,
         from_gb: 0,
     },
-    // Assistants, the best at telling an instruction from the story first
-    // (experiments/assistant/RESULTS.md, which has the memory too). The first
-    // one that fits is recommended: bigger was not better at this.
+    // Assistants. The first one that fits is recommended, so a bigger one stands
+    // first only when it was better at telling an instruction from the story
+    // (experiments/assistant/RESULTS.md, where the numbers are from). Memory of
+    // E4B and E2B: what they touch while they answer, and 1 GB; much of the file is
+    // a table of which little is read. Of the others: the measured peak.
+    // The recommendation from 16 GB on.
     ModelSpec {
-        id: "qwen3.5-9b",
-        name: "Qwen 3.5 9B",
+        id: "gemma-4-e4b",
+        name: "Gemma 4 E4B",
         purpose: Purpose::Assistant,
-        repo: "unsloth/Qwen3.5-9B-GGUF",
+        repo: "unsloth/gemma-4-E4B-it-qat-GGUF",
+        revision: "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265",
         files: &[ModelFile {
-            path: "Qwen3.5-9B-Q4_K_M.gguf",
-            bytes: 5_680_522_464,
-            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+            path: "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+            bytes: 4_215_695_776,
+            sha256: "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
         }],
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 9_100_000_000,
+        memory: 4_100_000_000,
         kv: Kv::F16,
-        note: "",
+        note: "Reliable and quick: 89 % right in our test, and it never took the story for an instruction. About 2 seconds for an instruction, also without a graphics chip.",
         retired: false,
         needs_gpu: false,
-        from_gb: 24,
+        from_gb: 16,
+    },
+    // Slower than E4B and not better at telling them apart.
+    ModelSpec {
+        id: "gemma-4-26b-a4b",
+        name: "Gemma 4 26B (mixture of experts)",
+        purpose: Purpose::Assistant,
+        repo: "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
+        revision: "7b92b5b28818151e8669af2e45e88d6086f490dd",
+        files: &[ModelFile {
+            path: "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+            bytes: 14_249_047_104,
+            sha256: "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
+        }],
+        languages: Languages::All,
+        names: false,
+        licence: "Apache-2.0",
+        memory: 18_900_000_000,
+        kv: Kv::F16,
+        note: "Not better than Gemma 4 E4B at instructions in our first test, and slower. A larger model for rewriting text.",
+        retired: false,
+        needs_gpu: true,
+        from_gb: 32,
     },
     // Memory: file + KV cache + 1 GB. The second file is a table read from disk
     // as needed, not held in memory.
@@ -373,11 +409,12 @@ pub const CATALOG: &[ModelSpec] = &[
         name: "Qwen4 35B (mixture of experts)",
         purpose: Purpose::Assistant,
         repo: "unsloth/Qwen4-35B-A3B-GGUF",
+        revision: "b068eeccbecff93347583944ec4d42bca763b8ce",
         files: &[
             ModelFile {
                 path: "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
-                bytes: 24_719_106_144,
-                sha256: "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
+                bytes: 25_096_552_544,
+                sha256: "a890a0e126b81d9718d67d35f848c6e92d63d25e34984d4d2d663cedb40fd9ce",
             },
             ModelFile {
                 path: "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
@@ -388,38 +425,42 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 26_000_000_000,
+        memory: 26_400_000_000,
         kv: Kv::F16,
-        note: "Not tried by us yet.",
+        note: "The largest. We tried only a smaller version of it, because this one does not fit into our computer.",
         retired: false,
         needs_gpu: true,
         from_gb: 48,
     },
+    // The most careful one, but slow without a graphics chip.
     ModelSpec {
-        id: "gemma-4-26b-a4b",
-        name: "Gemma 4 26B (mixture of experts)",
+        id: "qwen3.5-9b",
+        name: "Qwen 3.5 9B",
         purpose: Purpose::Assistant,
-        repo: "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
+        repo: "unsloth/Qwen3.5-9B-GGUF",
+        revision: "3885219b6810b007914f3a7950a8d1b469d598a5",
         files: &[ModelFile {
-            path: "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
-            bytes: 14_249_047_104,
-            sha256: "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
+            path: "Qwen3.5-9B-Q4_K_M.gguf",
+            bytes: 5_680_522_464,
+            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
         }],
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 19_900_000_000,
+        memory: 9_100_000_000,
         kv: Kv::F16,
-        note: "",
+        note: "Very careful: it never took the story for an instruction in our first test. Two to three times slower than Gemma 4 E4B.",
         retired: false,
-        needs_gpu: true,
-        from_gb: 32,
+        needs_gpu: false,
+        from_gb: 24,
     },
+    // Retired: slower than Gemma 4 E4B and not better. Who has it keeps it.
     ModelSpec {
         id: "qwen3.5-4b",
         name: "Qwen 3.5 4B",
         purpose: Purpose::Assistant,
         repo: "unsloth/Qwen3.5-4B-GGUF",
+        revision: "e87f176479d0855a907a41277aca2f8ee7a09523",
         files: &[ModelFile {
             path: "Qwen3.5-4B-Q4_K_M.gguf",
             bytes: 2_740_937_888,
@@ -431,15 +472,39 @@ pub const CATALOG: &[ModelSpec] = &[
         memory: 4_800_000_000,
         kv: Kv::F16,
         note: "",
-        retired: false,
+        retired: true,
         needs_gpu: false,
         from_gb: 16,
     },
+    // The recommendation for 8 GB.
+    ModelSpec {
+        id: "gemma-4-e2b",
+        name: "Gemma 4 E2B (light)",
+        purpose: Purpose::Assistant,
+        repo: "unsloth/gemma-4-E2B-it-qat-GGUF",
+        revision: "66a399f68ddd113b06dff02fca9523e55465d11d",
+        files: &[ModelFile {
+            path: "gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf",
+            bytes: 2_620_370_976,
+            sha256: "e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889",
+        }],
+        languages: Languages::All,
+        names: false,
+        licence: "Apache-2.0",
+        memory: 2_600_000_000,
+        kv: Kv::F16,
+        note: "For computers with little memory: 79 % right in our test. It took the story for an instruction in 3 of 173 passages; Undo takes that back. About 1 second for an instruction.",
+        retired: false,
+        needs_gpu: false,
+        from_gb: 0,
+    },
+    // Retired: finds far fewer instructions than Gemma 4 E2B.
     ModelSpec {
         id: "qwen3.5-2b",
         name: "Qwen 3.5 2B (lighter)",
         purpose: Purpose::Assistant,
         repo: "unsloth/Qwen3.5-2B-GGUF",
+        revision: "f6d5376be1edb4d416d56da11e5397a961aca8ae",
         files: &[ModelFile {
             path: "Qwen3.5-2B-Q4_K_M.gguf",
             bytes: 1_280_835_840,
@@ -451,7 +516,7 @@ pub const CATALOG: &[ModelSpec] = &[
         memory: 2_300_000_000,
         kv: Kv::F16,
         note: "",
-        retired: false,
+        retired: true,
         needs_gpu: false,
         from_gb: 0,
     },
