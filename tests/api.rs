@@ -461,10 +461,22 @@ fn the_pages_looks_and_habits_are_kept_by_the_server() {
     assert_eq!(get("/api/prefs").status, 403, "only for the page");
     // The page is coloured before it has asked for anything.
     let early = || String::from_utf8(get("/js/core/early.js").body).unwrap();
-    assert!(early().starts_with("localStorage.setItem(\"vocalink.theme\", \"dark\");"));
+    // The first line is the server's: one of four words, and nothing else of the page's.
+    let set = |script: &str| {
+        let line = script.lines().next().unwrap();
+        let at = line.find("localStorage.setItem").unwrap();
+        line[at..].to_string()
+    };
+    assert_eq!(
+        set(&early()),
+        "localStorage.setItem(\"vocalink.theme\", \"dark\");"
+    );
     assert!(early().contains("dataset.theme"));
     assert_eq!(change(json!({ "theme": "\"); alert(1); (\"" })), 200);
-    assert!(early().starts_with("localStorage.setItem(\"vocalink.theme\", \"auto\");"));
+    assert_eq!(
+        set(&early()),
+        "localStorage.setItem(\"vocalink.theme\", \"auto\");"
+    );
 }
 
 #[test]

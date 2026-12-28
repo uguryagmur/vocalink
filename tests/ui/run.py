@@ -1710,6 +1710,20 @@ def test_small_and_large(open_page):
     p.close()
 
 
+def test_prefs_survive_a_quick_reload(open_page):
+    p = open_page()
+    refuse = lambda route: route.abort() if route.request.method == "PATCH" else route.continue_()
+    p.context.route("**/api/prefs", refuse)
+    p.js("() => { app.view.set('theme', 'sepia'); app.view.set('theme', 'dark'); app.view.set('selbar', '0') }")
+    p.reload()
+    equal("what did not reach the server is not forgotten", p.js("['theme', 'selbar'].map(app.prefs.get)"), ["dark", "0"])
+    p.context.unroute("**/api/prefs", refuse)
+    p.reload()
+    p.wait("fetch('/api/prefs').then(r => r.json()).then(({ prefs }) => prefs?.theme === 'dark' && prefs.selbar === '0')")
+    check("and reaches it the next time", True)
+    p.close()
+
+
 def test_prefs(open_page):
     """Another port is another page to the browser: what it remembers is the server's."""
     p = open_page()

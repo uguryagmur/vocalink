@@ -39,7 +39,11 @@ async fn early(State(app): Shared) -> impl IntoResponse {
             .into_iter()
             .find(|&t| prefs.get("theme").is_some_and(|v| v == t))
             .unwrap_or("auto");
-        script = format!("localStorage.setItem(\"vocalink.theme\", \"{theme}\");\n");
+        // Unless the page's own is newer: chosen, but not sent before a reload.
+        script = format!(
+            "if (!(localStorage.getItem(\"vocalink-unsent\") || \"\").includes('\"theme\"')) \
+             localStorage.setItem(\"vocalink.theme\", \"{theme}\");\n"
+        );
     }
     if let Some((.., bytes)) = super::ASSETS.iter().find(|(name, ..)| *name == EARLY) {
         script.push_str(&String::from_utf8_lossy(bytes));
