@@ -1,0 +1,76 @@
+/* The content of the page: the writing itself. The shell owns everything around
+   it and defines the colours; the fallbacks are the light theme. */
+
+/* What ProseMirror needs. */
+.ProseMirror { position: relative; white-space: pre-wrap; overflow-wrap: break-word; font-variant-ligatures: none; }
+.ProseMirror-hideselection *::selection { background: transparent; }
+.ProseMirror-hideselection { caret-color: transparent; }
+.ProseMirror-selectednode { outline: 2px solid var(--accent, #2563c9); }
+img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; width: 0 !important; height: 0 !important; }
+
+.vi-page {
+  box-sizing: border-box; margin: 0 auto; outline: none; line-height: 1.55;
+  background: var(--page, #fff); color: var(--text, #1c1c1e); caret-color: var(--text, #1c1c1e);
+  box-shadow: 0 1px 6px #0003; font-kerning: normal;
+}
+.vi-page p, .vi-page h1, .vi-page h2, .vi-page h3 { margin: 0 0 8pt; line-height: inherit; }
+.vi-page h1, .vi-page h2, .vi-page h3, .vi-page .title { margin-top: 14pt; margin-bottom: 6pt; font-weight: bold; line-height: 1.3; }
+.vi-page > :first-child { margin-top: 0; }
+.vi-page .title { font-size: 2.2em; text-align: center; }
+.vi-page h1 { font-size: 1.7em; }
+.vi-page h2 { font-size: 1.4em; }
+.vi-page h3 { font-size: 1.15em; }
+.vi-page .pagebreak { display: block; margin: 8px 0; border-top: 2px dashed var(--edge, #c4c4c9); font: 11px system-ui, sans-serif; color: var(--muted, #6b6b70); text-align: center; user-select: none; }
+.vi-page .pagebreak::after { content: "page break"; }
+
+.vi-hl-find { background: color-mix(in srgb, var(--accent, #2563c9) 25%, transparent); }
+.vi-hl-reading { background: var(--highlight, #ffe58a); }
+
+/* Plain text and Markdown: a line is a line, not a paragraph. */
+.vi-md p, .vi-text p { margin: 0; min-height: 1.55em; }
+.vi-mono .vi-text, .vi-text.vi-mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace !important; font-size: 0.95em; }
+
+/* Markdown, rendered. */
+.vi-md .md-hide { display: none; }
+.vi-md p.md-blank { min-height: 0.8em; line-height: 0.8em; }
+/* Room for the cursor in an empty line. */
+.vi-md p.md-blank.md-source { line-height: inherit; }
+.vi-md p.md-heading { font-weight: bold; line-height: 1.3; padding-top: 10pt; padding-bottom: 4pt; }
+.vi-md p.md-heading:first-child { padding-top: 0; }
+.vi-md p.md-h1 { font-size: 1.7em; }
+.vi-md p.md-h2 { font-size: 1.4em; }
+.vi-md p.md-h3 { font-size: 1.15em; }
+.vi-md p.md-h4, .vi-md p.md-h5, .vi-md p.md-h6 { font-size: 1em; }
+.vi-md p.md-quote { border-left: 3px solid var(--edge, #c4c4c9); padding-left: 0.9em; color: var(--muted, #6b6b70); }
+.vi-md p.md-bullet, .vi-md p.md-number, .vi-md p.md-task { padding-left: 1.5em; text-indent: -1.5em; }
+.vi-md p.md-bullet:not(.md-source)::before { content: "•"; display: inline-block; width: 1.5em; text-indent: 0; text-align: center; }
+.vi-md p.md-source.md-bullet, .vi-md p.md-source.md-number, .vi-md p.md-source.md-task { padding-left: 1.5em; text-indent: 0; }
+.vi-md .md-number-mark { display: inline-block; min-width: 1.5em; text-indent: 0; color: var(--muted, #6b6b70); }
+.vi-md .md-box { width: 0.95em; height: 0.95em; margin: 0 0.45em 0 0.1em; vertical-align: -0.08em; accent-color: var(--accent, #2563c9); cursor: pointer; }
+.vi-md p.md-rule:not(.md-source) { height: 1.55em; background: linear-gradient(var(--edge, #c4c4c9), var(--edge, #c4c4c9)) center / 100% 1px no-repeat; }
+.vi-md .md-bold { font-weight: bold; }
+.vi-md .md-italic { font-style: italic; }
+.vi-md .md-strike { text-decoration: line-through; }
+.vi-md .md-link { color: var(--accent, #2563c9); text-decoration: underline; text-underline-offset: 2px; }
+.vi-md .md-image { color: var(--muted, #6b6b70); font-style: italic; border: 1px dashed var(--edge, #c4c4c9); border-radius: 4px; padding: 0 0.35em; }
+.vi-md span.md-code, .vi-md p.md-code, .vi-md p.md-fence, .vi-md p.md-fence-end { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.88em; }
+.vi-md span.md-code { background: color-mix(in srgb, var(--text, #1c1c1e) 8%, transparent); border-radius: 4px; padding: 0.05em 0.3em; }
+.vi-md p.md-code, .vi-md p.md-fence, .vi-md p.md-fence-end { background: color-mix(in srgb, var(--text, #1c1c1e) 6%, transparent); padding: 0 0.9em; line-height: 1.45; min-height: 1.45em; }
+.vi-md p.md-fence:not(.md-source) { border-radius: 6px 6px 0 0; min-height: 0.7em; }
+.vi-md p.md-fence-end:not(.md-source) { border-radius: 0 0 6px 6px; min-height: 0.7em; }
+
+/* A table is its rows side by side. The column widths are set on the cells, so
+   that the columns stay put when one row shows its source. */
+.vi-md p.md-row, .vi-md p.md-head { display: table-row; min-height: 0; }
+.vi-md .md-cells { display: contents; }
+.vi-md .md-cell { display: table-cell; box-sizing: content-box; padding: 0.15em 0.7em; border-bottom: 1px solid var(--line, #d0d0d4); vertical-align: top; white-space: normal; }
+.vi-md .md-th { font-weight: bold; border-bottom: 2px solid var(--edge, #c4c4c9); }
+.vi-md p.md-separator:not(.md-source) { display: none; }
+.vi-md p.md-row.md-source, .vi-md p.md-head.md-source { display: block; max-width: 100%; }
+.vi-md p.md-source.md-row, .vi-md p.md-source.md-head, .vi-md p.md-source.md-separator { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.88em; }
+
+@media print {
+  /* Paper is always black on white, whatever the theme. */
+  .vi-page { box-shadow: none; width: auto !important; min-height: 0 !important; padding: 0 !important; margin: 0; background: #fff; color: #000; }
+  .vi-hl-find, .vi-hl-reading { background: none; }
+}
