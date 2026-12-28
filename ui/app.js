@@ -17,7 +17,62 @@ const prefs = {
 };
 
 let doc = null;
-let engines = { models: [], apple: { available: false } };
+let engines = { models: [], command_models: [], apple: { available: false }, judge: { available: false } };
+
+// ---------------------------------------------------------------- theme
+
+// Applied first, so a dark page does not flash white while loading.
+const darkMac = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const theme = prefs.get("theme", "auto");
+  $("#theme").value = theme;
+  document.documentElement.dataset.theme = theme === "auto" ? (darkMac.matches ? "dark" : "light") : theme;
+}
+function setTheme(theme) {
+  prefs.set("theme", theme);
+  applyTheme();
+}
+darkMac.addEventListener("change", applyTheme);
+$("#theme").onchange = (e) => setTheme(e.target.value);
+applyTheme();
+
+// ---------------------------------------------------------------- tabs
+
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+
+function showTab(name) {
+  if (!tabs.some((t) => t.dataset.tab === name)) name = "file";
+  for (const tab of tabs) {
+    const on = tab.dataset.tab === name;
+    tab.setAttribute("aria-selected", on);
+    tab.tabIndex = on ? 0 : -1;
+    $("#panel-" + tab.dataset.tab).hidden = !on;
+  }
+  prefs.set("tab", name);
+}
+
+for (const [i, tab] of tabs.entries()) {
+  // A click on a tab must not take the cursor out of the page.
+  tab.onmousedown = (e) => e.preventDefault();
+  tab.onclick = () => showTab(tab.dataset.tab);
+  tab.onkeydown = (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = tabs[(to + tabs.length) % tabs.length];
+    showTab(next.dataset.tab);
+    next.focus();
+  };
+}
+showTab(prefs.get("tab", "file"));
+
+// Opens Settings at one of its parts.
+function showSettings(section) {
+  showTab("settings");
+  const panel = $("#panel-settings");
+  panel.scrollTop = section ? $(section).offsetTop - panel.offsetTop : 0;
+}
 
 // ---------------------------------------------------------------- server
 
@@ -266,6 +321,7 @@ function show(d) {
   editor = page;
   bindEditor();
   savedRange = null;
+  dictated = [];
   $("#title").value = d.title;
   $("#page-size").value = d.settings.page;
   $("#orientation").value = d.settings.landscape ? "l" : "p";
@@ -431,19 +487,25 @@ document.addEventListener("selectionchange", () => {
   if (block) $("#style").value = styleOf(block);
 });
 
-// Puts the cursor back where it was after a toolbar control took the focus.
-function focusEditor() {
+// Where the cursor is, or was before a toolbar control took the focus.
+function cursorRange() {
   const sel = getSelection();
   // savedRange is updated late (selectionchange is queued), so a selection
   // still on the page wins over it.
-  if (sel.rangeCount && editor.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange();
+  if (sel.rangeCount && editor.contains(sel.anchorNode)) return sel.getRangeAt(0).cloneRange();
+  if (savedRange && editor.contains(savedRange.startContainer)) return savedRange.cloneRange();
+  const range = document.createRange();
+  range.selectNodeContents(editor.lastElementChild || editor);
+  range.collapse(false);
+  return range;
+}
+
+// Puts the cursor back where it was after a toolbar control took the focus.
+function focusEditor() {
+  savedRange = cursorRange();
   editor.focus({ preventScroll: true });
-  sel.removeAllRanges();
-  if (savedRange && editor.contains(savedRange.startContainer)) sel.addRange(savedRange);
-  else {
-    sel.selectAllChildren(editor.lastElementChild || editor);
-    sel.collapseToEnd();
-  }
+  getSelection().removeAllRanges();
+  getSelection().addRange(savedRange);
 }
 
 function currentBlock() {
@@ -582,12 +644,23 @@ function refreshOutline() {
 
 // ---------------------------------------------------------------- engines and voices
 
+let enginesTimer = null;
 async function refreshEngines() {
-  engines = await (await api("/api/engines")).json();
+  clearTimeout(enginesTimer);
+  const found = await (await api("/api/engines")).json();
+  engines = { command_models: [], judge: { available: false }, ...found };
   refreshModelList();
-  refreshModelTable();
-  if (engines.models.some((m) => m.progress != null)) setTimeout(() => refreshEngines().catch(fail), 1000);
+  refreshSmart();
+  refreshModelTables();
+  if (allModels().some((m) => m.progress != null)) {
+    clearTimeout(enginesTimer);
+    enginesTimer = setTimeout(() => refreshEngines().catch(fail), 1000);
+  }
 }
+
+const allModels = () => [...engines.models, ...engines.command_models];
+const size = (bytes) => (bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB");
+const dictating = () => Boolean(recording || starting || pending);
 
 function refreshModelList() {
   const lang = $("#lang").value;
@@ -612,25 +685,91 @@ function refreshNames() {
   $("#names").placeholder = used ? "Names to recognise, comma separated" : "This model ignores names: choose Whisper to use them";
 }
 
-function refreshModelTable() {
-  $("#models-dialog table").replaceChildren(...engines.models.map((m) => {
-    const row = document.createElement("tr");
-    const cell = (content) => { const td = document.createElement("td"); td.append(content); row.append(td); };
-    cell(m.name);
-    cell((m.bytes / 1e9).toFixed(1) + " GB");
-    cell(m.langs.includes("tr") ? "English, Turkish" : "English");
-    if (m.downloaded) cell("✓ ready");
-    else if (m.progress != null) cell(Math.floor((100 * m.progress) / m.bytes) + " %");
-    else {
-      const button = document.createElement("button");
-      button.textContent = m.error ? "Retry" : "Download";
-      button.title = m.error || "";
-      button.onclick = () => api("/api/models/" + m.id, { method: "POST" }).then(refreshEngines).catch(fail);
-      cell(button);
-    }
-    return row;
-  }));
+// The command model that checks doubtful phrases; "" means none.
+function smartModel() {
+  const wanted = prefs.get("smart", "");
+  const ready = engines.command_models.filter((m) => m.downloaded);
+  if (!engines.judge.available || wanted === "off") return "";
+  return (ready.find((m) => m.id === wanted) || ready[0])?.id ?? "";
 }
+
+function refreshSmart() {
+  const ready = engines.command_models.filter((m) => m.downloaded);
+  $("#smart").replaceChildren(new Option("Off", "off"), ...ready.map((m) => new Option(m.name, m.id)));
+  $("#smart").value = smartModel() || "off";
+  const on = $("#commands").checked;
+  $("#smart").disabled = !on || !engines.judge.available;
+  $("#judge-note").textContent = !engines.judge.available
+    ? "Smart check is not available" + (engines.judge.reason ? `: ${engines.judge.reason}` : ".")
+    : ready.length ? "Smart check looks again at phrases that may be part of your story." : "To use Smart check, download one of its models under AI models.";
+}
+
+function modelRow(m, purpose) {
+  const row = document.createElement("li");
+  row.dataset.id = m.id;
+  const add = (tag, text, className) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    if (className) el.className = className;
+    row.append(el);
+    return el;
+  };
+  const button = (label, action) => {
+    const el = add("button", label);
+    el.onclick = () => action().catch(fail);
+    return el;
+  };
+  const about = add("div", "", "about");
+  const name = document.createElement("b");
+  name.textContent = m.name;
+  const detail = document.createElement("div");
+  detail.className = "muted";
+  detail.textContent = [purpose, m.note].filter(Boolean).join(" · ");
+  about.append(name, detail);
+  add("span", size(m.bytes), "size");
+  if (m.downloaded) {
+    add("span", "✓ ready");
+    const remove = button("Delete", () => deleteModel(m));
+    remove.disabled = dictating();
+    if (remove.disabled) remove.title = "Stop dictating first.";
+  } else if (m.progress != null) {
+    const bar = add("progress", "");
+    bar.max = m.bytes;
+    bar.value = m.progress;
+    add("span", Math.floor((100 * m.progress) / m.bytes) + " %");
+    button("Cancel", () => api("/api/models/" + m.id, { method: "DELETE" }).then(refreshEngines));
+  } else {
+    if (m.error) add("span", m.error, "error");
+    button(m.error ? "Retry" : "Download", () => api("/api/models/" + m.id, { method: "POST" }).then(refreshEngines));
+  }
+  return row;
+}
+
+function refreshModelTables() {
+  const focused = document.activeElement?.closest?.(".models li")?.dataset.id;
+  const languages = (m) => (m.langs.includes("tr") ? "English, Turkish" : "English");
+  $("#speech-models").replaceChildren(...engines.models.map((m) => modelRow(m, "Writes down what you say: " + languages(m))));
+  $("#command-models").replaceChildren(...engines.command_models.map((m) => modelRow(m, "Checks spoken commands: " + languages(m))));
+  if (!engines.command_models.length) $("#command-models").textContent = "None available.";
+  const used = allModels().reduce((sum, m) => sum + (m.downloaded ? m.bytes : m.progress || 0), 0);
+  $("#disk").textContent = "Disk space used by AI models: " + size(used);
+  if (focused) $(`.models li[data-id="${CSS.escape(focused)}"] button`)?.focus();
+}
+
+async function deleteModel(m) {
+  if (dictating() || !(await ask(`Delete “${m.name}”? This frees ${size(m.bytes)}. You can download it again later.`))) return;
+  if (dictating()) return say("Stop dictating before deleting a model.");
+  await api("/api/models/" + m.id, { method: "DELETE" });
+  // A deleted model must not stay chosen.
+  for (const key of ["model.en", "model.tr", "smart"]) {
+    if (prefs.get(key, "") === m.id) localStorage.removeItem("vocalink." + key);
+  }
+  await refreshEngines();
+}
+
+$("#commands").checked = prefs.get("commands", "1") === "1";
+$("#commands").onchange = (e) => { prefs.set("commands", e.target.checked ? "1" : "0"); refreshSmart(); };
+$("#smart").onchange = (e) => prefs.set("smart", e.target.value);
 
 async function refreshVoices() {
   const lang = $("#lang").value;
@@ -652,7 +791,7 @@ $("#model").onchange = (e) => { prefs.set("model." + $("#lang").value, e.target.
 $("#engine").onchange = (e) => { prefs.set("engine", e.target.value); refreshModelList(); };
 $("#voice").onchange = (e) => prefs.set("voice." + $("#lang").value, e.target.value);
 $("#rate").onchange = (e) => prefs.set("rate", e.target.value);
-$("#models").onclick = () => { refreshEngines().catch(fail); $("#models-dialog").showModal(); };
+$("#models").onclick = () => { refreshEngines().catch(fail); showSettings("#models-section"); };
 
 // ---------------------------------------------------------------- dictation
 
@@ -666,11 +805,12 @@ async function startDictation() {
     const model = engines.models.find((m) => m.id === $("#model").value);
     if (!model?.downloaded) {
       say("Download the speech model first.");
-      $("#models-dialog").showModal();
+      showSettings("#models-section");
       return;
     }
   }
   starting = true;
+  refreshModelTables();
   stopReading();
   let stream, ctx;
   try {
@@ -692,13 +832,14 @@ async function startDictation() {
     $("#dictate").classList.add("on");
     $("#dictate").textContent = "■ Stop dictating";
     say("");
-    status("Listening… text appears when you pause. Say “new paragraph” to start one.");
+    status("Listening… text appears when you pause." + ($("#commands").checked ? " Say “new paragraph” to start one." : ""));
   } catch (e) {
     stream?.getTracks().forEach((t) => t.stop());
     ctx?.close();
     say("Cannot use the microphone: " + e.message);
   } finally {
     starting = false;
+    refreshModelTables();
   }
 }
 
@@ -742,6 +883,7 @@ function stopDictation() {
   $("#dictate").textContent = "🎙 Dictate";
   $("#level i").style.width = "0";
   status(pending ? "Finishing…" : "Ready");
+  refreshModelTables();
 }
 
 async function toWav(chunk, rate) {
@@ -767,24 +909,36 @@ async function toWav(chunk, rate) {
 // Pieces are transcribed one at a time so the text stays in spoken order.
 function send(chunk, rate, lang) {
   pending++;
-  const query = new URLSearchParams({
+  const params = {
     doc: doc.id, lang, engine: $("#engine").value, model: $("#model").value, names: doc.settings.names,
-  });
+    commands: $("#commands").checked ? 1 : 0, smart: $("#commands").checked ? smartModel() : "",
+  };
   const wav = toWav(chunk, rate);
   queue = queue.then(async () => {
     try {
       status("Writing…");
+      // Asked only now: the passage before this one may have opened a quotation.
+      const query = new URLSearchParams({ ...params, quote: quoteOpen() ? 1 : 0 });
       const res = await api("/api/transcribe?" + query, { method: "POST", body: await wav });
-      const { text } = await res.json();
+      const { text, action, warning } = await res.json();
       await dialogsClosed();
-      insertDictated(text);
+      let problem = "";
+      if (action === "undo") problem = undoDictated();
+      if (text) insertDictated(text);
+      const notes = [problem, warning].filter(Boolean).join(" ");
+      if (notes) say(notes);
     } catch (e) {
       failures++;
+      // "Scratch that" must not reach past a passage that is missing.
+      dictated = [];
       // An HTTP status means the server got the audio and stored it first.
       say(`Could not write one passage (${e.message}). ` + (e.status ? "Its recording is kept in the audio folder." : "Please say it again."));
     } finally {
       pending--;
-      if (!pending) status(recording ? "Listening…" : "Ready");
+      if (!pending) {
+        status(recording ? "Listening…" : "Ready");
+        refreshModelTables();
+      }
     }
   });
 }
@@ -795,34 +949,91 @@ async function dialogsClosed() {
   while ((open = document.querySelector("dialog[open]"))) await new Promise((done) => open.addEventListener("close", done, { once: true }));
 }
 
-function insertDictated(text) {
-  // Models write [BLANK_AUDIO] or (music) for noise; real brackets are kept.
-  text = text.replace(/\[BLANK_AUDIO\]/g, "").trim();
-  if (/^(\[[^\]]*\]|\([^)]*\))\.?$/.test(text)) return;
-  if (!text) return;
+// The text of the current paragraph before or after the cursor, line breaks included.
+function textBeside(range, before) {
+  const block = currentBlockAt(range);
+  const part = range.cloneRange();
+  part.collapse(!before);
+  if (block) before ? part.setStart(block, 0) : part.setEnd(block, block.childNodes.length);
+  const box = part.cloneContents();
+  box.querySelectorAll("br, .pagebreak").forEach((br) => br.replaceWith("\n"));
+  return box.textContent.replace(/\u00a0/g, " ");
+}
+
+function quoteOpen() {
+  const range = cursorRange();
+  range.collapse(false);
+  const before = textBeside(range, true);
+  return before.lastIndexOf("“") > before.lastIndexOf("”");
+}
+
+// Punctuation that belongs to the word before it, and marks that the next word belongs to.
+const CLOSING = /^[.,;:!?…)\]}”’»]/;
+const OPENING = /([\s([{“‘«-]|(^|\s)["'])$/;
+
+// Dictated passages of this document that "scratch that" can still take back.
+let dictated = [];
+const snapshot = () => JSON.stringify(serialize(editor));
+
+// Runs an edit of the page on behalf of dictation, leaving the focus where it was.
+function atCursor(edit) {
   const elsewhere = document.activeElement !== editor && document.activeElement?.matches("input, select");
   const back = elsewhere ? document.activeElement : null;
   focusEditor();
   getSelection().collapseToEnd();
-  const command = text.toLocaleLowerCase(recording?.lang || $("#lang").value).replace(/[.,!?]/g, "").trim();
-  if (["new paragraph", "yeni paragraf"].includes(command)) exec("insertParagraph");
-  else if (["new line", "yeni satır"].includes(command)) exec("insertLineBreak");
-  else {
-    const range = getSelection().getRangeAt(0);
-    const block = currentBlockAt(range);
-    const before = range.cloneRange();
-    if (block) before.setStart(block, 0);
-    const previous = before.toString();
-    // No space after an opening bracket or quote; a closing " does need one.
-    const opening = /[\s(“‘-]$|(^|\s)["']$/.test(previous);
-    const after = range.cloneRange();
-    if (block) after.setEnd(block, block.childNodes.length);
-    const glued = /^[\p{L}\p{N}]/u.test(after.toString());
-    exec("insertText", (previous && !opening ? " " : "") + text + (glued ? " " : ""));
-  }
+  edit();
   savedRange = getSelection().getRangeAt(0).cloneRange();
   getSelection().anchorNode.parentElement?.scrollIntoView({ block: "nearest" });
   back?.focus();
+}
+
+// '\n' in the text is a line break and '\u2029' a new paragraph.
+function insertDictated(text) {
+  // Models write [BLANK_AUDIO] or (music) for noise; real brackets are kept.
+  text = text.replace(/\[BLANK_AUDIO\]/g, "").replace(/^[ \t]+|[ \t]+$/g, "");
+  if (!text || /^(\[[^\]]*\]|\([^)]*\))\.?$/.test(text)) return;
+  atCursor(() => {
+    const passage = { before: snapshot(), nodes: [...editor.cloneNode(true).childNodes], steps: 0 };
+    const step = (command, value) => { exec(command, value); passage.steps++; };
+    const parts = text.split(/(\n|\u2029)/);
+    parts.forEach((part, i) => {
+      if (part === "\n") return step("insertLineBreak");
+      if (part === "\u2029") return step("insertParagraph");
+      part = part.trim();
+      if (!part) return;
+      const range = getSelection().getRangeAt(0);
+      let previous = textBeside(range, true);
+      if (CLOSING.test(part)) {
+        for (let spaces = previous.length - previous.replace(/ +$/, "").length; spaces; spaces--) step("delete");
+        previous = previous.replace(/ +$/, "");
+      }
+      const space = previous && !CLOSING.test(part) && !OPENING.test(previous);
+      const glued = i === parts.length - 1 && !OPENING.test(part) && /^[\p{L}\p{N}“]/u.test(textBeside(range, false));
+      step("insertText", (space ? " " : "") + part + (glued ? " " : ""));
+    });
+    passage.after = snapshot();
+    if (passage.after !== passage.before) dictated = [...dictated.slice(-19), passage];
+  });
+}
+
+// Takes back exactly the last dictated passage. Returns why not, if it cannot.
+function undoDictated() {
+  const passage = dictated.at(-1);
+  if (!passage) return "There are no dictated words that can be taken back.";
+  if (snapshot() !== passage.after) return "The page was changed after your last dictated words, so they were not removed. Please delete them by hand.";
+  dictated.pop();
+  atCursor(() => {
+    // The browser's own Undo keeps ⌘Z working. It may group edits differently, so check.
+    let undone = 0;
+    while (undone < passage.steps && snapshot() !== passage.before) { exec("undo"); undone++; }
+    if (snapshot() === passage.before) return;
+    while (undone--) exec("redo");
+    editor.replaceChildren(...passage.nodes);
+    getSelection().selectAllChildren(editor.lastElementChild || editor);
+    getSelection().collapseToEnd();
+    changed();
+  });
+  return "";
 }
 
 function currentBlockAt(range) {
@@ -862,79 +1073,112 @@ function sentences(block, lang) {
     });
 }
 
+// What to read: a list of sentences and the part of it to start with.
 function toRead(scope, lang) {
   const blocks = [...editor.children];
   const cursor = savedRange;
   const block = currentBlock() || blocks[0];
   const at = blocks.indexOf(block);
   const all = (list) => list.flatMap((b) => sentences(b, lang));
+  const whole = (list) => ({ list, from: 0, to: list.length });
   if (scope === "selection") {
-    if (!cursor || cursor.collapsed) return [];
-    return all(blocks.filter((b) => cursor.intersectsNode(b))).flatMap((r) => {
+    if (!cursor || cursor.collapsed) return whole([]);
+    return whole(all(blocks.filter((b) => cursor.intersectsNode(b))).flatMap((r) => {
       // Skip sentences that end before the selection or start after it.
       if (r.compareBoundaryPoints(Range.START_TO_END, cursor) <= 0 || r.compareBoundaryPoints(Range.END_TO_START, cursor) >= 0) return [];
       if (r.compareBoundaryPoints(Range.START_TO_START, cursor) < 0) r.setStart(cursor.startContainer, cursor.startOffset);
       if (r.compareBoundaryPoints(Range.END_TO_END, cursor) > 0) r.setEnd(cursor.endContainer, cursor.endOffset);
       return [r];
-    });
+    }));
   }
-  if (scope === "paragraph") return all([block]);
+  if (scope === "paragraph") return whole(all([block]));
   if (scope === "chapter") {
     let from = at, to = at + 1;
     while (from > 0 && blocks[from].tagName !== "H1") from--;
     while (to < blocks.length && blocks[to].tagName !== "H1") to++;
-    return all(blocks.slice(from, to));
+    return whole(all(blocks.slice(from, to)));
   }
-  // "sentence" and "here" start at the sentence under the cursor.
-  let here = sentences(block, lang);
+  // "sentence" and "here" start at the sentence under the cursor. The list holds
+  // the whole book, so that "previous sentence" can go back.
+  const earlier = all(blocks.slice(0, at));
+  const here = sentences(block, lang);
   const found = here.findIndex((r) => cursor && r.comparePoint(cursor.startContainer, cursor.startOffset) <= 0);
-  here = here.slice(found < 0 ? Math.max(0, here.length - 1) : found);
-  return scope === "sentence" ? here.slice(0, 1) : [...here, ...all(blocks.slice(at + 1))];
+  const from = earlier.length + (found < 0 ? Math.max(0, here.length - 1) : found);
+  const list = [...earlier, ...here, ...all(blocks.slice(at + 1))];
+  if (scope === "sentence") return here.length ? { list, from, to: from + 1 } : whole([]);
+  return { list, from, to: list.length };
 }
+
+const readingControls = (on) => {
+  for (const id of ["#prev", "#pause", "#next", "#stop"]) $(id).disabled = !on;
+  $("#pause").textContent = "Pause";
+};
 
 async function read(scope) {
   if (recording) stopDictation();
   const lang = $("#lang").value;
-  const list = toRead(scope, lang);
+  const { list, from, to } = toRead(scope, lang);
   stopReading(false);
-  if (!list.length) return say(scope === "selection" ? "Select the text to read first." : "There is nothing to read here.");
+  if (from >= to) return say(scope === "selection" ? "Select the text to read first." : "There is nothing to read here.");
   // Created and resumed inside the click, which Safari requires.
   audio ??= new AudioContext();
   audio.resume();
-  const session = (reading = { list, i: 0, source: null });
-  $("#pause").disabled = $("#stop").disabled = false;
-  $("#pause").textContent = "Pause";
+  const session = (reading = { list, i: from, to, single: scope === "sentence", moved: false, source: null });
+  readingControls(true);
   const voice = $("#voice").value, rate = +$("#rate").value;
-  const fetchSound = async (range) => {
-    const text = range.toString().trim();
-    if (!text) return null;
-    const res = await api("/api/speak", { method: "POST", json: { text, lang, voice, rate } });
-    return audio.decodeAudioData(await res.arrayBuffer());
+  const sounds = new Map();
+  const sound = (i) => {
+    if (!sounds.has(i)) {
+      const text = list[i].toString().trim();
+      const fetched = !text ? Promise.resolve(null) : api("/api/speak", { method: "POST", json: { text, lang, voice, rate } })
+        .then((res) => res.arrayBuffer()).then((data) => audio.decodeAudioData(data));
+      fetched.catch(() => {});
+      sounds.set(i, fetched);
+    }
+    return sounds.get(i);
   };
   try {
-    let next = fetchSound(list[0]);
-    for (; session.i < list.length; session.i++) {
-      const buffer = await next;
+    while (session.i < session.to) {
+      const i = session.i;
+      session.moved = false;
+      const buffer = await sound(i);
       if (reading !== session) return;
+      if (session.moved) continue;
       // Fetch the following sentence while this one plays, to avoid gaps.
-      next = session.i + 1 < list.length ? fetchSound(list[session.i + 1]) : null;
-      next?.catch(() => {});
-      if (!buffer) continue;
-      const range = list[session.i];
-      if (window.Highlight) CSS.highlights.set("reading", new Highlight(range));
-      range.startContainer.parentElement?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      await new Promise((done) => {
-        session.source = new AudioBufferSourceNode(audio, { buffer });
-        session.source.connect(audio.destination);
-        session.source.onended = done;
-        session.source.start();
-      });
-      if (reading !== session) return;
+      if (i + 1 < session.to) sound(i + 1);
+      if (buffer) {
+        const range = list[i];
+        if (window.Highlight) CSS.highlights.set("reading", new Highlight(range));
+        range.startContainer.parentElement?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        await new Promise((done) => {
+          session.source = new AudioBufferSourceNode(audio, { buffer });
+          session.source.connect(audio.destination);
+          session.source.onended = done;
+          session.source.start();
+        });
+        if (reading !== session) return;
+      }
+      if (!session.moved) session.i++;
     }
     stopReading(false);
   } catch (e) {
     if (reading === session) { stopReading(false); fail(e); }
   }
+}
+
+// Previous (-1) or next (1) sentence.
+function skip(by) {
+  if (!reading) return;
+  const to = Math.max(0, reading.i + by);
+  if (reading.single) {
+    if (to >= reading.list.length) return;
+    reading.to = to + 1;
+  }
+  reading.i = to;
+  reading.moved = true;
+  audio.resume();
+  $("#pause").textContent = "Pause";
+  reading.source?.stop();
 }
 
 // Stopping leaves the cursor at the sentence being read, ready to be changed.
@@ -945,8 +1189,7 @@ function stopReading(moveCursor = true) {
   source?.stop();
   audio.resume();
   window.CSS?.highlights?.delete("reading");
-  $("#pause").disabled = $("#stop").disabled = true;
-  $("#pause").textContent = "Pause";
+  readingControls(false);
   const range = list[i];
   if (moveCursor && range && editor.contains(range.startContainer)) {
     editor.focus({ preventScroll: true });
@@ -958,6 +1201,9 @@ for (const button of document.querySelectorAll("[data-read]")) {
   button.onmousedown = (e) => e.preventDefault();
   button.onclick = () => read(button.dataset.read).catch(fail);
 }
+for (const id of ["#prev", "#pause", "#next", "#stop"]) $(id).onmousedown = (e) => e.preventDefault();
+$("#prev").onclick = () => skip(-1);
+$("#next").onclick = () => skip(1);
 $("#pause").onclick = () => {
   const paused = $("#pause").textContent === "Resume";
   paused ? audio.resume() : audio.suspend();
@@ -965,21 +1211,115 @@ $("#pause").onclick = () => {
 };
 $("#stop").onclick = () => stopReading();
 
+// ---------------------------------------------------------------- keyboard shortcuts
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const click = (selector) => () => $(selector).click();
+const toggleDictation = () => (recording ? stopDictation() : startDictation());
+
+function setStyle(style) {
+  $("#style").value = style;
+  $("#style").dispatchEvent(new Event("change"));
+}
+
+function changeRate(by) {
+  $("#rate").value = +$("#rate").value + by;
+  prefs.set("rate", $("#rate").value);
+  status("Voice speed " + (+$("#rate").value).toFixed(1) + (reading ? " (from the next reading)" : ""));
+}
+
+function cycleTheme() {
+  const order = ["auto", "light", "dark"];
+  setTheme(order[(order.indexOf(prefs.get("theme", "auto")) + 1) % order.length]);
+  status("Theme: " + $("#theme").selectedOptions[0].text);
+}
+
+// Keys are written "mod+shift+Code": mod is ⌘ on a Mac and Ctrl elsewhere,
+// ctrl is the Control key of a Mac. `on` names the control that gets the tooltip.
+const SHORTCUTS = [
+  { name: "Start or stop dictating", keys: [...(MAC ? ["ctrl+Space"] : []), "mod+Space", "mod+D"], run: toggleDictation, on: "#dictate" },
+  ...["Sentence", "Paragraph", "Chapter", "From cursor", "Selection"].map((what, i) => {
+    const scope = ["sentence", "paragraph", "chapter", "here", "selection"][i];
+    return { name: "Read aloud: " + what.toLowerCase(), keys: ["mod+" + (i + 1)], run: () => read(scope).catch(fail), on: `[data-read="${scope}"]` };
+  }),
+  { name: "Pause or resume reading", keys: ["mod+shift+Space"], run: click("#pause"), on: "#pause" },
+  { name: "Stop reading", keys: ["Escape", "mod+Period"], run: () => stopReading(), on: "#stop" },
+  { name: "Previous sentence while reading", keys: ["alt+ArrowUp"], run: () => skip(-1), on: "#prev", reading: true },
+  { name: "Next sentence while reading", keys: ["alt+ArrowDown"], run: () => skip(1), on: "#next", reading: true },
+  { name: "Slower voice", keys: ["mod+shift+Comma"], run: () => changeRate(-0.1), on: "#speed" },
+  { name: "Faster voice", keys: ["mod+shift+Period"], run: () => changeRate(0.1), on: "#speed" },
+  { name: "Normal text", keys: ["mod+alt+0"], run: () => setStyle("p"), on: "#style" },
+  ...[1, 2, 3].map((n) => ({ name: "Heading " + n, keys: ["mod+alt+" + n], run: () => setStyle("h" + n), on: "#style" })),
+  { name: "Title", keys: ["mod+alt+T"], run: () => setStyle("title"), on: "#style" },
+  ...[["Align left", "L", "justifyLeft"], ["Centre", "E", "justifyCenter"], ["Align right", "R", "justifyRight"], ["Justify", "J", "justifyFull"]]
+    .map(([name, key, cmd]) => ({ name, keys: ["mod+shift+" + key], run: click(`[data-cmd="${cmd}"]`), on: `[data-cmd="${cmd}"]` })),
+  { name: "Save", keys: ["mod+S"], run: () => save(), on: "#saved" },
+  { name: "Save as Word", keys: ["mod+shift+S"], run: click("#export"), on: "#export" },
+  { name: "Open Word file", keys: ["mod+O"], run: click("#import"), on: "#import" },
+  { name: "Print", keys: ["mod+P"], run: click("#print"), on: "#print" },
+  { name: "Settings", keys: ["mod+Comma"], run: () => { showSettings(); $("#tab-settings").focus(); }, on: "#tab-settings" },
+  { name: "Keyboard shortcuts", keys: ["mod+Slash"], run: () => showSettings("#shortcuts-section"), on: "#shortcuts-section h2" },
+  { name: "Change theme", keys: ["mod+shift+D"], run: cycleTheme, on: "#theme" },
+];
+
+function keyLabel(combo) {
+  const parts = combo.split("+");
+  const key = parts.pop();
+  const shown = { Escape: "Esc", Period: ".", Comma: ",", Slash: "/", ArrowUp: "↑", ArrowDown: "↓" }[key] || key;
+  const mods = MAC ? { mod: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" } : { mod: "Ctrl+", alt: "Alt+", shift: "Shift+" };
+  return parts.map((p) => mods[p]).join("") + shown;
+}
+
+function showShortcuts() {
+  $("#shortcuts").replaceChildren(...SHORTCUTS.map((s) => {
+    const row = document.createElement("tr");
+    for (const text of [s.name, s.keys.map(keyLabel).join("  or  ")]) row.insertCell().textContent = text;
+    return row;
+  }));
+  const tips = new Map();
+  for (const s of SHORTCUTS) {
+    const el = $(s.on);
+    // A control with several shortcuts says which key does what.
+    const several = SHORTCUTS.filter((other) => other.on === s.on).length > 1;
+    const keys = s.keys.map(keyLabel).join(", ");
+    if (!tips.has(el)) tips.set(el, [el.title || (several ? "" : s.name)]);
+    tips.get(el).push(several ? `${s.name}: ${keys}` : `(${keys})`);
+  }
+  for (const [el, tip] of tips) el.title = tip.filter(Boolean).join(" ");
+}
+
+// The combination pressed, or null when the keys are for typing.
+function combo(e) {
+  // AltGr (and Ctrl+Alt on Windows) types characters such as ₺ or @.
+  if (e.getModifierState("AltGraph")) return null;
+  if (!MAC && e.metaKey) return null;
+  if (!MAC && e.ctrlKey && e.altKey && e.key.length === 1 && !/[a-z0-9]/i.test(e.key)) return null;
+  let key = e.code;
+  // Letters follow the keyboard layout; with ⌥ the Mac reports another character.
+  if (/^[a-z]$/i.test(e.key)) key = e.key.toUpperCase();
+  else if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+  else if (/^(Digit|Numpad)\d$/.test(e.code)) key = e.code.at(-1);
+  else if (e.key === "Escape") key = "Escape";
+  const mods = [(MAC ? e.metaKey : e.ctrlKey) && "mod", MAC && e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift"];
+  return [...mods.filter(Boolean), key].join("+");
+}
+
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") stopReading();
-  if (!(e.ctrlKey || e.metaKey)) return;
-  const key = e.key.toLowerCase();
-  if (e.shiftKey && key === "d") recording ? stopDictation() : startDictation();
-  else if (e.shiftKey && key === "r") read("paragraph").catch(fail);
-  else if (key === "s") save();
-  else return;
-  e.preventDefault();
+  if (e.isComposing) return;
+  const pressed = combo(e);
+  const shortcut = pressed && SHORTCUTS.find((s) => s.keys.includes(pressed));
+  if (!shortcut || (shortcut.reading && !reading)) return;
+  // Esc also has its usual job, such as closing a dialog.
+  if (pressed !== "Escape") e.preventDefault();
+  if (e.repeat || (pressed !== "Escape" && document.querySelector("dialog[open]"))) return;
+  shortcut.run();
 });
 
 // ---------------------------------------------------------------- start
 
 (async function start() {
   bindEditor();
+  showShortcuts();
   for (const select of [$("#selfont"), $("#docfont")]) FONTS.forEach((f) => select.add(new Option(f, f)));
   for (const select of [$("#selsize"), $("#docsize")]) SIZES.forEach((s) => select.add(new Option(s, s)));
   document.execCommand("defaultParagraphSeparator", false, "p");
