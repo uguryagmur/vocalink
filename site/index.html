@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VocalInk: talk to write, free and on your own computer</title>
+<meta name="description" content="A free, open-source writing app for Mac and Linux. Speak and it writes, say what to change, and hear it read back. It runs on your own computer.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://uguryagmur.github.io/vocalink/">
+<meta property="og:title" content="VocalInk: talk to write">
+<meta property="og:description" content="A free, open-source writing app for Mac and Linux that runs on your own computer.">
+<meta property="og:image" content="https://uguryagmur.github.io/vocalink/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="VocalInk. Say it, and it is written.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+
+<header class="top">
+  <a class="brand" href="./">
+    <svg class="nib" viewBox="848 188 304 548" aria-hidden="true"><use href="img/mark.svg#mark"/></svg>
+    <span>VocalInk</span>
+  </a>
+  <nav aria-label="Page">
+    <a href="#speak">What it does</a>
+    <a href="#private">Privacy</a>
+    <a href="#install">Install</a>
+    <a href="#questions">Questions</a>
+    <a href="https://github.com/uguryagmur/vocalink">Source</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero" aria-labelledby="hero-title">
+  <div class="pitch">
+    <svg class="big-nib" viewBox="848 188 304 548" aria-hidden="true"><use href="img/mark.svg#mark"/></svg>
+    <h1 id="hero-title">Say it.<br>It’s <span class="inked">written.
+      <svg viewBox="0 0 300 30" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 20C60 8 118 7 164 13S250 24 296 9"/></svg></span></h1>
+    <p class="lead">VocalInk is a free writing app for Mac and Linux: talk to write, say what to change, and hear it read back, all on your own computer.</p>
+
+    <div class="get" id="download">
+      <p class="buttons">
+        <a class="button" data-system="mac" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-macos-arm64.zip">Download for Mac<small>Apple Silicon, macOS 26 or later</small></a>
+        <a class="button" data-system="linux" href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-linux-x86_64.tar.gz">Download for Linux<small>x86_64, opens in your browser</small></a>
+      </p>
+      <p class="other-system" hidden>There is no ready download for this system. VocalInk runs on Macs with Apple Silicon and on Linux, where you can also <a href="https://github.com/uguryagmur/vocalink#readme">build it from source</a>. There is no Windows or phone version.</p>
+      <p class="small">Free, GPL-3.0-or-later. No account. <button type="button" class="link all-systems" hidden>Show all downloads</button></p>
+    </div>
+  </div>
+
+  <figure class="demo">
+    <div class="sheet" aria-hidden="true">
+      <p class="doc-title">The lighthouse</p>
+      <p class="story"><span class="s">The keeper climbed the stairs at dusk. </span><span class="s">The lamp was already warm. </span><span class="s">Below, the sea had turned the colour of slate. </span><span class="s extra">It was very dark. </span><span class="s extra">Really very dark. </span><span class="s extra">Extremely, unbelievably dark. </span></p>
+      <div class="voice">
+        <svg class="wave" viewBox="0 0 240 40" preserveAspectRatio="none"><path d="M0 20C4.8 20 4.8 17 9.6 17C14.4 17 14.4 26 19.2 26C24 26 24 16 28.8 16C33.6 16 33.6 31 38.4 31C43.2 31 43.2 12 48 12C52.8 12 52.8 37 57.6 37C62.4 37 62.4 11 67.2 11C72 11 72 25 76.8 25C81.6 25 81.6 6 86.4 6C91.2 6 91.2 38 96 38C100.8 38 100.8 8 105.6 8C110.4 8 110.4 26 115.2 26C120 26 120 11 124.8 11C129.6 11 129.6 36 134.4 36C139.2 36 139.2 13 144 13C148.8 13 148.8 24 153.6 24C158.4 24 158.4 7 163.2 7C168 7 168 30 172.8 30C177.6 30 177.6 14 182.4 14C187.2 14 187.2 35 192 35C196.8 35 196.8 11 201.6 11C206.4 11 206.4 23 211.2 23C216 23 216 15 220.8 15C225.6 15 225.6 22 230.4 22C235.2 22 235.2 20 240 20"/></svg>
+        <p class="said">“Remove the last three sentences”</p>
+      </div>
+    </div>
+    <figcaption>
+      <span>A demonstration, not the app: speak and the words appear; say “Remove the last three sentences”, “Make the title bigger” or “Undo” and it happens.</span>
+      <button type="button" id="demo-toggle" class="quiet" hidden>Pause</button>
+    </figcaption>
+  </figure>
+</section>
+
+<!-- Pictures of the app: put img/app-light.png and img/app-dark.png in place and
+     take this block out of the comment. (A missing picture would be an error.)
+<figure class="shot">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/app-dark.png">
+    <img src="img/app-light.png" alt="The VocalInk window: a document with tabs above it and the Dictate button.">
+  </picture>
+</figure>
+-->
+
+<section class="chapter" id="speak" aria-labelledby="speak-title">
+  <h2 id="speak-title">Speak, and it writes</h2>
+  <div class="body">
+    <p class="big">Press Dictate and talk. Your words appear each time you pause.</p>
+    <p>In English and Turkish you can speak the punctuation: “comma”, “new paragraph”, “begin quote … end quote”, or “scratch that” to take back what you just said. In other languages the speech model sets punctuation itself. A word of your story is not removed unless it was clearly a command.</p>
+    <p>Then listen. It reads a sentence, a paragraph or a whole chapter back to you, so your ear catches what your eye skipped. Mac voices come with macOS; on Linux the voice (espeak-ng) sounds robotic.</p>
+    <p>Every recording is stored before it is turned into text, so a sentence is not lost when something goes wrong.</p>
+  </div>
+</section>
+
+<section class="chapter" id="change" aria-labelledby="change-title">
+  <h2 id="change-title">Say what to change</h2>
+  <div class="body">
+    <p class="big">No menus to hunt through. Say it the way you would tell a person beside you.</p>
+    <ul class="says">
+      <li>“Delete the last sentence.”</li>
+      <li>“Replace Anna with Hannah everywhere.”</li>
+      <li>“Make this paragraph shorter.”</li>
+      <li>“Make that a heading.”</li>
+      <li>“Put the last word in italics.”</li>
+      <li>“Move this paragraph up.”</li>
+      <li>“Read the last paragraph to me.”</li>
+      <li>“How many words is this?”</li>
+    </ul>
+    <p>Whatever a spoken instruction did is one Undo away, with “Write it instead” next to it in case you meant the words. The AI changes your text only when you ask. A small model can misunderstand, which is why Undo is always there.</p>
+  </div>
+</section>
+
+<section class="chapter" id="files" aria-labelledby="files-title">
+  <h2 id="files-title">Your files stay yours</h2>
+  <div class="body">
+    <p class="big">Open what you already have, keep several in tabs, and save back into the same file.</p>
+    <ul class="formats">
+      <li>Word <span>.docx</span></li>
+      <li>old Word <span>.doc</span></li>
+      <li>OpenDocument <span>.odt</span></li>
+      <li>Rich Text <span>.rtf</span></li>
+      <li>Markdown <span>.md</span></li>
+      <li>Plain text <span>.txt</span></li>
+      <li>Web page <span>.html</span></li>
+    </ul>
+    <p>VocalInk keeps an untouched copy of the original file. Changes are stored within a second, and delete means “move to the trash”. Some layout cannot be held by every format; the app tells you when saving leaves something out. On Linux, .doc, .odt, .rtf and .html need LibreOffice.</p>
+  </div>
+</section>
+
+<section class="chapter" id="markdown" aria-labelledby="markdown-title">
+  <h2 id="markdown-title">Markdown, shown in place</h2>
+  <div class="body">
+    <p class="big">Headings look like headings. Only the line your cursor is on shows its marks.</p>
+    <div class="md" role="group" aria-label="Markdown demonstration. Choose a line, or use the up and down arrow keys.">
+      <div class="line h" data-raw="# Night watch"><span class="shown">Night watch</span></div>
+      <div class="line" data-raw="The lamp was **already warm**."><span class="shown">The lamp was <strong>already warm</strong>.</span></div>
+      <div class="line at" data-raw="The sea had turned *the colour of slate*."><span class="shown">The sea had turned <em>the colour of slate</em>.</span></div>
+      <div class="line li" data-raw="- wind the clock"><span class="shown">wind the clock</span></div>
+      <div class="line li" data-raw="- trim the `wick`"><span class="shown">trim the <code>wick</code></span></div>
+    </div>
+    <p class="small md-hint" hidden>Try it: click a line, or use the arrow keys.</p>
+  </div>
+</section>
+
+<section class="chapter" id="private" aria-labelledby="private-title">
+  <h2 id="private-title">Private unless you say otherwise</h2>
+  <div class="body">
+    <p class="big">The AI runs on your computer. The network switch is off until you turn it on.</p>
+    <dl class="facts">
+      <dt>AI models on your computer</dt>
+      <dd>Each runs in its own process that cuts itself off from the network before it loads anything. If that fails, it does not start.</dd>
+      <dt>The only download</dt>
+      <dd>The models, when you ask for them, from huggingface.co. The app says who will see your IP address before the first connection. No telemetry, no update check.</dd>
+      <dt>Online AI, only if you want it</dt>
+      <dd>You can use a service such as OpenAI or Anthropic with your own key. Then your speech or your text is sent to that service, it sees your IP address, and it may charge you. It is off unless you set it up.</dd>
+      <dt>What the app cannot promise</dt>
+      <dd>Apple’s dictation and voices are Apple’s: macOS may do that work in its own system services. On Linux the editor is a page in your browser, so the browser’s extensions can read it.</dd>
+    </dl>
+  </div>
+</section>
+
+<section class="chapter" id="computer" aria-labelledby="computer-title">
+  <h2 id="computer-title">Fits your computer</h2>
+  <div class="body">
+    <p class="big">Models are chosen by your memory and your language. The app only offers what will fit.</p>
+    <noscript><p>With 8 GB you get a light speech model; with 16 GB or more, the best one for your language and a model that understands instructions. The more memory, the more capable that second model.</p></noscript>
+    <form class="picker" hidden>
+      <p><label for="memory">Memory: <output id="memory-shown" for="memory">16 GB</output></label>
+        <input id="memory" type="range" min="0" max="7" step="1" value="1"></p>
+      <p><label for="language">Language</label> <select id="language"></select></p>
+      <fieldset><legend>Computer</legend>
+        <label><input type="radio" name="system" value="mac" checked> Mac</label>
+        <label><input type="radio" name="system" value="linux"> Linux</label>
+      </fieldset>
+    </form>
+    <div class="picks" hidden aria-live="polite">
+      <div><h3>Writes down what you say</h3><p class="pick" id="pick-speech"></p><p class="small" id="pick-speech-more"></p></div>
+      <div><h3>Understands instructions</h3><p class="pick" id="pick-assistant"></p><p class="small" id="pick-assistant-more"></p></div>
+    </div>
+    <p class="small picks-source" hidden>These are the models the app recommends. Error rates were measured on FLEURS, a set of read-aloud sentences; your own voice will differ. Downloads are large and needed once.</p>
+  </div>
+</section>
+
+<section class="chapter" id="languages" aria-labelledby="languages-title">
+  <h2 id="languages-title">24 languages</h2>
+  <div class="body">
+    <p class="big">A language is listed only where a model gets at least nine words in ten right in our catalog’s measurements.</p>
+    <ul class="langs">
+      <li lang="en">English</li><li lang="es">Español</li><li lang="fr">Français</li><li lang="de">Deutsch</li><li lang="it">Italiano</li><li lang="pt">Português</li><li lang="nl">Nederlands</li><li lang="pl">Polski</li><li lang="ru">Русский</li><li lang="uk">Українська</li><li lang="tr">Türkçe</li><li lang="ar" dir="rtl">العربية</li><li lang="hi">हिन्दी</li><li lang="ja">日本語</li><li lang="ko">한국어</li><li lang="zh">中文</li><li lang="vi">Tiếng Việt</li><li lang="el">Ελληνικά</li><li lang="sv">Svenska</li><li lang="no">Norsk</li><li lang="fi">Suomi</li><li lang="cs">Čeština</li><li lang="ro">Română</li><li lang="id">Bahasa Indonesia</li>
+    </ul>
+    <p class="small">For Chinese, Japanese and Korean the measure counts characters instead of words.</p>
+  </div>
+</section>
+
+<section class="chapter" id="free" aria-labelledby="free-title">
+  <h2 id="free-title">Free, and open source</h2>
+  <div class="body">
+    <p class="big">No price, no subscription, no account, no server of ours.</p>
+    <p>VocalInk is free software under the GPL, version 3 or later: you may use it, read how it works, change it and pass it on. The <a href="https://github.com/uguryagmur/vocalink">source is on GitHub</a>. The AI models have free licences of their own that allow commercial use.</p>
+  </div>
+</section>
+
+<section class="chapter" id="install" aria-labelledby="install-title">
+  <h2 id="install-title">How to install</h2>
+  <div class="body">
+    <h3 id="install-mac">On a Mac (Apple Silicon, macOS 26 or 27)</h3>
+    <p>The app is not signed with a paid Apple certificate, because it costs money every year. So macOS asks you to allow it, once.</p>
+    <ol>
+      <li><a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-macos-arm64.zip">Download the zip file</a> and open it.</li>
+      <li>Drag <b>VocalInk</b> into your Applications folder and open it.</li>
+      <li>macOS says it could not verify the app. Click <b>Done</b> (not “Move to Trash”).</li>
+      <li>Open <b>System Settings → Privacy &amp; Security</b> and scroll down to <b>Security</b>.</li>
+      <li>Next to the line about VocalInk, click <b>Open Anyway</b>, then confirm with your password or Touch ID.</li>
+      <li>Allow the microphone when asked, then download the models inside the app.</li>
+    </ol>
+    <h3 id="install-linux">On Linux (x86_64)</h3>
+    <p>You need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 or newer) and a processor with AVX2 (most from 2013 on).</p>
+    <pre tabindex="0"><code>tar -xzf VocalInk-linux-x86_64.tar.gz
+cd VocalInk-linux-x86_64
+./install.sh</code></pre>
+    <p>This installs for you only, without a password. Open VocalInk from your applications menu; it appears in your browser. Optional: zenity or kdialog (file windows), espeak-ng (reading aloud), LibreOffice (more file types).</p>
+    <p class="small">To check a download, compare it with <a href="https://github.com/uguryagmur/vocalink/releases/latest/download/SHA256SUMS">SHA256SUMS</a>.</p>
+  </div>
+</section>
+
+<section class="chapter" id="questions" aria-labelledby="questions-title">
+  <h2 id="questions-title">Questions</h2>
+  <div class="body faq">
+    <details><summary>Does it work without the internet?</summary><p>Yes. Once the app and its models are downloaded, you can turn Wi-Fi off.</p></details>
+    <details><summary>How big are the downloads?</summary><p>The app is small. The models are large, from about half a gigabyte to several gigabytes each; the picker above shows them. You download a model once and can delete it again.</p></details>
+    <details><summary>Will it get my words wrong?</summary><p>Sometimes, like any dictation. Read it, or listen to it, before you send it. Your recordings are kept, and the names box helps some models spell names.</p></details>
+    <details><summary>Where is my writing?</summary><p>In a folder called VocalInk in your home folder, plus the files you chose to save. Back it up like anything you care about.</p></details>
+    <details><summary>Is there a Windows or phone version?</summary><p>No.</p></details>
+    <details><summary>Why does macOS warn me?</summary><p>Apple shows that warning for apps whose maker has not paid for its developer programme. You can read the source and build the app yourself if you prefer.</p></details>
+    <details><summary>Something is broken. Where do I say so?</summary><p>On the <a href="https://github.com/uguryagmur/vocalink/issues">issues page</a> on GitHub.</p></details>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <svg class="rule" viewBox="0 0 600 24" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12H240C244.5 12 244.5 9 249 9C253.5 9 253.5 18 258 18C262.5 18 262.5 3 267 3C271.5 3 271.5 23 276 23C280.5 23 280.5 4 285 4C289.5 4 289.5 17 294 17C298.5 17 298.5 9 303 9C307.5 9 307.5 12 312 12H600"/></svg>
+  <p><a href="https://github.com/uguryagmur/vocalink">Source code</a> · <a href="https://github.com/uguryagmur/vocalink/blob/main/LICENSE">GPL-3.0-or-later</a> · <a href="https://github.com/uguryagmur/vocalink/releases">All releases</a></p>
+  <p class="small">This page loads nothing from anyone else: no fonts, scripts, counters or cookies. It is hosted on GitHub Pages, so GitHub sees your IP address.</p>
+</footer>
+</body>
+</html>

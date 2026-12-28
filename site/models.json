@@ -1,0 +1,403 @@
+{
+ "languages": [
+  {
+   "code": "en",
+   "name": "English",
+   "native": "English"
+  },
+  {
+   "code": "es",
+   "name": "Spanish",
+   "native": "Español"
+  },
+  {
+   "code": "fr",
+   "name": "French",
+   "native": "Français"
+  },
+  {
+   "code": "de",
+   "name": "German",
+   "native": "Deutsch"
+  },
+  {
+   "code": "it",
+   "name": "Italian",
+   "native": "Italiano"
+  },
+  {
+   "code": "pt",
+   "name": "Portuguese",
+   "native": "Português"
+  },
+  {
+   "code": "nl",
+   "name": "Dutch",
+   "native": "Nederlands"
+  },
+  {
+   "code": "pl",
+   "name": "Polish",
+   "native": "Polski"
+  },
+  {
+   "code": "ru",
+   "name": "Russian",
+   "native": "Русский"
+  },
+  {
+   "code": "uk",
+   "name": "Ukrainian",
+   "native": "Українська"
+  },
+  {
+   "code": "tr",
+   "name": "Turkish",
+   "native": "Türkçe"
+  },
+  {
+   "code": "ar",
+   "name": "Arabic",
+   "native": "العربية"
+  },
+  {
+   "code": "hi",
+   "name": "Hindi",
+   "native": "हिन्दी"
+  },
+  {
+   "code": "ja",
+   "name": "Japanese",
+   "native": "日本語"
+  },
+  {
+   "code": "ko",
+   "name": "Korean",
+   "native": "한국어"
+  },
+  {
+   "code": "zh",
+   "name": "Chinese",
+   "native": "中文"
+  },
+  {
+   "code": "vi",
+   "name": "Vietnamese",
+   "native": "Tiếng Việt"
+  },
+  {
+   "code": "el",
+   "name": "Greek",
+   "native": "Ελληνικά"
+  },
+  {
+   "code": "sv",
+   "name": "Swedish",
+   "native": "Svenska"
+  },
+  {
+   "code": "no",
+   "name": "Norwegian",
+   "native": "Norsk"
+  },
+  {
+   "code": "fi",
+   "name": "Finnish",
+   "native": "Suomi"
+  },
+  {
+   "code": "cs",
+   "name": "Czech",
+   "native": "Čeština"
+  },
+  {
+   "code": "ro",
+   "name": "Romanian",
+   "native": "Română"
+  },
+  {
+   "code": "id",
+   "name": "Indonesian",
+   "native": "Bahasa Indonesia"
+  }
+ ],
+ "models": [
+  {
+   "id": "cohere-transcribe-2.0",
+   "name": "Cohere Transcribe 2",
+   "purpose": "speech",
+   "memory": 2600000000,
+   "bytes": 2352361856,
+   "languages": {
+    "en": 3.27,
+    "es": 2.92,
+    "fr": 3.68,
+    "de": 3.31,
+    "it": 1.99,
+    "pt": 3.54,
+    "nl": 4.48,
+    "pl": 3.72,
+    "ar": 9.19,
+    "ja": 3.14,
+    "ko": 4.05,
+    "zh": 7.63,
+    "vi": 4.15,
+    "el": 5.32
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "cohere-transcribe-2.0-nano",
+   "name": "Cohere Transcribe 2 nano (light)",
+   "purpose": "speech",
+   "memory": 800000000,
+   "bytes": 527797280,
+   "languages": {
+    "en": 4.05,
+    "es": 3.31,
+    "fr": 4.86,
+    "de": 4.4,
+    "it": 2.25,
+    "pt": 4.16,
+    "nl": 5.38,
+    "pl": 6.34,
+    "ja": 4.57,
+    "ko": 4.77,
+    "vi": 6.71,
+    "el": 8.07
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "gigaam-multilingual-v2",
+   "name": "GigaAM multilingual 2",
+   "purpose": "speech",
+   "memory": 1000000000,
+   "bytes": 827548800,
+   "languages": {
+    "en": 4.52,
+    "es": 2.93,
+    "fr": 4.36,
+    "de": 3.87,
+    "it": 2.04,
+    "pt": 4.44,
+    "nl": 4.58,
+    "pl": 4.64,
+    "ru": 4.03,
+    "ro": 4.22
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "parakeet-ultra",
+   "name": "Parakeet ultra",
+   "purpose": "speech",
+   "memory": 1300000000,
+   "bytes": 740363168,
+   "languages": {
+    "en": 4.26,
+    "es": 3.06,
+    "fr": 4.66,
+    "de": 4.58,
+    "it": 2.34,
+    "pt": 4.16,
+    "nl": 6.7,
+    "pl": 6.16,
+    "ru": 5.63,
+    "uk": 5.71
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "canary-1b-v2",
+   "name": "Canary 1B v2",
+   "purpose": "speech",
+   "memory": 1800000000,
+   "bytes": 1144290016,
+   "languages": {
+    "en": 4.47,
+    "es": 3.1,
+    "fr": 5.09,
+    "de": 4.46,
+    "it": 3.1,
+    "pt": 4.5,
+    "nl": 6.28,
+    "pl": 6.88,
+    "ru": 7.83,
+    "sv": 9.74,
+    "fi": 8.86,
+    "cs": 8.56,
+    "ro": 6.87
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "whisper-large-v3-turbo",
+   "name": "Whisper large v3 turbo",
+   "purpose": "speech",
+   "memory": 1100000000,
+   "bytes": 886381728,
+   "languages": {
+    "en": 4.38,
+    "es": 3.12,
+    "fr": 5.51,
+    "de": 4.54,
+    "it": 2.77,
+    "pt": 4.17,
+    "nl": 5.98,
+    "pl": 5.81,
+    "ru": 5.93,
+    "uk": 7.31,
+    "tr": 6.97,
+    "ja": 4.82,
+    "ko": 5.24,
+    "zh": 8.5,
+    "vi": 9.48,
+    "sv": 8.72,
+    "no": 9.1,
+    "fi": 8.29,
+    "id": 7.2
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "whisper-large-v3",
+   "name": "Whisper large v3",
+   "purpose": "speech",
+   "memory": 1700000000,
+   "bytes": 1161143008,
+   "languages": {
+    "en": 4.03,
+    "es": 2.7,
+    "fr": 5.39,
+    "de": 4.13,
+    "it": 2.54,
+    "pt": 3.88,
+    "nl": 5.42,
+    "pl": 4.69,
+    "ru": 4.96,
+    "uk": 6.28,
+    "tr": 6.51,
+    "ja": 4.81,
+    "ko": 4.89,
+    "zh": 7.98,
+    "vi": 8.74,
+    "sv": 7.8,
+    "no": 8.19,
+    "fi": 7.73,
+    "ro": 9.2,
+    "id": 6.08
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "qwen3-asr-1.7b",
+   "name": "Qwen3-ASR 1.7B",
+   "purpose": "speech",
+   "memory": 2800000000,
+   "bytes": 2185030624,
+   "languages": {
+    "en": 3.23,
+    "es": 3.31,
+    "fr": 4.52,
+    "de": 4.25,
+    "it": 2.68,
+    "pt": 4.37,
+    "nl": 7.43,
+    "ru": 6.25,
+    "tr": 9.46,
+    "hi": 7.84,
+    "ja": 5.29,
+    "ko": 4.6,
+    "zh": 7.14,
+    "vi": 6.15,
+    "id": 5.37
+   },
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  },
+  {
+   "id": "qwen4-35b-a3b",
+   "name": "Qwen4 35B (mixture of experts)",
+   "purpose": "assistant",
+   "memory": 26000000000,
+   "bytes": 36239364384,
+   "languages": null,
+   "note": "Not tried by us yet.",
+   "retired": false,
+   "needs_gpu": true,
+   "from_gb": 48
+  },
+  {
+   "id": "gemma-4-26b-a4b",
+   "name": "Gemma 4 26B (mixture of experts)",
+   "purpose": "assistant",
+   "memory": 15700000000,
+   "bytes": 14249047104,
+   "languages": null,
+   "note": "Not tried by us yet.",
+   "retired": false,
+   "needs_gpu": true,
+   "from_gb": 32
+  },
+  {
+   "id": "qwen3.5-9b",
+   "name": "Qwen 3.5 9B",
+   "purpose": "assistant",
+   "memory": 9100000000,
+   "bytes": 5680522464,
+   "languages": null,
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 24
+  },
+  {
+   "id": "qwen3.5-4b",
+   "name": "Qwen 3.5 4B",
+   "purpose": "assistant",
+   "memory": 4800000000,
+   "bytes": 2740937888,
+   "languages": null,
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 16
+  },
+  {
+   "id": "qwen3.5-2b",
+   "name": "Qwen 3.5 2B (lighter)",
+   "purpose": "assistant",
+   "memory": 2300000000,
+   "bytes": 1280835840,
+   "languages": null,
+   "note": "",
+   "retired": false,
+   "needs_gpu": false,
+   "from_gb": 0
+  }
+ ]
+}

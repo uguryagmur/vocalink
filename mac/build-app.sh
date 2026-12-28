@@ -24,7 +24,10 @@ cargo build --release
 app=dist/VocalInk.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp mac/Info.plist "$app/Contents/Info.plist"
+# The version is written in one place, Cargo.toml.
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+[ -n "$version" ] || { echo "no version in Cargo.toml"; exit 1; }
+sed "s/@VERSION@/$version/g" mac/Info.plist > "$app/Contents/Info.plist"
 cp target/release/vocalink "$app/Contents/MacOS/vocalink"
 # The program that runs the command helper; it has to sit next to vocalink.
 cp target/release/vocalink-assistant "$app/Contents/MacOS/vocalink-assistant"
@@ -46,7 +49,7 @@ iconutil -c icns target/icon.iconset -o "$app/Contents/Resources/VocalInk.icns"
 
 # Apple's dictation is optional: the app works with the local models without it.
 if ! swiftc -O -parse-as-library mac/apple-dictation.swift \
-    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker mac/Info.plist \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$app/Contents/Info.plist" \
     -o "$app/Contents/MacOS/apple-dictation"; then
     [ -z "${STRICT:-}" ] || exit 1
     echo "WARNING: the Apple dictation helper did not compile; the app will offer local models only."

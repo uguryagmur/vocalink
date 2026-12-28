@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VocalInk
+Comment=Talk to write, and hear what you wrote
+Exec=@BIN@ %F
+Icon=vocalink
+Terminal=false
+Categories=Office;WordProcessor;
+MimeType=text/plain;text/markdown;text/html;application/rtf;application/msword;application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.wordprocessingml.document;
