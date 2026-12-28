@@ -92,7 +92,7 @@ pub fn show(request: Request, window: &tao::window::Window) {
             let folder = name.parent().filter(|p| p.is_absolute());
             dialog.set_current_folder(folder.unwrap_or(&home));
             if let Some(file) = name.file_name() {
-                dialog.set_current_name(&*file.to_string_lossy());
+                dialog.set_current_name(&file.to_string_lossy());
             }
             let answer = match (dialog.run(), dialog.filename()) {
                 (gtk::ResponseType::Accept, Some(path)) => Answer::Chosen(path),

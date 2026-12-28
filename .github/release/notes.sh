@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The notes of a release, from the section "## X.Y.Z" of CHANGELOG.md.
 #     notes.sh X.Y.Z [FILE-THAT-IS-THERE...]
-# A system none of whose files is named is said to be missing.
+# A system none of whose files is named is said to be missing. BEFORE is the
+# release the website still gives, LATEST=false when that stays so.
 set -euo pipefail
 version=$1
 shift
@@ -19,7 +20,10 @@ for system in macos:Mac windows:Windows linux:Linux; do
     [[ " $* " == *" VocalInk-${system%:*}-"* ]] || missing+="${missing:+, }${system#*:}"
 done
 if [ -n "$missing" ]; then
-    printf '\n**Not in this release (yet): %s.** Its checks did not pass, or are still running. The release before has it.\n' "$missing"
+    printf '\n**Not in this release (yet): %s.** Its checks did not pass, or are still running.\n' "$missing"
+fi
+if [ "${LATEST:-true}" = false ]; then
+    printf '\nThe downloads on the website are those of %s until every system it has is here.\n' "${BEFORE:-the release before}"
 fi
 cat <<'END'
 

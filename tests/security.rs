@@ -59,6 +59,11 @@ fn both_ai_helpers_cannot_open_internet_sockets() {
     } else {
         eprintln!("SKIPPED the judge probe: {} is not built", judge.display());
     }
+    // The probes also refuse a name lookup, which says something only where one
+    // works outside.
+    if std::net::ToSocketAddrs::to_socket_addrs(&("example.com", 443)).is_err() {
+        eprintln!("SKIPPED not proven that no name is looked up: this computer cannot look one up");
+    }
     for (program, args) in helpers {
         let out = contained(program, args);
         assert!(

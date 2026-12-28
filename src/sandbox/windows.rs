@@ -247,7 +247,7 @@ pub fn listening_outside() -> Result<u16> {
 pub fn cut_network() -> Result<()> {
     if std::env::var_os(OUTSIDE_PORT).is_some() {
         inside()?;
-        return super::prove_no_network();
+        return super::prove_no_connections();
     }
     let status = run_inside()
         .context("cannot cut the helper off from the network, so it was not started")?;

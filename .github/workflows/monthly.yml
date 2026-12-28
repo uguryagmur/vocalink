@@ -64,8 +64,11 @@ jobs:
           if [ "${{ inputs.dry_run }}" = true ]; then
             echo "DRY RUN: would propose $version"; exit 0
           fi
-          git push -f origin monthly-release
-          if [ -z "$(gh pr list --head monthly-release --base release --json number --jq '.[].number')" ]; then
-            gh pr create --head monthly-release --base release --title "Release VocalInk $version" \
-              --body "Merging this releases version $version. First check the section in CHANGELOG.md: it becomes the release notes, so put it into plain words (edit the file on the branch monthly-release)."
+          # An open pull request holds the notes as the owner has put them: it is
+          # left as it is.
+          if [ -n "$(gh pr list --head monthly-release --base release --json number --jq '.[].number')" ]; then
+            echo "::notice::the pull request is still open; merge or close it first"; exit 0
           fi
+          git push -f origin monthly-release
+          gh pr create --head monthly-release --base release --title "Release VocalInk $version" \
+              --body "Merging this releases version $version. First check the section in CHANGELOG.md: it becomes the release notes, so put it into plain words (edit the file on the branch monthly-release)."

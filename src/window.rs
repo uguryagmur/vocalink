@@ -37,6 +37,9 @@ pub enum Signal {
     Dialog(Request),
     /// Another start of the program: come to the front.
     Show,
+    /// Close as if the user had asked to.
+    #[cfg(windows)]
+    Close,
     /// The page to show, once the program that serves it is ready.
     Load(String),
 }
@@ -247,6 +250,8 @@ impl Window {
         let webview = native::build(builder, &window)?;
         #[cfg(target_os = "linux")]
         let webview = linux::build(builder, &window, event_loop.create_proxy())?;
+        #[cfg(windows)]
+        native::save_before_shutdown(&window, event_loop.create_proxy());
 
         Ok(Window {
             event_loop,
@@ -285,6 +290,8 @@ impl Window {
             }
         };
         let mut size = Size::read(folder.as_deref());
+        #[cfg(windows)]
+        let proxy = event_loop.create_proxy();
         event_loop.run(move |event, _, control_flow| {
             // Owned by the loop so that they live as long as it does.
             let (window, _context) = (&window, &_context);
@@ -293,7 +300,13 @@ impl Window {
                 Event::WindowEvent {
                     event: WindowEvent::CloseRequested,
                     ..
-                } => ask_to_quit(&webview),
+                } => {
+                    #[cfg(windows)]
+                    native::end_if_the_page_is_gone(&webview, proxy.clone());
+                    ask_to_quit(&webview)
+                }
+                #[cfg(windows)]
+                Event::UserEvent(Signal::Close) => ask_to_quit(&webview),
                 Event::WindowEvent {
                     event: WindowEvent::Resized(to),
                     ..

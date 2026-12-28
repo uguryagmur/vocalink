@@ -97,10 +97,34 @@ mod linux {
     }
 
     fn say(answer: Option<Answer<Vec<PathBuf>>>) {
+        println!("{}", said(answer));
+    }
+
+    /// A name that is not text is given as near as it goes: the program then
+    /// says which file it cannot read.
+    fn said(answer: Option<Answer<Vec<PathBuf>>>) -> serde_json::Value {
         let chosen = match answer {
-            Some(Answer::Chosen(paths)) => Some(paths),
+            Some(Answer::Chosen(paths)) => Some(
+                paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            ),
             _ => None,
         };
-        println!("{}", serde_json::json!({ "chosen": chosen }));
+        serde_json::json!({ "chosen": chosen })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::unix::ffi::OsStringExt as _;
+
+        #[test]
+        fn a_file_name_that_is_not_text_does_not_stop_the_window() {
+            let name = std::ffi::OsString::from_vec(b"/b\xff.txt".to_vec());
+            let answer = said(Some(Answer::Chosen(vec![name.into()])));
+            assert_eq!(answer["chosen"][0], "/b\u{fffd}.txt");
+        }
     }
 }

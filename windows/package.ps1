@@ -16,6 +16,8 @@ $stage = 'dist\VocalInk'
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item "$target\vocalink.exe", "$target\vocalink-assistant.exe", 'LICENSE', 'windows\README.txt' $stage
+# Else Python reads cargo's output in the Windows code page and fails on a name.
+$env:PYTHONUTF8 = '1'
 python tools\third-party.py "$stage\THIRD-PARTY.txt"
 
 # Microsoft's C++ libraries, next to the programs: not every computer has them,

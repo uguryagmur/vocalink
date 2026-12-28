@@ -19,7 +19,8 @@ TRY IT WITHOUT INSTALLING
 This keeps documents and models in a folder "data" where you run it.
 
 YOU NEED
-- A 64-bit Intel or AMD processor from about 2013 or later (AVX2).
+- A 64-bit Intel or AMD processor with AVX2 (most from 2014 on). On an older
+  one VocalInk says so and does not start.
 - glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36, or newer).
 - For its own window: WebKitGTK 4.1 and GStreamer's "good" plugins
   (Ubuntu and Debian: libwebkit2gtk-4.1-0 gstreamer1.0-plugins-good;

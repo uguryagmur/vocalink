@@ -24,6 +24,8 @@ Settings, Apps, Installed apps, VocalInk, Uninstall. Your writing and the
 models stay until you delete them yourself.
 
 GOOD TO KNOW
+- You need a 64-bit Intel or AMD processor with AVX2 (most from 2014 on). On an
+  older one VocalInk says so and does not start.
 - VocalInk needs Windows' own Edge WebView2, which Windows 10 and 11 normally
   have. Without it VocalInk opens in your web browser.
 - The parts that understand speech run without any access to the internet.

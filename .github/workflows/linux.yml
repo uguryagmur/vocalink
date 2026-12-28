@@ -1,12 +1,18 @@
 # Runs ./test.sh on Linux, where the network rules can be watched from outside.
-# Models are downloaded by the setup steps; no test downloads anything.
+# Models are downloaded by the setup steps; no test downloads anything. The
+# release calls it too (also for pushes to `release`).
 name: Tests (Linux)
 
 on:
   # Not for every branch: the machines, Macs above all, are few.
   push:
-    branches: [main, next, release]
+    branches: [main, next]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to build
+        type: string
 
 permissions:
   contents: read
@@ -18,8 +24,12 @@ jobs:
     steps:
       # actions/checkout cannot read SHA-256 repositories like this one.
       - name: Get the code
+        env:
+          REF: ${{ inputs.ref || github.sha }}
         run: |
-          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
+          git init -q --object-format=sha256 .
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
+          git checkout -q FETCH_HEAD
 
       - name: Install the tools
         run: |

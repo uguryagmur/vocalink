@@ -20,6 +20,7 @@ use axum::{
     response::Response,
 };
 use std::{
+    fs::{File, TryLockError},
     io::{Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
@@ -43,11 +44,25 @@ const OPENING: Duration = Duration::from_secs(600);
 /// The file with the running program's secret, in the data folder.
 const SESSION: &str = "session";
 
+/// Locked as long as a VocalInk of this user works in the data folder. Only
+/// that one is handed files and our secret: whoever else has the port, another
+/// account's VocalInk or a stranger's program, is left alone.
+const RUNNING: &str = "running";
+
+/// The file with the port of the program that holds the lock.
+const PORT: &str = "port";
+
+/// How long a second start waits for the first, which answers only once its
+/// window is there.
+const STARTING: Duration = Duration::from_secs(90);
+
 /// In the answer to files handed over, when the running program has a window.
 const HAS_WINDOW: &str = "x-vocalink-window";
 
 struct Args {
     port: u16,
+    /// The port was asked for: no other one will do.
+    fixed_port: bool,
     data: PathBuf,
     models: PathBuf,
     exports: PathBuf,
@@ -131,6 +146,7 @@ fn args() -> Result<Args> {
     } = folders()?;
     let mut a = Args {
         port: 8737,
+        fixed_port: false,
         data,
         models: PathBuf::new(),
         exports: PathBuf::new(),
@@ -143,7 +159,10 @@ fn args() -> Result<Args> {
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--port" => a.port = it.next().context(USAGE)?.parse()?,
+            "--port" => {
+                a.port = it.next().context(USAGE)?.parse()?;
+                a.fixed_port = true;
+            }
             "--data" => a.data = it.next().context(USAGE)?.into(),
             "--models" => models = Some(it.next().context(USAGE)?.into()),
             "--browser" => a.browser = true,
@@ -157,7 +176,14 @@ fn args() -> Result<Args> {
             _ => a.rest.push(arg),
         }
     }
+    // Whole paths: a helper in its Windows container starts in another folder.
+    if cfg!(windows) {
+        a.data = std::path::absolute(&a.data)?;
+    }
     a.models = models.unwrap_or_else(|| a.data.join("models"));
+    if cfg!(windows) {
+        a.models = std::path::absolute(&a.models)?;
+    }
     a.exports = exports.unwrap_or_else(|| a.data.join("exports"));
     Ok(a)
 }
@@ -197,6 +223,90 @@ fn ask_running(
 fn already_running(port: u16) -> bool {
     ask_running(port, "GET /api/ping", "", "", Duration::from_secs(2))
         .is_ok_and(|r| r.ends_with("vocalink"))
+}
+
+/// The data folder is ours, or a VocalInk that answers at this port has it.
+enum Claim {
+    Ours(File),
+    Running(u16),
+}
+
+#[cfg(not(windows))]
+fn try_lock(file: &File) -> Result<(), TryLockError> {
+    file.try_lock()
+}
+
+/// Windows keeps others from reading what is locked, and a backup or a search
+/// reads the whole folder: so one byte far behind the end of the file is.
+#[cfg(windows)]
+fn try_lock(file: &File) -> Result<(), TryLockError> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::{
+        Foundation::ERROR_LOCK_VIOLATION,
+        Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY},
+        System::IO::OVERLAPPED,
+    };
+    // SAFETY: all zeros is a valid OVERLAPPED; the handle is open, and the
+    // call does not wait, so `at` outlives it.
+    let done = unsafe {
+        let mut at: OVERLAPPED = std::mem::zeroed();
+        at.Anonymous.Anonymous.OffsetHigh = 1;
+        let how = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+        LockFileEx(file.as_raw_handle(), how, 0, 1, 0, &mut at)
+    };
+    let error = std::io::Error::last_os_error();
+    match done {
+        0 if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) => {
+            Err(TryLockError::WouldBlock)
+        }
+        0 => Err(TryLockError::Error(error)),
+        _ => Ok(()),
+    }
+}
+
+fn claim(data: &Path, patience: Duration) -> Result<Claim> {
+    std::fs::create_dir_all(data).with_context(|| format!("cannot create {}", data.display()))?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data.join(RUNNING))
+        .with_context(|| format!("cannot write in {}", data.display()))?;
+    let start = Instant::now();
+    loop {
+        match try_lock(&lock) {
+            // Some network folders cannot lock: they are used as if alone.
+            Ok(()) | Err(TryLockError::Error(_)) => {
+                // What an earlier run left is of no use to a second start.
+                let _ = std::fs::remove_file(data.join(PORT));
+                return Ok(Claim::Ours(lock));
+            }
+            Err(TryLockError::WouldBlock) => {}
+        }
+        let port = std::fs::read_to_string(data.join(PORT)).unwrap_or_default();
+        if let Ok(port) = port.trim().parse() {
+            if already_running(port) {
+                return Ok(Claim::Running(port));
+            }
+        }
+        if start.elapsed() > patience {
+            bail!("VocalInk is already open but does not answer; close it and try again");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The usual port, or one of the next when another program has it.
+async fn listen(port: u16, fixed: bool) -> Result<tokio::net::TcpListener> {
+    let last = if fixed { port } else { port.saturating_add(20) };
+    let mut taken = None;
+    for port in port..=last {
+        match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(listener) => return Ok(listener),
+            Err(e) => taken = Some(e),
+        }
+    }
+    Err(taken.context("no port")?).context(format!("port {port} is taken"))
 }
 
 /// A POST to the running VocalInk, showing the secret it left for us: the
@@ -304,6 +414,7 @@ fn find_somewhere_to_write() {
         if !GetStdHandle(STD_ERROR_HANDLE).is_null() {
             return;
         }
+        CLICKED.store(true, std::sync::atomic::Ordering::Relaxed);
         let Ok(local) = folder("LOCALAPPDATA") else {
             return;
         };
@@ -316,12 +427,68 @@ fn find_somewhere_to_write() {
     }
 }
 
+/// The speech and language engines are built for processors with these; on an
+/// older one they would crash without a word.
+fn processor_will_do() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("fma")
+        && std::arch::is_x86_feature_detected!("f16c");
+    #[cfg(not(target_arch = "x86_64"))]
+    true
+}
+
+const OLD_PROCESSOR: &str =
+    "VocalInk needs a processor with AVX2 (most from 2014 on), and this computer's has none.";
+
+/// Set when there is nowhere to print to: the program was started by a click.
+#[cfg(windows)]
+static CLICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What a person who clicked would otherwise not see. A script or a test, which
+/// reads what is printed, is not made to wait for a box.
+fn tell_user(message: &str) {
+    eprintln!("{message}");
+    #[cfg(windows)]
+    if CLICKED.load(std::sync::atomic::Ordering::Relaxed) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+        // SAFETY: the strings end in zero and live until the call returns.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                wide(message).as_ptr(),
+                wide("VocalInk").as_ptr(),
+                MB_ICONERROR,
+            )
+        };
+    }
+    #[cfg(target_os = "linux")]
+    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+    } else if let Err(e) = std::process::Command::new("zenity")
+        .args(["--error", "--no-markup", "--title=VocalInk", "--text"])
+        .arg(message)
+        .status()
+    {
+        eprintln!("cannot show that in a window: {e}");
+    }
+}
+
+/// The app, started by a person: what stops it is said where it is seen.
+fn start(a: Args) -> Result<()> {
+    serve(a).inspect_err(|e| tell_user(&format!("VocalInk cannot start: {e:#}")))
+}
+
 fn main() -> Result<()> {
     #[cfg(windows)]
     find_somewhere_to_write();
+    if !processor_will_do() {
+        tell_user(OLD_PROCESSOR);
+        std::process::exit(1);
+    }
     let a = args()?;
     match a.rest.first().map(String::as_str) {
-        None => serve(a),
+        None => start(a),
         Some("models") => list_models(),
         Some("transcribe") => {
             offline(&a.models)?;
@@ -338,7 +505,7 @@ fn main() -> Result<()> {
         }
         // Anything else is a file to open.
         Some(option) if option.starts_with('-') => bail!(USAGE),
-        Some(_) => serve(a),
+        Some(_) => start(a),
     }
 }
 
@@ -422,17 +589,42 @@ fn paths(args: &[String]) -> Vec<PathBuf> {
     args.iter().map(PathBuf::from).collect()
 }
 
-fn serve(a: Args) -> Result<()> {
-    let url = format!("http://localhost:{}", a.port);
-    let runtime = tokio::runtime::Runtime::new()?;
-    let listener = match runtime.block_on(tokio::net::TcpListener::bind(("127.0.0.1", a.port))) {
-        Ok(l) => l,
-        Err(e) if already_running(a.port) => {
-            println!("VocalInk is already running at {url} ({e})");
+/// Lets the installer and the uninstaller see that the app is open
+/// (`AppMutex` in windows/installer.iss).
+#[cfg(windows)]
+fn show_that_we_run() {
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = "VocalInk.running\0".encode_utf16().collect();
+    // SAFETY: the name ends in zero. Never closed: it lasts as long as we do.
+    unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
+fn serve(mut a: Args) -> Result<()> {
+    // A folder that no VocalInk has worked in, holding the secret of one, and
+    // that one's port: files for it, and nothing to write here.
+    if a.fixed_port
+        && !a.data.join(RUNNING).exists()
+        && a.data.join(SESSION).exists()
+        && already_running(a.port)
+    {
+        return join_running(&a, &format!("http://localhost:{}", a.port));
+    }
+    let _lock = match claim(&a.data, STARTING)? {
+        Claim::Ours(lock) => lock,
+        Claim::Running(port) => {
+            a.port = port;
+            let url = format!("http://localhost:{port}");
+            println!("VocalInk is already running at {url}");
             return join_running(&a, &url);
         }
-        Err(e) => return Err(e).context(format!("port {} is taken", a.port)),
     };
+    #[cfg(windows)]
+    show_that_we_run();
+    let runtime = tokio::runtime::Runtime::new()?;
+    let listener = runtime.block_on(listen(a.port, a.fixed_port))?;
+    a.port = listener.local_addr()?.port();
+    let url = format!("http://localhost:{}", a.port);
+    store::write_atomic(&a.data.join(PORT), a.port.to_string().as_bytes())?;
     let token = web::secret()?;
     let store = store::Store::open(&a.data)?;
     // For a second start, which opens the browser at this running program. The
@@ -524,6 +716,48 @@ async fn shown(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("vocalink-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_second_start_waits_for_a_slow_first_one() {
+        let dir = folder("second");
+        let Ok(Claim::Ours(first)) = claim(&dir, Duration::ZERO) else {
+            panic!("an unused folder is ours");
+        };
+        assert!(claim(&dir, Duration::ZERO).is_err(), "no answer yet");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(dir.join(PORT), port.to_string()).unwrap();
+        // Answers only after more than the patience of one try.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 512]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nvocalink");
+            }
+        });
+        let joined = claim(&dir, STARTING).unwrap();
+        assert!(matches!(joined, Claim::Running(p) if p == port));
+        drop(first);
+        assert!(matches!(claim(&dir, Duration::ZERO), Ok(Claim::Ours(_))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_port_that_another_program_has_is_left_to_it() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let other = runtime.block_on(listen(port, false)).unwrap();
+        assert_ne!(other.local_addr().unwrap().port(), port);
+        assert!(runtime.block_on(listen(port, true)).is_err(), "asked for");
+    }
 
     #[test]
     fn only_the_source_folder_of_the_program_has_its_data_next_to_it() {
