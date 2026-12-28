@@ -21,7 +21,7 @@ jobs:
         run: |
           cargo build -q --manifest-path windows/lab/Cargo.toml
           lab=windows/lab/target/debug/lab.exe
-          state() { powershell -c 'Get-NetFirewallProfile | % { "$($_.Name)=$($_.Enabled)" }; (Get-Service mpssvc, BFE | % { "$($_.Name) $($_.Status)" }); whoami /groups | Select-String "Mandatory"'; }
+          state() { powershell -c 'Get-NetFirewallProfile | % { "$($_.Name)=$($_.Enabled)" }; (Get-Service mpssvc, BFE | % { "$($_.Name) $($_.Status)" })'; }
           echo "=== as the runner comes"; state; $lab outside; $lab
           powershell -c "Set-NetFirewallProfile -All -Enabled True"
           echo "=== firewall on"; state; $lab
