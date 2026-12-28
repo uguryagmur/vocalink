@@ -72,6 +72,13 @@ pub struct ModelSpec {
     pub kv: Kv,
     /// One short line for the settings, or empty.
     pub note: &'static str,
+    /// No longer offered; who has it can still use and delete it.
+    pub retired: bool,
+    /// Too slow on the processor alone.
+    pub needs_gpu: bool,
+    /// The smallest computer (GB of memory) it is recommended for, after the
+    /// table in AGENTS.md.
+    pub from_gb: u64,
 }
 
 impl ModelSpec {

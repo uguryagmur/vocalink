@@ -1,7 +1,7 @@
 //! Speech to text. Two engines: a local model (transcribe.cpp) and, on a Mac,
 //! Apple's own dictation through a small Swift helper.
 
-use crate::{threads, worker::offline_command};
+use crate::{languages, threads, worker::offline_command};
 use anyhow::{bail, Context, Result};
 use std::{
     path::{Path, PathBuf},
@@ -130,10 +130,7 @@ pub fn apple_status() -> Result<(), &'static str> {
 
 pub fn apple_transcribe(wav: &Path, lang: &str, names: &[String]) -> Result<String> {
     let helper = apple_helper().context("Apple dictation is not available here")?;
-    let locale = match lang {
-        "tr" => "tr-TR",
-        _ => "en-US",
-    };
+    let locale = languages::get(lang).locale;
     let mut child = offline_command(helper)
         .arg(wav)
         .arg(locale)

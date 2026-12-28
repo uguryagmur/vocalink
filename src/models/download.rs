@@ -253,6 +253,9 @@ mod tests {
         memory: 8,
         kv: Kv::Fixed,
         note: "",
+        retired: false,
+        needs_gpu: false,
+        from_gb: 0,
     };
 
     /// A download of `TINY` into an empty folder that has just begun.
