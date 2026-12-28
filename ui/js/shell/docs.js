@@ -167,7 +167,8 @@ export function createDocs(app) {
   const trash = (id) => app.api(`/api/docs/${id}`, { method: "DELETE" }).then(() => drop(id));
 
   // Settles what is not saved before a document goes. False: the user wants to stay.
-  async function settle(id) {
+  // `own`, here and below: the spoken instruction that asks, see app.quietVoice.
+  async function settle(id, own) {
     if (!(await flush(id))) return false;
     const entry = open.get(id);
     if (!entry) return true;
@@ -195,7 +196,7 @@ export function createDocs(app) {
       return true;
     }
     if (choice === "save") {
-      const done = await (draft ? saveAs(id) : saveFile(id));
+      const done = await (draft ? saveAs(id) : saveFile(id, false, own));
       if (!done) return false;
       // A copy in Downloads leaves the draft without a home of its own.
       if (done === "exported") await keep(id);
@@ -212,10 +213,10 @@ export function createDocs(app) {
     listed();
   }
 
-  async function close(id = current) {
+  async function close(id = current, own) {
     if (!open.has(id)) return false;
-    if (id === current && !(await app.quietVoice())) return false;
-    if (!(await settle(id))) return false;
+    if (!(await app.quietVoice(id, own)) || !open.has(id)) return false;
+    if (!(await settle(id, own))) return false;
     drop(id);
     return true;
   }
@@ -227,8 +228,15 @@ export function createDocs(app) {
   }
 
   // A document as the server has it now.
-  function adopt(doc) {
-    const entry = open.get(doc.id);
+  async function adopt(doc) {
+    let entry = open.get(doc.id);
+    // Typed since it was stored: saving is refused as a conflict, so that
+    // becomes a copy instead of being replaced.
+    if (entry && entry.doc.rev !== doc.rev && entry.changes !== entry.saved) {
+      await save(entry);
+      entry = open.get(doc.id);
+      if (entry && entry.changes !== entry.saved) return void flush(doc.id);
+    }
     if (!entry) return add(doc);
     if (entry.doc.rev === doc.rev) return void (entry.doc.home = doc.home);
     entry.doc = doc;
@@ -237,9 +245,16 @@ export function createDocs(app) {
     if (doc.id === current) app.emit("document", doc.id);
   }
 
-  async function arrived(docs) {
-    for (const doc of docs) adopt(doc);
-    if (docs.length) show(docs.at(-1).id);
+  async function arrived(docs, own) {
+    let last;
+    for (const doc of docs) {
+      const entry = open.get(doc.id);
+      // Words on their way would be lost under the new text.
+      if (entry && entry.doc.rev !== doc.rev && !(await app.quietVoice(doc.id, own))) continue;
+      await adopt(doc);
+      last = doc.id;
+    }
+    if (last) show(last);
     listed();
   }
 
@@ -255,18 +270,21 @@ export function createDocs(app) {
     }
   }
 
-  async function openFile() {
+  // False: nothing was opened.
+  async function openFile(own) {
     for (const id of order) await flush(id);
     const answer = await app.api("/api/files/open", { method: "POST" });
-    if (answer.dialog === false) return document.querySelector("#file").click();
-    if (answer.cancelled) return;
-    await arrived(answer.docs);
+    if (answer.dialog === false) return void document.querySelector("#file").click() || true;
+    if (answer.cancelled) return false;
+    await arrived(answer.docs, own);
     notes(answer.notes);
+    return true;
   }
 
   // Files opened from outside, in the Finder.
   async function takePending() {
-    const { docs } = await app.api("/api/files/pending");
+    const { docs, notes: said } = await app.api("/api/files/pending");
+    notes(said);
     for (const id of docs) {
       try {
         if (open.has(id)) await flush(id);
@@ -302,6 +320,7 @@ export function createDocs(app) {
   async function saveAs(id = current, format) {
     if (!(await flush(id))) return false;
     const entry = open.get(id);
+    if (!entry) return false; // it became a copy
     format ||= await chooseFormat(entry.doc, "Save as", "Save");
     if (!format) return false;
     const answer = await app.api(`/api/docs/${id}/save-as`, { method: "POST", json: { format } });
@@ -315,7 +334,7 @@ export function createDocs(app) {
     return true;
   }
 
-  async function saveFile(id = current, force = false) {
+  async function saveFile(id = current, force = false, own) {
     if (!(await flush(id))) return false;
     const entry = open.get(id);
     if (!entry) return false;
@@ -339,10 +358,11 @@ export function createDocs(app) {
         text: "Overwrite it with what you see here, or show what is in the file now? Nothing is lost: what is replaced is kept.",
         buttons: [{ label: "Cancel", value: null }, { label: "Take over the file", value: "reload" }, { label: "Overwrite", value: "force", kind: "primary" }],
       });
-      if (choice === "force") return saveFile(id, true);
-      if (choice === "reload") {
+      if (choice === "force") return saveFile(id, true, own);
+      // The words still coming belong to the text that is kept as a version.
+      if (choice === "reload" && await app.quietVoice(id, own) && await flush(id)) {
         const answer = await app.api(`/api/docs/${id}/reload`, { method: "POST" });
-        await arrived([answer.doc]);
+        await arrived([answer.doc], own);
         notes(answer.notes);
       }
       return false;
@@ -350,7 +370,7 @@ export function createDocs(app) {
   }
 
   async function exportDoc(id = current, format) {
-    if (!(await flush(id))) return false;
+    if (!(await flush(id)) || !open.has(id)) return false;
     format ||= await chooseFormat(open.get(id).doc, "Export a copy to Downloads", "Export");
     if (!format) return false;
     const answer = await app.api(`/api/docs/${id}/export?format=${encodeURIComponent(format)}`, { method: "POST" });
@@ -377,7 +397,7 @@ export function createDocs(app) {
 
   // Moves to the trash from the library, with a way back.
   async function remove(id) {
-    if (id === current) await app.quietVoice();
+    if (!(await app.quietVoice(id))) return;
     if (open.has(id) && !(await flush(id))) return;
     const doc = await app.api(`/api/docs/${id}`);
     await trash(id);
@@ -401,7 +421,10 @@ export function createDocs(app) {
       if (!(await app.quietVoice())) return;
       for (const id of [...order]) if (!(await settle(id))) return;
       for (const id of [...order]) if (!(await flush(id))) return;
-      await app.api("/api/quit", { method: "POST" }).catch(() => {});
+      // A program that is gone already has stopped; anything else has not.
+      await app.api("/api/quit", { method: "POST" }).catch((e) => {
+        if (e.code !== "gone") throw e;
+      });
       document.body.replaceChildren(h("p", { class: "stopped" }, "VocalInk has stopped. You can close this window."));
       window.ipc?.postMessage("exit");
     } finally {
@@ -462,6 +485,6 @@ export function createDocs(app) {
     open: openDoc,
     save: saveFile,
     export: exportDoc,
-    adopt: (doc) => (adopt(doc), listed()),
+    adopt: async (doc) => (await adopt(doc), listed()),
   };
 }

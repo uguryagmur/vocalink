@@ -411,7 +411,8 @@ def test_failures(open_page):
     p.hear("Delete the final sentence", [call("delete", target=target("sentence", "final"))])
     equal("a cloud assistant goes through the network's door", [p.js("log.network.at(-1)[0]"), p.fake.asked[-1]["model"], p.fake.asked[-1]["once"]],
           ["words.example", "cloud", True])
-    check("which says who hears it", "sent to words.example" in p.js("log.network.at(-1)[1]"))
+    why = p.js("log.network.at(-1)[1]")
+    check("which says who hears it, and what", all(w in why for w in ("passage to be changed", "title", "sent to words.example")), why)
     p.close()
 
 
@@ -449,7 +450,7 @@ def test_dictation(open_page):
     p.js("app.dictation.finished()")
     equal("the cloud engine goes through the network's door", [p.fake.queries[-1]["engine"], p.fake.queries[-1]["once"], p.js("log.network[0][0]")],
           ["cloud", "1", "speech.example"])
-    check("and says who hears it", "speech.example" in p.js("log.network[0][1]"))
+    check("and says who hears it, and what", all(w in p.js("log.network[0][1]") for w in ("speech.example", "list of names")))
     p.close()
 
 
@@ -508,8 +509,9 @@ def test_order_and_switching(open_page):
     speak_until(p, 1)
     p.js("app.dictation.stop()")
     p.fake.hold.clear()
+    p.js("window.job = app.dictation.finished(); 0")
     p.fake.answer(p.fake.held.pop(0), 500)
-    equal("a passage that cannot be written is told", p.js("app.dictation.finished()"), False)
+    equal("a passage that cannot be written is told", p.js("job"), False)
     check("with where it is", any("audio folder" in m for m in p.messages()), p.messages())
     p.close()
 
@@ -568,11 +570,25 @@ def test_reading(open_page):
     p.js("app.dictation.start()")
     p.wait("app.dictation.on")
     p.js("app.dictation.pause(); app.dictation.resume()")
-    p.js("app.reading.start('here'); app.reading.pause()")
+    p.js("editor.select({from: 1}); app.reading.start('here')")
     p.js("app.dictation.finished()")
     n = len(p.fake.queries)
     p.wait_for_timeout(3500)
     equal("nothing is heard while reading", [len(p.fake.queries), p.js("app.dictation.on")], [n, True])
+    p.js("app.reading.pause()")
+    p.wait(lambda: len(p.fake.queries) > n)
+    check("a pause gives the microphone back", True)
+    p.js("app.reading.pause()")
+    p.wait_for_timeout(500)
+    p.js("app.dictation.finished()")
+    n = len(p.fake.queries)
+    p.wait_for_timeout(3000)
+    equal("and resuming holds it again", len(p.fake.queries), n)
+    p.js("app.run('toggle_dictation', {instruction: true})")
+    equal("the instruction key stops the reading", p.js("app.reading.on"), False)
+    p.js("app.run('toggle_dictation', {instruction: false})")
+    p.js("app.reading.start('here')")
+    n = len(p.fake.queries)
     p.js("app.reading.stop()")
     p.wait(lambda: len(p.fake.queries) > n)
     check("and dictation goes on after", True)

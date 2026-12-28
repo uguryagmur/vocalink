@@ -9,8 +9,14 @@ export function message(text, { kind = "info", actions = [], sticky = false } = 
   for (const old of box.children) if (old.dataset.text === text) old.remove();
   const toast = h("div", { class: "toast " + kind, "data-text": text, role: kind === "error" ? "alert" : "status" }, h("span", {}, text));
   const close = () => toast.remove();
-  for (const { label, run } of actions) {
-    toast.append(h("button", { class: "link", onmousedown: (e) => e.preventDefault(), onclick: () => (close(), run()) }, label));
+  // `keep`: the message stays; what it runs closes it once it has worked.
+  for (const { label, run, keep } of actions) {
+    const press = () => {
+      if (!keep) close();
+      // What a button does must not fail in silence.
+      Promise.resolve(run()).catch((e) => message(e.message, { kind: "error" }));
+    };
+    toast.append(h("button", { class: "link", onmousedown: (e) => e.preventDefault(), onclick: press }, label));
   }
   toast.append(h("button", { class: "plain small", "aria-label": "Close message", onclick: close }, icon("close")));
   box.append(toast);

@@ -11,9 +11,8 @@ export async function showVersions(app) {
   await dialog({ title: "Earlier versions", className: "ask versions" }, (el, close) => {
     const restore = (v) => async () => {
       try {
-        await app.quietVoice();
-        if (!(await app.docs.flush(doc.id))) return;
-        app.docs.adopt(await app.api(`/api/docs/${doc.id}/versions/${v}`, { method: "POST" }));
+        if (!(await app.quietVoice(doc.id)) || !(await app.docs.flush(doc.id))) return;
+        await app.docs.adopt(await app.api(`/api/docs/${doc.id}/versions/${v}`, { method: "POST" }));
         close();
         app.message("Restored. What was here before is in the versions too.", { kind: "done" });
       } catch (e) {

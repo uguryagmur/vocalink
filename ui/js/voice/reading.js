@@ -80,10 +80,20 @@ export function createReading(app) {
     }
   }
 
+  const text = () => app.editor.edit((tr) => tr.doc);
+
+  // The microphone is held only while something is being said.
+  function microphone() {
+    if (!app.dictation.on) return;
+    if (session && !session.paused) app.dictation.pause();
+    else app.dictation.resume();
+  }
+
   function begin(more) {
     stop(false);
     session = { i: 0, to: 0, list: [], moved: false, paused: false, source: null, doc: app.docs.current?.id, ...more };
-    if (app.dictation.on) app.dictation.pause();
+    session.text = session.doc && text();
+    microphone();
     emit();
     return session;
   }
@@ -114,7 +124,7 @@ export function createReading(app) {
   // Stopping leaves the cursor at the sentence being read, ready to be changed.
   function stop(moveCursor = true) {
     if (!session) return;
-    const { list, i, source, doc } = session;
+    const { list, i, source, doc, text: read } = session;
     session = null;
     source?.stop();
     audio.resume();
@@ -129,7 +139,8 @@ export function createReading(app) {
         editor.show(shown);
       } catch { /* it was closed meanwhile */ }
     }
-    if (moveCursor && doc === shown && list[i]) {
+    // Words dictated during a pause have moved the sentences: the cursor stays.
+    if (moveCursor && doc === shown && list[i] && text().eq(read)) {
       editor.select({ from: list[i].from });
       editor.focus();
     }
@@ -148,6 +159,7 @@ export function createReading(app) {
       if (!session) return;
       session.paused = !session.paused;
       session.paused ? audio.suspend() : audio.resume();
+      microphone();
       emit();
     },
     // Previous (-1) or next (1) sentence.
@@ -161,6 +173,7 @@ export function createReading(app) {
       session.i = to;
       session.moved = true;
       session.paused = false;
+      microphone();
       audio.resume();
       session.source?.stop();
       emit();

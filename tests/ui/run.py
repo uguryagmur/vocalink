@@ -39,6 +39,8 @@ def free_port():
 def start_server(tmp):
     # No dialog of the computer's may open on the screen of whoever runs this.
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    # Nor may a test write into their Downloads.
+    env["HOME"] = str(tmp)
     for _ in range(5):
         # Another program may take the port in between: then it says so and ends.
         port = free_port()
@@ -72,7 +74,10 @@ VOICE = {
         say: (detail) => app.emit("dictation", detail),
         async start() { d.on = true; d.started++; app.emit("dictation", { state: "listening", level: 0.5 }); },
         async stop() { d.on = false; d.stopped++; app.emit("dictation", { state: d.hold ? "thinking" : "idle" }); },
-        toggle() { return d.on ? d.stop() : d.start(); } };
+        toggle() { return d.on ? d.stop() : d.start(); },
+        // Words are still on their way while `hold` is set.
+        pending: () => d.hold,
+        async finished() { return true; } };
       return d; }""",
     "reading": """export function createReading(app) {
       const r = window.reader = { on: false, paused: false, calls: [],
@@ -580,21 +585,99 @@ def test_quit(open_page):
     check("then the next", "Second" in p.dialog(), p.dialog())
     p.button("Cancel")
     check("Cancel stays", p.no_dialog() and "has stopped" not in p.inner_text("body"))
-    p.js("() => { voice.hold = true; voice.on = true; voice.say({ state: 'listening' }) }")
     # A passage that could not be written keeps the app open.
-    p.js("voice.on = true; voice.finished = async () => false")
+    p.js("() => { voice.hold = true; voice.on = true; voice.finished = async () => false }")
     p.js("() => window.quitApp()")
     p.wait_for_timeout(300)
     check("a lost passage stops quitting", p.no_dialog() and "has stopped" not in p.inner_text("body"))
-    p.js("delete voice.finished; voice.on = true; voice.stopped = 0; voice.say({ state: 'listening' })")
+    p.js("() => { voice.on = true; voice.stopped = 0; voice.finished = () => new Promise((done) => window.written = () => { voice.hold = false; done(true) }) }")
     p.js("() => void app.run('quit')")
-    p.wait_for_timeout(300)
-    check("quitting stops dictation and waits for the words", p.js("voice.stopped") == 1 and p.no_dialog())
-    p.js("voice.say({ state: 'idle' })")
+    p.wait("Boolean(document.querySelector('dialog[open]'))")
+    check("quitting stops dictation and waits for the words", p.js("voice.stopped") == 1 and "Writing down the last words" in p.dialog(), p.dialog())
+    p.js("written()")
+    p.wait("document.querySelector('dialog[open]')?.textContent.includes('Second')")
+    p.context.route("**/api/quit", lambda r: r.fulfill(status=500, json={"error": "Cannot stop.", "code": None}))
+    p.button("Keep in VocalInk")
+    p.wait("document.querySelector('#toasts').textContent.includes('Cannot stop.')")
+    check("it is not said to have stopped when it has not", "has stopped" not in p.inner_text("body"))
+    p.errors.clear()
+    p.context.unroute("**/api/quit")
+    p.context.route("**/api/quit", lambda r: r.fulfill(json={}))
+    p.js("app.docs.create({ title: 'Third', blocks: [{ style: 'p', runs: [{ text: 'third' }] }] })")
+    p.js("() => void app.run('quit')")
     p.wait("Boolean(document.querySelector('dialog[open]'))")
     p.button("Delete")
     p.wait("document.body.textContent.startsWith('VocalInk has stopped')")
-    equal("then quits", [first in p.listed(), second in p.listed()], [True, False])
+    equal("then quits", [first in p.listed(), second in p.listed()], [True, True])
+    p.close()
+
+
+def test_honest_messages(open_page):
+    p = open_page()
+    p.new_doc("a draft", title="Draft")
+    p.key("Control+s")
+    p.wait("Boolean(document.querySelector('dialog.formats'))")
+    p.button("Cancel")
+    p.wait_for_timeout(300)
+    check("a cancelled Save does not say Saved", "Saved" not in p.toasts(), p.toasts())
+    p.key("Control+w")
+    p.button("Keep in VocalInk")
+    p.js("() => document.querySelector('#toasts').replaceChildren()")
+    p.js("async () => app.docs.open((await app.api('/api/docs'))[0].id)")
+    p.key("Control+s", 300)
+    equal("a kept document says once where it is", p.locator(".toast > span").all_inner_texts(), ["Kept in VocalInk. Use “Save as” to make a file of it."])
+
+    p.js("() => void app.run('export')")
+    p.wait("Boolean(document.querySelector('dialog.formats'))")
+    check("export asks for the kind of file", "Export a copy" in p.dialog(), p.dialog())
+    p.button("Cancel")
+
+    p.context.route("**/api/files/pending", lambda r: r.fulfill(json={"docs": [], "notes": ["photo.xyz cannot be opened."]}))
+    p.js("app.docs.takePending()")
+    check("notes about files from outside are shown", "photo.xyz cannot be opened." in p.toasts(), p.toasts())
+
+    p.js("app.show('settings/network')")
+    text = p.dialog()
+    for part in ("list of names", "passage to be changed", "and the title"):
+        check("the settings say what is sent: " + part, part in text, text)
+    p.close()
+
+
+def test_menu_of_the_mac(open_page):
+    p = open_page()
+    p.new_doc("Words here", title="Menu")
+    p.key("Control+f")
+    p.fill("#find-text", "")
+    p.type("abc")
+    p.js("window.vocalink.undo()")
+    equal("undo goes to the field that has the focus", [p.input_value("#find-text") != "abc", p.texts()], [True, ["Words here"]])
+    p.js("window.vocalink.redo()")
+    equal("and redo too", p.input_value("#find-text"), "abc")
+    p.js("app.show('settings/look')")
+    p.wait("Boolean(document.querySelector('dialog[open]'))")
+    p.js("() => { window.vocalink.undo(); window.vocalink.run('close'); window.vocalink.run('new') }")
+    p.wait_for_timeout(300)
+    equal("nothing happens behind a dialog", [p.texts(), p.tabs(), p.locator("dialog[open]").count()], [["Words here"], ["Menu"], 1])
+    p.key("Escape")
+    p.js("app.editor.focus()")
+    p.js("window.vocalink.undo()")
+    equal("in the page it undoes the text", p.texts(), [""])
+    p.close()
+
+
+def test_taking_over_while_typing(open_page):
+    p = open_page()
+    id = p.new_doc("first", title="Both")
+    p.saved()
+    url = f"{p.base}/api/docs/{id}"
+    theirs = p.context.request.get(url).json()
+    theirs["blocks"] = [{"style": "p", "runs": [{"text": "from the file"}]}]
+    theirs["rev"] = p.context.request.put(url, headers=WRITE, data=theirs).json()["rev"]
+    # Typed and not stored yet when the other text arrives.
+    p.js("(doc) => { app.editor.edit((tr) => { tr.insertText(' typed', tr.doc.content.size - 1) }); return app.docs.adopt(doc) }", theirs)
+    p.saved()
+    held = [p.stored(d["id"]) for d in p.js("app.docs.tabs")]
+    equal("what was typed is kept beside the new text", sorted(held), [["first typed"], ["from the file"]])
     p.close()
 
 

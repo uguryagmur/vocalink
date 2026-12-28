@@ -64,6 +64,8 @@ const app = {
     const lang = app.lang;
     const engines = await app.api(`/api/engines?lang=${lang}`);
     if (lang !== app.lang) return;
+    // Whose list this is: dictation must not take another language's model.
+    engines.lang = lang;
     const changed = JSON.stringify(engines) !== JSON.stringify(app.engines);
     app.engines = engines;
     if (changed) app.emit("engines");
@@ -149,10 +151,17 @@ app.on("document", () => {
 
 // What the app's window on a Mac asks of the page.
 const FROM_MENU = { new: "new_document", open: "open_document", save: "save", "save-as": "save_as", close: "close_document" };
+// Its keys never reach the page, so the guards of shell/keys.js are needed here.
+const behindDialog = () => document.querySelector("dialog[open]");
+// A field keeps its own undo.
+function menuHistory(how) {
+  if (document.activeElement?.matches("input, textarea")) document.execCommand(how);
+  else if (!behindDialog()) app.editor[how]();
+}
 window.vocalink = {
-  run: (name) => app.run(FROM_MENU[name] || name),
-  undo: () => app.editor.undo(),
-  redo: () => app.editor.redo(),
+  run: (name) => behindDialog() || app.run(FROM_MENU[name] || name),
+  undo: () => menuHistory("undo"),
+  redo: () => menuHistory("redo"),
 };
 window.quitApp = () => app.docs.quit().catch(app.report);
 
