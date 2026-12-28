@@ -12,6 +12,7 @@ logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 failures=0
 names=()
+late=()
 
 run() { # name, command...: its output and exit code go to a file
     local log="$logs/${1//[ \/]/_}"
@@ -64,10 +65,10 @@ for file in tests/*.rs; do
     case $suite in
     # These load models.
     assistant | security)
-        # The assistant answers against a clock, and on a few cores it loses it
-        # when everything else runs: then it waits for its turn.
-        if [ "$suite" = assistant ] && [ "$(getconf _NPROCESSORS_ONLN)" -lt 8 ]; then
-            late=$suite
+        # They answer against a clock, and on a few cores they lose it when
+        # everything else runs: then they wait for their turn.
+        if [ "$(getconf _NPROCESSORS_ONLN)" -lt 8 ]; then
+            late+=("$suite")
         else
             side "$suite" heavy cargo test --release --test "$suite" -- --nocapture
         fi
@@ -93,7 +94,9 @@ else
     echo "SKIPPED the browser tests: $python has no playwright; set VOCALINK_PYTHON"
 fi
 wait
-[ -z "${late:-}" ] || first "$late" heavy cargo test --release --test "$late" -- --nocapture
+for suite in "${late[@]}"; do
+    first "$suite" heavy cargo test --release --test "$suite" -- --nocapture
+done
 # Measures milliseconds, so nothing may run next to it.
 if "$python" -c 'import playwright' 2>/dev/null; then
     first "editor speed" "$python" tests/ui/editor.py speed

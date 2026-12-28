@@ -49,6 +49,14 @@ fn contained(program: &Path, args: &[&str]) -> Output {
     Command::new(program).args(args).output().unwrap()
 }
 
+/// Tests that load models take turns: side by side on a few cores, none of them
+/// is answered in time.
+#[cfg(target_os = "linux")]
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn both_ai_helpers_cannot_open_internet_sockets() {
     let judge = Path::new(BIN).with_file_name("vocalink-assistant");
@@ -158,6 +166,7 @@ fn the_socket_watcher_sees_an_open_door() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_running_app_holds_no_socket_to_outside() {
+    let _turn = one_at_a_time();
     let app = App::start(&[]);
     let watch = watch::Watch::start(app.child.id());
     let mut helpers = std::collections::BTreeSet::new();
@@ -199,6 +208,7 @@ fn the_running_app_holds_no_socket_to_outside() {
 #[cfg(target_os = "linux")]
 #[test]
 fn everything_works_in_a_network_with_only_loopback() {
+    let _turn = one_at_a_time();
     if std::env::var_os(INSIDE).is_some() {
         let interfaces = std::fs::read_to_string("/proc/net/dev").unwrap();
         let names: Vec<&str> = interfaces
@@ -278,6 +288,7 @@ fn strace_lines_are_read_correctly() {
 #[cfg(target_os = "linux")]
 #[test]
 fn strace_sees_only_local_connections() {
+    let _turn = one_at_a_time();
     const CALLS: &str = "trace=execve,connect,sendto,sendmsg,sendmmsg";
     if !succeeds("strace", &["-f", "-o", "/dev/null", "true"]) {
         eprintln!("SKIPPED strace: it is not installed or may not trace here");

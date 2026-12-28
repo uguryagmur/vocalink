@@ -117,18 +117,23 @@ class Page:
     def dictate(self, sentence, voice="en", speed=130):
         """Plays the sentence into the microphone and returns what the server answered."""
         speak(self.tmp / "mic.wav", sentence, voice, speed)
-        replies = []
+        # Off as soon as the sentence is sent: the microphone says it again and
+        # again, and a slow computer needs longer than that for an answer.
+        sent, replies = [], []
+        asked = lambda r: "/api/transcribe?" in r.url and sent.append(r)
         listen = lambda r: "/api/transcribe?" in r.url and replies.append(r)
+        self.pg.on("request", asked)
         self.pg.on("response", listen)
         self.pg.evaluate("app.run('toggle_dictation')")
         self.wait("app.dictation.on")
         end = time.time() + 180
-        while not replies:
+        while not sent:
             if time.time() > end:
                 raise TimeoutError("no passage for " + sentence)
             self.pg.wait_for_timeout(100)
         self.pg.evaluate("app.run('toggle_dictation')")
         self.wait("!app.dictation.on && !app.dictation.busy", 180)
+        self.pg.remove_listener("request", asked)
         self.pg.remove_listener("response", listen)
         answers = [r.json() for r in replies]
         print(f"     said {sentence!r} -> {[a.get('action') or a.get('text') for a in answers]}", flush=True)
