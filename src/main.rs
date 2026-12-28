@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use std::{
     io::{Read, Write},
     net::TcpStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -40,8 +40,12 @@ fn args() -> Result<Args> {
             Some(home.join("Library/Application Support/VocalInk/models")),
             Some(home.join("Downloads")),
         )
-    } else {
+    } else if Path::new("data/docs").is_dir() {
+        // The folder of the source, where it was before there were packages.
         (PathBuf::from("data"), None, None)
+    } else {
+        let downloads = Some(home.join("Downloads")).filter(|d| d.is_dir());
+        (home.join("VocalInk"), None, downloads)
     };
     let mut a = Args {
         port: 8737,
@@ -139,6 +143,20 @@ fn open_files(store: &store::Store, files: &[PathBuf]) {
 }
 
 /// Every model as JSON, for the tests and scripts.
+/// Error rates in percent by language; null for the assistants, which know all.
+fn rates(m: &models::ModelSpec) -> Option<std::collections::BTreeMap<&'static str, f64>> {
+    match m.languages {
+        models::Languages::Measured(rates) => Some(
+            rates
+                .iter()
+                // 3.23 as an f32 would be printed as 3.2300000191.
+                .map(|&(lang, rate)| (lang, (f64::from(rate) * 100.0).round() / 100.0))
+                .collect(),
+        ),
+        models::Languages::All => None,
+    }
+}
+
 fn list_models() -> Result<()> {
     let list: Vec<_> = models::CATALOG
         .iter()
@@ -150,6 +168,8 @@ fn list_models() -> Result<()> {
                 .collect();
             serde_json::json!({
                 "id": m.id, "name": m.name, "repo": m.repo, "files": files, "memory": m.memory,
+                "languages": rates(m), "needs_gpu": m.needs_gpu, "from_gb": m.from_gb,
+                "retired": m.retired, "note": m.note,
                 "purpose": if m.purpose == models::Purpose::Speech { "speech" } else { "assistant" },
             })
         })

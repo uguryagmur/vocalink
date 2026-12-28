@@ -62,7 +62,7 @@ fn ranked(mut models: Vec<&'static ModelSpec>, lang: &str) -> Vec<&'static Model
 }
 
 /// The pair to suggest: both fit in memory together. Speech comes first, then
-/// the most capable assistant that the computer's size allows beside it.
+/// the best assistant that the computer's size allows beside it.
 pub fn recommended(
     lang: &str,
     hardware: &Hardware,
@@ -116,10 +116,10 @@ mod tests {
             (8, [NANO, TURBO, GIGA, QWEN_ASR], "qwen3.5-2b"),
             (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-4b"),
             (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
-            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-26b-a4b"),
-            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
-            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
-            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
+            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
+            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
+            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
+            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
         ];
         for (gb, speech, assistant) in table {
             for (lang, speech) in ["en", "tr", "ru", "hi"].into_iter().zip(speech) {

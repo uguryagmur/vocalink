@@ -253,8 +253,8 @@ def picker(browser, url):
     # src/models/fit.rs instead.
     for gb, lang, want in [(8, "en", ["cohere-transcribe-2.0-nano", "qwen3.5-2b"]),
                            (24, "tr", ["whisper-large-v3", "qwen3.5-9b"]),
-                           (32, "ru", ["gigaam-multilingual-v2", "gemma-4-26b-a4b"]),
-                           (48, "hi", ["qwen3-asr-1.7b", "qwen4-35b-a3b"])]:
+                           (32, "ru", ["gigaam-multilingual-v2", "qwen3.5-9b"]),
+                           (48, "hi", ["qwen3-asr-1.7b", "qwen3.5-9b"])]:
         equal(f"picker, Mac {gb} GB {lang}", pick(page, gb, lang, True), want)
     if sys.platform == "linux":
         with tempfile.TemporaryDirectory() as tmp:

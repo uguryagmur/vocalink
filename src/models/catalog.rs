@@ -39,7 +39,7 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: false,
         licence: "Apache-2.0",
-        memory: 2_600_000_000,
+        memory: 2_800_000_000,
         kv: Kv::Fixed,
         note: "",
         retired: false,
@@ -172,7 +172,7 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: false,
         licence: "CC-BY-4.0",
-        memory: 1_800_000_000,
+        memory: 2_100_000_000,
         kv: Kv::Fixed,
         note: "",
         retired: false,
@@ -343,9 +343,31 @@ pub const CATALOG: &[ModelSpec] = &[
         needs_gpu: false,
         from_gb: 0,
     },
-    // Assistants, the most capable first. Memory: measured
-    // (experiments/commands/RESULTS.md), else file + KV cache + 1 GB.
-    // The second file is a table read from disk as needed, not held in memory.
+    // Assistants, the best at telling an instruction from the story first
+    // (experiments/assistant/RESULTS.md, which has the memory too). The first
+    // one that fits is recommended: bigger was not better at this.
+    ModelSpec {
+        id: "qwen3.5-9b",
+        name: "Qwen 3.5 9B",
+        purpose: Purpose::Assistant,
+        repo: "unsloth/Qwen3.5-9B-GGUF",
+        files: &[ModelFile {
+            path: "Qwen3.5-9B-Q4_K_M.gguf",
+            bytes: 5_680_522_464,
+            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        }],
+        languages: Languages::All,
+        names: false,
+        licence: "Apache-2.0",
+        memory: 9_100_000_000,
+        kv: Kv::F16,
+        note: "",
+        retired: false,
+        needs_gpu: false,
+        from_gb: 24,
+    },
+    // Memory: file + KV cache + 1 GB. The second file is a table read from disk
+    // as needed, not held in memory.
     ModelSpec {
         id: "qwen4-35b-a3b",
         name: "Qwen4 35B (mixture of experts)",
@@ -386,32 +408,12 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 15_700_000_000,
-        kv: Kv::F16,
-        note: "Not tried by us yet.",
-        retired: false,
-        needs_gpu: true,
-        from_gb: 32,
-    },
-    ModelSpec {
-        id: "qwen3.5-9b",
-        name: "Qwen 3.5 9B",
-        purpose: Purpose::Assistant,
-        repo: "unsloth/Qwen3.5-9B-GGUF",
-        files: &[ModelFile {
-            path: "Qwen3.5-9B-Q4_K_M.gguf",
-            bytes: 5_680_522_464,
-            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
-        }],
-        languages: Languages::All,
-        names: false,
-        licence: "Apache-2.0",
-        memory: 9_100_000_000,
+        memory: 19_900_000_000,
         kv: Kv::F16,
         note: "",
         retired: false,
-        needs_gpu: false,
-        from_gb: 24,
+        needs_gpu: true,
+        from_gb: 32,
     },
     ModelSpec {
         id: "qwen3.5-4b",
