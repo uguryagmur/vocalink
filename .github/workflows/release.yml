@@ -134,7 +134,7 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake espeak-ng strace libwebkit2gtk-4.1-dev libgtk-3-dev rpm file xvfb
+          sudo apt-get install -y cmake espeak-ng strace libwebkit2gtk-4.1-dev libgtk-3-dev rpm file xvfb dbus-x11
 
       # Without a speech model the security test ends before it has watched
       # anything, and fails.
@@ -175,8 +175,9 @@ jobs:
           sudo apt-get install -y ./dist/VocalInk-linux-x86_64.deb
           printf '# From the file manager\n\nHello.\n' > "$PWD/note.md"
           mkdir deb-home
-          HOME="$PWD/deb-home" xvfb-run -a vocalink > window.log 2>&1 &
-          for i in $(seq 30); do curl -sf localhost:8737/api/ping && break; sleep 1; done
+          # A session of its own: the runner's D-Bus address is not one that works.
+          HOME="$PWD/deb-home" dbus-run-session -- xvfb-run -a vocalink > window.log 2>&1 &
+          for i in $(seq 90); do curl -sf localhost:8737/api/ping && break; sleep 1; done
           echo
           ./mac/check-page.sh 8737 deb-home/VocalInk "$PWD/note.md" || { cat window.log; exit 1; }
           pgrep -f /usr/lib/vocalink/vocalink-window || { cat window.log; exit 1; }

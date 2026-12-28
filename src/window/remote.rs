@@ -20,7 +20,7 @@ mod protocol;
 
 const PROGRAM: &str = "vocalink-window";
 /// A first start reads many libraries, from a slow disk perhaps.
-const START: Duration = Duration::from_secs(30);
+const START: Duration = Duration::from_secs(60);
 
 type Orders = Arc<Mutex<ChildStdin>>;
 
