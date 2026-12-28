@@ -46,8 +46,8 @@ const MARGINS: &[(&str, f64, Margins)] = &[
     ("gemma4", 30.0, limits(-3.0, 1.0, 5.0)),
     // Mixes both up between -0.5 and 0.5.
     ("qwen35", 3.0, limits(-4.0, 0.5, 1.0)),
-    // Careful: hardly an instruction gets less than -1, but a story once got 0.6.
-    ("qwen35", 6.0, limits(-3.0, -1.0, 1.0)),
+    // Careful: hardly an instruction gets less than -1, but stories got up to 2.9.
+    ("qwen35", 6.0, limits(-3.0, -1.0, 3.0)),
     // More careful still: no story of the tuning cases got more than -1.4.
     ("qwen35", 10.0, limits(-3.0, -1.0, 0.0)),
 ];

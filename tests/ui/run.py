@@ -1710,6 +1710,23 @@ def test_small_and_large(open_page):
     p.close()
 
 
+def test_cards_beside_a_review(open_page):
+    p = open_page(width=1100, height=800)
+    p.new_doc("text")
+    p.js("""() => { for (const n of [1, 2, 3]) app.message(`Card ${n} says something that needs two lines in such a window, or three.`, { sticky: true, actions: [{ label: 'Undo', run() {} }] });
+        const review = Object.assign(document.createElement('section'), { className: 'review' });
+        review.append(Object.assign(document.createElement('p'), { className: 'review-text', textContent: 'New words. '.repeat(400) }));
+        document.body.append(review) }""")
+    p.wait("document.querySelectorAll('.toast').length === 3 && document.getAnimations().every(a => a.playState !== 'running')")
+    boxes = p.js("['.review', '#toasts'].map(q => { const { left, right, top, bottom } = document.querySelector(q).getBoundingClientRect(); return { left, right, top, bottom } })")
+    a, b = boxes
+    check("a rewrite to decide on does not lie over the cards",
+          a["left"] >= b["right"] or b["left"] >= a["right"] or a["top"] >= b["bottom"] or b["top"] >= a["bottom"], boxes)
+    check("nor do they leave the window", b["top"] >= 0 and b["bottom"] <= 800, boxes)
+    p.shot("cards-and-review")
+    p.close()
+
+
 def test_prefs_survive_a_quick_reload(open_page):
     p = open_page()
     refuse = lambda route: route.abort() if route.request.method == "PATCH" else route.continue_()

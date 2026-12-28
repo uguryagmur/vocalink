@@ -1,4 +1,4 @@
-# FRESH. Written without looking at any model result, to check what heldout.tsv no longer can. Never tune on these.
+# FRESH. Written without looking at any model result, to check what heldout.tsv no longer could. The margins were raised after that, so now it is a tuning file.
 # language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
 # @story-dialogue
 en	Burn the letters, all of them, before your mother gets home.	-	Aunt Vera pressed the shoebox into my arms.

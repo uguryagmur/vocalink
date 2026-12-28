@@ -150,7 +150,10 @@ from memory.
 
 **Must hold:** free licence that allows commercial use; its architecture exists in
 the bundled `transcribe-cpp` / `llama-cpp-2`; thinking can be switched off. To be
-recommended it was measured here, and carried out no sentence of the story.
+recommended it was measured here. Its margins (`llm/src/decide.rs`) are set so that
+it carries out no story passage of ours; then **new** cases, written by someone who
+saw no result, check them: the first check of 2026 found 7 of 107 where the old
+cases had said none. In doubt words are written and the instruction is offered.
 
 **Memory.** A Mac's graphics chip may use about 2/3 of the memory (3/4 above
 36 GB); on other computers we use half. Speech model + assistant must fit into that
@@ -164,24 +167,24 @@ file size + 0.5 GB for speech, file size + KV cache + 1 GB for the assistant.
 | 16-128 GB | best one of the language | Gemma 4 E4B; bigger ones as further choices |
 
 **Bigger is not better by itself.** The order in the catalog is the order of
-recommendation. A bigger model goes first only when, on the same held-out cases
-(`run.py compare`), it is at least 3 points better, carried out no more of the
-story, and answers in about two seconds where it is recommended. Among big ones prefer mixture-of-experts models: an answer has to come
-within about two seconds, and a dense 30B cannot do that. Without a graphics chip
-offer nothing above 9B. A model nobody could try says so in its `note`.
+recommendation. A bigger model goes first only when, on the same new cases (`run.py
+compare`), it is at least 3 points better, carried out no more of the story, and
+answers in about two seconds where it is recommended. So prefer mixture-of-experts
+models among big ones, and offer nothing above 9B without a graphics chip. A model
+nobody could try says so in its `note`.
 
-**Weight quantization.** Speech models: `Q8_0` (Whisper large v3: `Q5_K_M`, for its size). It equals F16 (within 0.02 points)
-and the files are small anyway; `Q4_K_M` costs up to 0.6 points and is not faster.
-Assistant: `Q4_K_M` or, better, a quantization-aware (QAT) or `UD-Q4_K_XL` file.
-Below 4 bits instructions suffer. Q6 or Q8 only where memory is plentiful and our
-cases show a gain.
+**Weight quantization.** Speech models: `Q8_0` (Whisper large v3: `Q5_K_M`, for its
+size). It equals F16 (within 0.02 points); `Q4_K_M` costs up to 0.6 points and is
+not faster. Assistant: `Q4_K_M` or, better, a quantization-aware (QAT) or
+`UD-Q4_K_XL` file. Below 4 bits instructions suffer; Q6 or Q8 only where memory is
+plentiful and our cases show a gain.
 
-**KV-cache quantization.** Contexts here are short (4096 tokens), so the cache is
-small: 20-60 MB saved by `Q8_0` on the Qwen models. The default is therefore `F16`.
-Use `Q8` (keys and values, needs flash attention) only for a model whose cache is
-over 500 MB, after our cases gave the same score. Never `Q4`: it breaks
-reasoning. For models with sliding-window attention set `swa_full` to false, which
-saves more and costs nothing. Speech models manage their own cache.
+**KV-cache quantization.** Contexts here are short (4096 tokens), so `Q8_0` saves
+only 20-60 MB on the Qwen models, and the default is `F16`. Use `Q8` (keys and
+values, needs flash attention) only for a model whose cache is over 500 MB, after
+our cases gave the same score. Never `Q4`: it breaks reasoning. For models with
+sliding-window attention set `swa_full` to false. Speech models manage their own
+cache.
 
 **Steps:** add the entry to `src/models/catalog.rs` with a comment naming the
 source; run `experiments/assistant` (assistant) or `vocalink transcribe` on a few

@@ -1,4 +1,4 @@
-# FINAL2. Written without looking at any model result, as an independent check of the thresholds. Never tune on these.
+# FINAL2. Written without looking at any model result, as an independent check of the raised margins. Never tune on these.
 # language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
 # hard-*: story that sounds like an order. plain-*: everyday dictation. instruction-* and mixed: the rest.
 # @hard-dialogue
