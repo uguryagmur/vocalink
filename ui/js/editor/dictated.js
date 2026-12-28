@@ -130,6 +130,12 @@ export function undoDictated(session, view) {
   return "";
 }
 
+// The last passage was undone by other means: it is not the last any more.
+export function forgetUndone(session, before, after) {
+  const passage = session.dictated.at(-1);
+  if (passage && !passage.empty && passage.before.eq(before) && passage.after.eq(after)) session.dictated.pop();
+}
+
 // Whether a quotation is still open where the next words will go.
 export function quoteOpen(state) {
   const $pos = state.selection.$to;

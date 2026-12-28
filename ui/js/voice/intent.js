@@ -37,6 +37,8 @@ export function worthAsking(lang, heard) {
   }));
 }
 
+export const single = (lang, heard) => heard.trim().split(/[\n\u2029]+/).flatMap((line) => split(line, lang)).length <= 1;
+
 // "use", "keep", "again" or "yes": an answer to what the page offers.
 export function answer(lang, heard) {
   const said = words(lang, heard).join(" ");

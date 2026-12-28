@@ -76,7 +76,7 @@ export function createMic(app) {
   $("#prev").onclick = () => app.run("read_previous");
   $("#next").onclick = () => app.run("read_next");
 
-  app.voiceBusy = () => Boolean(app.dictation?.busy ?? (app.dictation?.on || state !== "idle"));
+  app.voiceBusy = () => Boolean(app.recording || (app.dictation?.busy ?? (app.dictation?.on || state !== "idle")));
   // Shown while the last words of a document are written, with a way out.
   async function writingDown(written) {
     const title = "Writing down the last words…";

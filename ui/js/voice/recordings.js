@@ -9,6 +9,8 @@ import { encodeWav, RATE } from "./wav.js";
 
 // The whole file is decoded at once: longer ones could fill the memory.
 const HOURS = 2, BYTES = 1 << 30;
+// For a file that does not say how long it is, only its size can be limited.
+const UNTIMED = 200 << 20;
 const LIMIT = `Recordings of up to ${HOURS} hours and 1 GB can be written down. Cut a longer one into parts first.`;
 
 let busy = false;
@@ -35,11 +37,12 @@ export async function offer(app, file) {
   });
   if (!answer) return;
   if (busy) return void app.message("Another recording is still being written down.", { kind: "error" });
-  busy = true;
+  // app.recording: leaving the page asks first.
+  busy = app.recording = true;
   try {
     await writeDown(app, file, stamps.checked);
   } finally {
-    busy = false;
+    busy = app.recording = false;
   }
 }
 
@@ -60,7 +63,9 @@ async function seconds(file) {
 
 // One channel at 16 kHz.
 async function decode(file) {
-  if (file.size > BYTES || await seconds(file) > HOURS * 3600) throw new Error(LIMIT);
+  if (file.size > BYTES) throw new Error(LIMIT);
+  const long = await seconds(file);
+  if (long > HOURS * 3600 || (!long && file.size > UNTIMED)) throw new Error(LIMIT);
   let buffer;
   try {
     buffer = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await file.arrayBuffer());
@@ -163,13 +168,21 @@ async function writeDown(app, file, stamps) {
       } catch (e) {
         why = e.message;
       }
-      if (cancelled) return void app.message("Stopped. What was written down so far stays.");
+      // The mark for all that is missing, so that nobody takes the text for complete.
+      const rest = () => append(app, id, `[Not written down: ${time(from)} to ${time(samples.length)}]`);
+      if (cancelled) {
+        if (open()) rest();
+        return void app.message("Stopped. What was written down so far stays.");
+      }
       if (!open()) return void app.message("The document was closed, so writing down the recording stopped.");
       if (why === undefined && !reply) return void app.message("Nothing was sent, so the recording was not written down.", { kind: "error" });
       if (why !== undefined) {
+        if (++failures === 3) {
+          rest();
+          return void app.message(`Writing down stopped: ${why}`, { kind: "error" });
+        }
         // The gap is marked, so that nobody takes the text for complete.
         append(app, id, `[Not written down: ${time(from)} to ${time(to)}]`);
-        if (++failures === 3) return void app.message(`Writing down stopped: ${why}`, { kind: "error" });
         continue;
       }
       failures = 0;

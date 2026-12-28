@@ -759,10 +759,129 @@ def test_review(open_page):
     ask("Hi.")
     equal("switched off, it is done at once", [p.texts()[0], shown()], ["Hi.", False])
 
-    long = lambda: p.js("async () => { const {diff} = await import('/js/voice/diff.js'); const a = Array.from({length: 400}, (_, i) => `Line ${i} stays here.`).join(' '); "
+    long = lambda: p.js("async () => { const {diff} = await import('/js/core/diff.js'); const a = Array.from({length: 400}, (_, i) => `Line ${i} stays here.`).join(' '); "
                         "const b = a.replace('Line 7 stays', 'Line 7 goes'); const d = diff(a, b, 'en'); "
                         "return [d.filter(x => x.kind !== 'ins').map(x => x.text).join('') === a, d.filter(x => x.kind !== 'del').map(x => x.text).join('') === b, d.filter(x => x.kind === 'ins').map(x => x.text)] }")
     equal("long passages by sentences", long(), [True, True, ["Line 7 goes here. "]])
+    p.close()
+
+
+def test_rewrite_keeps_looks(open_page):
+    p = open_page()
+    link = {"text": "our page", "link": "https://example.com/"}
+    p.open(block({"text": "The plan"}, style="h1"), block({"text": "Read "}, link, {"text": " and "}, {"text": "sign", "b": True}, {"text": " it."}),
+           {**block({"text": "Milk"}), "list": {"kind": "bullet", "level": 0}}, "Rest.")
+    before = p.blocks()
+    p.js("app.prefs.set('review', '0')")
+    p.fake.new_text.append("A plan\n\nPlease read our page and sign it today.\n\nOat milk")
+    p.hear("Please change all of that", [call("rewrite", target=target("paragraph", "first", count=3), instruction="improve")])
+    got = p.blocks()
+    equal("each paragraph keeps its style", [[b["style"], (b.get("list") or {}).get("kind")] for b in got],
+          [["h1", None], ["p", None], ["p", "bullet"], ["p", None]])
+    marked = [r for r in got[1]["runs"] if len(r) > 1]
+    equal("links and bold stay on the words that survive", marked, [link, {"text": "sign", "b": True}])
+    p.press("Undo")
+    equal("one Undo", p.blocks(), before)
+    p.close()
+
+
+# A rewrite or new text among other words, and what its cards take back.
+def test_rewrite_among_words(open_page):
+    p = open_page()
+    shorter = call("rewrite", target=target("paragraph", "first"), instruction="shorter")
+    p.open("Long old words.")
+    p.fake.new_text.append("Short.")
+    p.hear("Before. Make the first paragraph shorter.", answer(said("Before."), heard("Make the first paragraph shorter.", shorter)))
+    p.js("editor.select({from: 1})")
+    p.click(".review button:has-text('Use it')")
+    equal("used", p.texts(), ["Short."])
+    equal("the cursor is not moved onto the new wording", [p.js("editor.textAround(50).before"), p.js("editor.textAround(50).selection")], ["", ""])
+    older = "log.messages.filter(m => !m.closed && m.actions.some(a => a.label === 'Undo'))[0].actions[0].run()"
+    p.js(older)
+    equal("the older card does not claim to undo the new wording", p.texts(), ["Short."])
+    check("and says so", "Take that back first" in p.messages()[-1], p.messages())
+    p.press("Write it instead")
+    equal("the rewrite's card writes its instruction, not the whole passage again",
+          " ".join(p.texts()).count("Before."), 1)
+    check("the instruction is there", "Make the first paragraph shorter." in " ".join(p.texts()), p.texts())
+
+    p.open("Start. End.")
+    p.js("editor.select({from: 7})")
+    p.fake.new_text.append("A poem.")
+    both = answer(said("Words."), heard("Write a poem.", call("compose", instruction="a poem")))
+    p.hear("Words. Write a poem.", both)
+    p.press("Undo")
+    equal("words and new text taken back in turn", p.texts(), ["Start. Words. End."])
+    equal("the cursor stays where the words ended", p.js("editor.textAround(50).before"), "Start. Words.")
+
+    p.open("Start.")
+    p.fake.new_text.append("A poem.")
+    p.hear("Words. Write a poem.", both)
+    p.press("Write it instead")
+    equal("Write it instead after both", p.texts(), ["Start. Words. Write a poem."])
+
+    # Typed while the model wrote: taken back all or nothing.
+    p.open("One.")
+    p.fake.hold.add("write")
+    p.fake.new_text.append("Poem.")
+    p.fake.calls.append(both)
+    p.js("() => { window.job = app.assistant.handle({docId: editor.current, lang: 'en', text: 'Words. Write a poem.', raw: 'Words. Write a poem.'}); return 0 }")
+    p.wait(lambda: p.fake.held)
+    p.js("editor.insertDictated('Typed.')")
+    p.fake.hold.clear()
+    p.fake.held.pop().fulfill(json={"text": "Poem."})
+    p.js("job")
+    there = p.texts()
+    p.press("Write it instead")
+    check("no word typed meanwhile is lost", "Typed." in p.texts()[0] and p.texts()[0].startswith(there[0]), [there, p.texts()])
+    p.close()
+
+
+def test_without_parts(open_page):
+    p = open_page()
+    calls = lambda: {"calls": [LAST], "warning": None}
+    p.open("One. Two.")
+    long = "The sea was grey. Delete the last sentence, he wrote. Then he slept."
+    p.hear(long, calls())
+    equal("a longer passage without parts is written", p.texts(), ["One. Two. " + long])
+    equal("and the instruction offered", p.js("log.messages.at(-1).actions.map(a => a.label)"), ["Do it instead: Remove the last sentence"])
+    p.open("One. Two.")
+    p.hear("Delete that sentence for me, would you.", calls())
+    equal("one sentence is carried out", p.texts(), ["One."])
+    p.close()
+
+
+def test_offers_that_must_not_lose(open_page):
+    p = open_page()
+    gone = call("delete", target=target("word", containing="omega"))
+    p.open("One.")
+    p.hear("Cut omega. Two.", answer(doubt("Cut omega.", gone), said("Two.")))
+    p.js("log.messages.at(-1).actions[0].run()")
+    p.wait("log.messages.some(m => m.text.includes('Not done'))")
+    equal("an offer that fails gives its words back", p.texts(), ["One. Cut omega. Two."])
+
+    back = answer(doubt("Remove that previous sentence.", LAST))
+    p.open("One. Two.")
+    p.hear("Remove that previous sentence.", back)
+    p.js("editor.insertDictated('“He said')")
+    p.hear("Yes, do it.")
+    equal("yes inside a quotation is story", p.texts(), ["One. Two. Remove that previous sentence. “He said Yes, do it."])
+    p.open("One. Two.")
+    p.hear("Remove that previous sentence.", back)
+    p.js("editor.insertDictated('Typed.')")
+    p.hear("Yes, do it.")
+    equal("a yes that is refused is written", p.texts(), ["One. Two. Remove that previous sentence. Typed. Yes, do it."])
+
+    # The text changed while the model thought: nothing that followed may be hit.
+    p.open("One.")
+    p.fake.hold.add("assistant")
+    p.js("() => { window.job = app.assistant.handle({docId: editor.current, lang: 'en', text: 'Delete the last sentence. He ran.', raw: 'Delete the last sentence. He ran.'}); return 0 }")
+    p.wait(lambda: p.fake.held)
+    p.js("editor.replaceText({find: 'One', with: 'Uno'})")
+    p.fake.hold.clear()
+    p.fake.held.pop().fulfill(json=answer(heard("Delete the last sentence.", LAST), said("He ran.")))
+    p.js("job")
+    equal("no Do it now when words followed", [p.texts(), "Do it now" in p.buttons()], [["Uno. He ran."], False])
     p.close()
 
 

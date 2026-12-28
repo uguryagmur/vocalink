@@ -429,6 +429,10 @@ export function createDocs(app) {
     if (open) return void open.querySelector("button, input")?.focus();
     quitting = true;
     try {
+      if (app.recording && !(await app.ask({
+        title: "Stop writing down the recording?", text: "What is not written down yet would be missing from its document.",
+        buttons: [{ label: "Cancel", value: false }, { label: "Quit", value: true, kind: "primary" }],
+      }))) return;
       if (!(await app.quietVoice())) return;
       for (const id of [...order]) if (!(await settle(id))) return;
       for (const id of [...order]) if (!(await flush(id))) return;

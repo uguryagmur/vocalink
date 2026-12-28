@@ -4,7 +4,7 @@
 
 import { h } from "../core/dom.js";
 import { passage as passageOf, stateOf } from "../actions/base.js";
-import { diff } from "./diff.js";
+import { diff } from "../core/diff.js";
 
 export function createReview(app, { again, used }) {
   // The one offer: {docId, range, old, written, instruction, said, busy}.
@@ -12,7 +12,9 @@ export function createReview(app, { again, used }) {
 
   const here = () => offer && app.docs.current?.id === offer.docId;
 
-  function close() {
+  // `args`: only the offer of that instruction, not a newer one.
+  function close(args) {
+    if (args && offer?.args !== args) return;
     offer = null;
     draw();
   }
@@ -53,8 +55,14 @@ export function createReview(app, { again, used }) {
     app.editor.select({ from, to });
     app.editor.setTarget({ unit: "selection" }, written);
     const after = stateOf(app);
-    // What was written after the passage meanwhile keeps the cursor.
-    if (before.from >= to) app.editor.select({ from: before.from + after.doc.content.size - before.doc.content.size });
+    // The cursor stays where it was; the new wording is never left selected,
+    // where the next words typed would replace it.
+    const shift = after.doc.content.size - before.doc.content.size;
+    if (before.to <= from) app.editor.select(before);
+    else if (before.from >= to) app.editor.select({ from: before.from + shift, to: before.to + shift });
+    else app.editor.select({ from: after.to });
+    // For its Undo, which only holds while the page is as before.
+    if (taken.args) taken.args.used = before.doc;
     used(taken, before.doc, stateOf(app).doc);
   }
 

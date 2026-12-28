@@ -54,8 +54,9 @@ dialog h2 { margin: 0 0 8px; font: 600 18px var(--serif); }
 
 ul.models { margin: 0; padding: 0; list-style: none; }
 .model { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 9px 0; border-bottom: 1px solid var(--line); }
-.model .about { flex: 1 1 300px; }
-.model small, .choice small { display: block; color: var(--muted); font-size: 12.5px; }
+.model .about { flex: 1 1 300px; min-width: 0; }
+.model small, .choice small { display: block; max-width: 68ch; color: var(--muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; text-wrap: pretty; }
+.choice > span { min-width: 0; }
 .model small.bad { color: var(--error); }
 .model .actions { display: flex; align-items: center; gap: 8px; }
 .model progress { width: 110px; }

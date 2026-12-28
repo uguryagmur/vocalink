@@ -3,7 +3,7 @@
 // two are matched word by word, so that every mark of the written text goes to
 // one part only: nothing is punctuated twice.
 
-import { common } from "./diff.js";
+import { common } from "../core/diff.js";
 
 const WORD = /[\p{L}\p{N}]+/gu;
 const OPENERS = "“‘«(\\[{";

@@ -9,6 +9,16 @@ export const memory = (m) => `needs ${size(m.memory)} of memory`;
 export const facts = (m) => [size(m.bytes) + " download", memory(m), accuracy(m), m.fit === "tight" && "a tight fit: close other programs",
   m.fit === "too_big" && "too large for this computer", m.licence].filter(Boolean).join(" · ");
 
+// Licences under which anybody may use a model for anything.
+const OPEN = /^(Apache-2\.0|MIT|BSD-|GPL-|CC0-|CC-BY-4\.0|CC-BY-SA-|OpenMDW-)/;
+const TERMS = { "LFM Open License 1.0": "free unless a company earns 10 million dollars a year or more" };
+
+// What is worth knowing about a model, in sentences under its facts.
+export const explain = (m) => [
+  (m.why || m.note) && h("small", {}, m.why || m.note),
+  m.licence && !OPEN.test(m.licence) && h("small", {}, `Not an open-source licence${TERMS[m.licence] ? ": " + TERMS[m.licence] : ""}.`),
+];
+
 export const progressBar = (m) => [
   h("progress", { max: m.bytes, value: m.progress, "aria-label": "Download of " + m.name }),
   h("span", { class: "percent" }, Math.floor((100 * m.progress) / m.bytes) + " %"),
