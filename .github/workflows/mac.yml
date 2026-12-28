@@ -76,11 +76,14 @@ jobs:
           server=$!
           for i in $(seq 30); do curl -s localhost:8740/api/ping && break; sleep 1; done
           echo
-          id=$(curl -sf -H 'x-vocalink: 1' -H 'content-type: application/json' -d '{"title":"ci"}' localhost:8740/api/docs |
+          # What the program gives its own window.
+          cookie="vocalink-8740=$(cat ci-data/session)"
+          echo "COOKIE=$cookie" >> "$GITHUB_ENV"
+          id=$(curl -sf -b "$cookie" -H 'x-vocalink: 1' -H 'content-type: application/json' -d '{"title":"ci"}' localhost:8740/api/docs |
             python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
           echo "DOC=$id" >> "$GITHUB_ENV"
           say_to() {
-            curl -sS -m 600 -H 'x-vocalink: 1' --data-binary "@$1" \
+            curl -sS -m 600 -b "$cookie" -H 'x-vocalink: 1' --data-binary "@$1" \
               "localhost:8740/api/transcribe?doc=$id&engine=local&model=whisper-small&lang=en&smart=${SMART:-}"
           }
           say_to hello.wav | tee local.json; echo
@@ -100,12 +103,12 @@ jobs:
 
       - name: Reading aloud with the Mac's voices
         run: |
-          voices=$(curl -sf 'localhost:8740/api/voices?lang=en')
+          voices=$(curl -sf -b "$COOKIE" 'localhost:8740/api/voices?lang=en')
           echo "$voices" | head -c 300; echo
           # An empty list would mean `say` does not work inside its sandbox.
           test "$voices" != "[]" || { cat server.log; exit 1; }
-          echo "Turkish voices: $(curl -s 'localhost:8740/api/voices?lang=tr')"
-          curl -sf -H 'x-vocalink: 1' -H 'content-type: application/json' \
+          echo "Turkish voices: $(curl -s -b "$COOKIE" 'localhost:8740/api/voices?lang=tr')"
+          curl -sf -b "$COOKIE" -H 'x-vocalink: 1' -H 'content-type: application/json' \
             -d '{"text":"She waited by the window.","lang":"en","voice":"","rate":1}' \
             -o spoken.wav localhost:8740/api/speak
           afinfo spoken.wav | grep -E 'duration|Data format'
@@ -115,7 +118,7 @@ jobs:
       - name: Apple dictation (needs Apple's language data, so it may fail here)
         continue-on-error: true
         run: |
-          curl -s -m 200 -H 'x-vocalink: 1' --data-binary @hello.wav \
+          curl -s -m 200 -b "$COOKIE" -H 'x-vocalink: 1' --data-binary @hello.wav \
             "localhost:8740/api/transcribe?doc=$DOC&engine=apple&lang=en" | tee apple.json
           echo
           if ! grep -qi 'brown fox' apple.json; then

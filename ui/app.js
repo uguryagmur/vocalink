@@ -769,7 +769,10 @@ function modelRow(m, purpose) {
     button("Cancel", () => api("/api/models/" + m.id, { method: "DELETE" }).then(refreshEngines));
   } else {
     if (m.error) add("span", m.error, "error");
-    button(m.error ? "Retry" : "Download", () => api("/api/models/" + m.id, { method: "POST" }).then(refreshEngines));
+    button(m.error ? "Retry" : "Download", async () => {
+      if (!(await ask(`Download “${m.name}” (${size(m.bytes)}) from huggingface.co? That service will see your IP address.`))) return;
+      return api("/api/models/" + m.id + "?once=1", { method: "POST" }).then(refreshEngines);
+    });
   }
   return row;
 }

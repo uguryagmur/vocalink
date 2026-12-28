@@ -78,6 +78,7 @@ anything downloaded so that it can be deleted. `hidden` counts the rest.
 |---|---|
 | `POST /api/transcribe?doc=&engine=local\|apple\|cloud&model=&lang=&names=&commands=0\|1&smart=&quote=0\|1&once=` WAV | `{text, raw, action: null\|"undo", warning}`; `raw` is what was heard, before spoken punctuation was applied |
 | `POST /api/assistant` `{utterance, lang, model, tools, context, once?}` | `{calls: [{tool, args}], warning}`; no calls means: this was dictation |
+| `POST /api/assistant/prepare` `{model, tools}` | `{}`; loads the model and reads the tools, which takes up to 45 s without a graphics chip. The page asks for it when dictation starts |
 | `POST /api/assistant/write` `{instruction, text, lang, model, context, once?}` | `{text}`; new text for a passage the user asked to change |
 | `GET /api/voices?lang=`, `POST /api/speak` `{text, lang, voice, rate}` | voices; a WAV |
 
@@ -94,6 +95,7 @@ is `{title, mode, before, after, selection}`, each text cut to 600 characters.
 |---|---|---|
 | `judge` | `lang, before, phrase, after, meaning` | `{"command": bool}` |
 | `decide` | `lang, utterance, tools, context` | `{"calls": [{"tool", "args"}]}`, forced into shape by a grammar made from `tools` |
+| `prepare` | `tools` | `{"prepared": true}`; the next `decide` with these tools is quick |
 | `write` | `lang, instruction, text, context` | `{"text"}` |
 
 ## The page (`ui/js`)
@@ -131,11 +133,68 @@ editor.edit(fn);                // fn(tr) builds ONE undoable step
 editor.insertDictated(text);    // -> "" or why nothing was written
 editor.undoDictated();          // -> "" or why not
 editor.outline(); editor.stats(); editor.undo(); editor.redo(); editor.focus();
+// Toolbar: false when the mode cannot do it; active() says what applies at the cursor.
+editor.toggleMark("b"); editor.setStyle("h1"); editor.setAlign("center"); editor.setFont(""); editor.setSize(0);
+editor.active();                // {style, align, font, size, b, i, u, can: {b, i, u, style, align, font, size}}
+// For actions. Each is one undo step, takes a target and says what it changed ("3 sentences").
+editor.deleteTarget(t); editor.setTarget(t, text); editor.formatTarget(t, mark, on); editor.styleTarget(t, style);
+editor.moveTarget(t, to); editor.selectTarget(t); editor.replaceText({ find, with, all, target });
+editor.find(query, { matchCase }); editor.select({ from, to }); editor.quoteOpen(); editor.forgetDictated();
 ```
 
 A target is
 `{unit: "word"|"sentence"|"paragraph"|"line"|"section"|"document"|"selection"|"dictated", which: "current"|"last"|"next"|"first"|"final"|"all"|number, count: 1, containing: "text"}`.
 "last" is counted back from the cursor, "final" from the end of the document.
+
+### The app object
+
+`main.js` makes one `app` and gives it to every module. Modules reach each other
+only through it, so each can be tested with a small fake.
+
+```js
+app.editor                       // the Editor
+app.api(path, { method, json, body })   // -> parsed answer; throws Error with .code and .status (core/api.js)
+app.prefs.get(key); app.prefs.set(key, value);   // kept in the browser
+app.settings                     // the last answer of GET /api/settings
+app.changeSettings(part)         // PATCH, then app.settings is new
+app.engines                      // the last answer of GET /api/engines for app.lang
+app.lang                         // language of the current document, "en" without one
+app.on(event, fn); app.emit(event, detail);   // "document" (another is shown), "documents", "settings", "engines", "dictation", "reading", "changed"
+
+app.message(text, { kind, actions: [{ label, run }], sticky })   // toast; kind: "info" | "done" | "error"; returns { close() }
+app.ask({ title, text, buttons: [{ label, value, kind }], input })   // -> value (or {value, input}), null when dismissed
+app.allowNetwork(host, why)      // -> "once" | "always" | null; says that the service sees the IP address
+app.withNetwork(host, why, fn)   // fn(once); on the error "offline" asks, then runs fn again
+
+app.docs.current                 // {id, title, mode, home, unsaved, settings, rev} or null
+app.docs.tabs                    // the open ones, in order
+await app.docs.create({ title, mode, blocks }); app.docs.open(id); app.docs.show(id); app.docs.close(id);
+app.docs.openFile(); app.docs.save(id); app.docs.saveAs(id, format); app.docs.export(id, format);
+app.docs.flush(id)               // what was typed is stored by the server
+app.docs.setTitle(id, title); app.docs.change({ font, size, page, landscape, lang, names });
+
+app.dictation.on; app.dictation.start(); app.dictation.stop(); app.dictation.toggle();
+app.reading.on; app.reading.start(scopeOrRanges); app.reading.pause(); app.reading.skip(by); app.reading.stop();
+app.assistant.model              // a model id, "cloud", or "" when there is none
+app.assistant.write(instruction, text)   // -> new text
+app.show(panel)                  // "palette", "find", "settings", "settings/models", "library", "versions", "shortcuts", "setup"
+app.run(id, args)                // runs an action, shows what it says, or its error
+```
+
+`core/*`, `shell/*` and `main.js` provide everything except `dictation`,
+`reading` and `assistant` (`voice/*`), each made by
+`create…(app)`: `createDictation`, `createReading`, `createAssistant`.
+`actions.js` exports `actions`, `tools(app)` (those with `voice`, for the
+model) and `byId(id)`.
+
+The ids. For the voice too: `delete replace rewrite compose format style align
+move select go_to insert_text undo redo read_aloud stop_reading stop_dictating
+new_document open_document save close_document switch_document find set_language
+count_words answer`. For keys, buttons and the palette only: `save_as export
+print rename_document next_tab previous_tab toggle_dictation undo_dictated bold
+italic underline pause_reading read_next read_previous read_faster read_slower
+palette library sidebar versions settings models shortcuts setup theme
+focus_mode quit`.
 
 ### Actions
 

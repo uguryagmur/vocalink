@@ -110,13 +110,14 @@ class Fake:
         context.route("**/api/speak", self.speak)
 
     def model_route(self, route):
-        id = route.request.url.rsplit("/", 1)[1]
+        id, _, query = route.request.url.rsplit("/", 1)[1].partition("?")
         m = next(m for m in self.all() if m["id"] == id)
         assert route.request.headers.get("x-vocalink") == "1"
         if route.request.method == "DELETE":
             self.deleted.append(id)
             m.update(downloaded=False, progress=None)
         else:
+            assert query == "once=1", "the program refuses a download without leave"
             self.downloaded.append(id)
             m.update(progress=m["bytes"] // 4)
         route.fulfill(json={})
@@ -560,6 +561,9 @@ def test_models(open_page):
     equal("disk space after", p.inner_text("#disk"), "Disk space used by AI models: 2.0 GB")
 
     p.click(row("whisper-small") + " >> text=Download")
+    check("a download says who sees the IP address", "huggingface.co" in p.inner_text("#ask") and "IP address" in p.inner_text("#ask"))
+    equal("and waits for the answer", p.fake.downloaded, [])
+    p.click("#ask >> text=OK")
     p.wait(f"""Boolean(document.querySelector('{row("whisper-small")} progress'))""")
     check("download shows progress", "25 %" in p.inner_text(row("whisper-small")))
     p.fake.models[2]["progress"] = p.fake.models[2]["bytes"] // 2
