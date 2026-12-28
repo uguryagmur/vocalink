@@ -11,7 +11,7 @@ use vocalink::{
 };
 
 const USAGE: &str = "usage:
-  vocalink [--port N] [--data DIR] [--models DIR] [--browser] [--no-open]
+  vocalink [--port N] [--data DIR] [--models DIR] [--browser] [--no-open] [FILE...]
   vocalink transcribe [--models DIR] MODEL-ID LANG FILE.wav...   (prints file, ms, text)
   vocalink models                                (every model on offer, as JSON)
   vocalink stt-worker [--models DIR] [--probe]   (used by the app itself)";
@@ -119,7 +119,22 @@ fn main() -> Result<()> {
             }
             worker::serve(&a.models)
         }
-        Some(_) => bail!(USAGE),
+        // Anything else is a file to open.
+        Some(option) if option.starts_with('-') => bail!(USAGE),
+        Some(_) => serve(a),
+    }
+}
+
+/// Opens files named on the command line or by the system; the page asks for
+/// them.
+fn open_files(store: &store::Store, files: &[PathBuf]) {
+    for file in files {
+        let opened = store
+            .open_file(file)
+            .and_then(|(doc, _)| store.add_pending(&doc.id));
+        if let Err(e) = opened {
+            eprintln!("cannot open {}: {e:#}", file.display());
+        }
     }
 }
 
@@ -181,6 +196,10 @@ fn transcribe(a: Args) -> Result<()> {
     Ok(())
 }
 
+fn paths(args: &[String]) -> Vec<PathBuf> {
+    args.iter().map(PathBuf::from).collect()
+}
+
 fn serve(a: Args) -> Result<()> {
     let url = format!("http://localhost:{}", a.port);
     let own_window = cfg!(target_os = "macos") && !a.browser;
@@ -189,6 +208,9 @@ fn serve(a: Args) -> Result<()> {
         Ok(l) => l,
         Err(e) if already_running(a.port) => {
             println!("VocalInk is already running at {url} ({e})");
+            if !a.rest.is_empty() {
+                open_files(&store::Store::open(&a.data)?, &paths(&a.rest));
+            }
             if a.open && !own_window {
                 let key = std::fs::read_to_string(a.data.join(SESSION)).unwrap_or_default();
                 open_browser(&format!("{url}/?k={key}"));
@@ -203,11 +225,23 @@ fn serve(a: Args) -> Result<()> {
     // folder can only be read by the user.
     store::write_atomic(&a.data.join(SESSION), token.as_bytes())?;
     let settings = settings::Settings::open(&a.data);
+    open_files(&store, &paths(&a.rest));
+    // The window's dialogs are answered by the thread that draws it.
+    #[cfg(target_os = "macos")]
+    let (window_dialogs, requests) = dialogs::Window::new();
+    #[cfg(target_os = "macos")]
+    let dialogs: Box<dyn dialogs::Dialogs> = if own_window {
+        Box::new(window_dialogs)
+    } else {
+        Box::new(dialogs::None)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let dialogs: Box<dyn dialogs::Dialogs> = Box::new(dialogs::Programs);
     let app = Arc::new(web::App {
         store,
         net: net::Net::new(settings.get().network),
         settings,
-        dialogs: Box::new(dialogs::None),
+        dialogs,
         stt: worker::Stt::start(a.models.clone()),
         assistant: assistant::Assistant::new(assistant::program()),
         models: models::Models::new(a.models),
@@ -219,6 +253,8 @@ fn serve(a: Args) -> Result<()> {
     let page = format!("{url}/?k={token}");
     println!("VocalInk: {page}   (documents in {})", a.data.display());
     let quit = app.clone();
+    #[cfg(target_os = "macos")]
+    let opener = app.clone();
     let router = web::router(app);
     let server = async move {
         axum::serve(listener, router)
@@ -232,7 +268,8 @@ fn serve(a: Args) -> Result<()> {
     };
     #[cfg(target_os = "macos")]
     if own_window {
-        return vocalink::window::run(runtime, server, url, page);
+        let open = move |files: Vec<PathBuf>| open_files(&opener.store, &files);
+        return vocalink::window::run(runtime, server, url, page, requests, Arc::new(open));
     }
     if a.open {
         open_browser(&page);

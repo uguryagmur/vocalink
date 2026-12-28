@@ -19,7 +19,7 @@ use std::{
 };
 
 /// For a helper that is given the manuscript or her voice but cannot cut itself
-/// off: on a Mac it is started inside a sandbox without network.
+/// off: it is started without network, and not at all if that fails.
 pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
     #[cfg(target_os = "macos")]
     {
@@ -31,7 +31,27 @@ pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
         cmd
     }
     #[cfg(not(target_os = "macos"))]
-    Command::new(program)
+    {
+        let mut cmd = Command::new(program);
+        // A document may name pictures on the internet, and LibreOffice would
+        // fetch them.
+        #[cfg(target_os = "linux")]
+        // SAFETY: runs in the new process before the program does. It allocates,
+        // which glibc allows after `fork`, and touches no lock of ours.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
+                crate::sandbox::cut_network().map_err(std::io::Error::other)
+            });
+        }
+        cmd
+    }
+}
+
+/// Where an installed program is, by the `PATH`.
+pub fn program(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 /// A running child that is asked one thing at a time. Dropping it kills it.
@@ -308,4 +328,19 @@ fn answer(detector: &mut Detector, engine: &mut Engine, line: &str) -> Result<Va
             json!({})
         }
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_offline_program_cannot_connect() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connect = format!("exec 3<>/dev/tcp/127.0.0.1/{port}");
+        let works = |mut c: Command| c.args(["-c", &connect]).output().unwrap().status.success();
+        assert!(works(Command::new("bash")));
+        assert!(!works(offline_command("bash")));
+    }
 }

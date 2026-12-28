@@ -1,9 +1,167 @@
 //! Files on the computer: open, save, save as, formats.
 
-use super::App;
-use axum::Router;
-use std::sync::Arc;
+use super::{App, Reply, Shared};
+use crate::{
+    dialogs::Answer,
+    doc::{Doc, Home},
+    formats::{self, FORMATS},
+    store::file_name,
+};
+use axum::{
+    body::Bytes,
+    extract::{Path, Query, State},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Arc};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/api/formats", get(list))
+        .route("/api/files/open", post(open))
+        .route("/api/files/upload", post(upload))
+        .route("/api/files/pending", get(pending))
+        .route("/api/docs/{id}/save", post(save))
+        .route("/api/docs/{id}/save-as", post(save_as))
+}
+
+/// Dialogs, converters and large files all block.
+pub(super) async fn blocking<T: Send + 'static>(
+    app: Arc<App>,
+    work: impl FnOnce(&App) -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(move || work(&app)).await?
+}
+
+async fn list() -> Json<Value> {
+    let list: Vec<Value> = FORMATS
+        .iter()
+        .map(|f| {
+            let reason = (f.available)().err();
+            json!({
+                "id": f.id, "name": f.name, "extensions": f.extensions, "mode": f.mode,
+                "available": reason.is_none(), "reason": reason,
+            })
+        })
+        .collect();
+    Json(json!(list))
+}
+
+fn without_dialog<T>(answer: Answer<T>) -> Result<T, Value> {
+    match answer {
+        Answer::Chosen(chosen) => Ok(chosen),
+        Answer::Cancelled => Err(json!({ "cancelled": true })),
+        Answer::Unavailable => Err(json!({ "dialog": false })),
+    }
+}
+
+/// Opens what can be opened; an error only when nothing could.
+fn open_all(app: &App, paths: &[PathBuf]) -> anyhow::Result<(Vec<Doc>, Vec<String>)> {
+    let mut docs = Vec::new();
+    let mut notes = Vec::new();
+    let mut failed = None;
+    for path in paths {
+        match app.store.open_file(path) {
+            Ok((doc, more)) => {
+                docs.push(doc);
+                notes.extend(more);
+            }
+            Err(e) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                notes.push(format!("{name}: {e:#}"));
+                failed = Some(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) if docs.is_empty() => Err(e),
+        _ => Ok((docs, notes)),
+    }
+}
+
+async fn open(State(app): Shared) -> Reply<Json<Value>> {
+    let answer = blocking(app, |app| {
+        let extensions: Vec<&str> = FORMATS
+            .iter()
+            .filter(|f| (f.available)().is_ok())
+            .flat_map(|f| f.extensions.iter().copied())
+            .collect();
+        Ok(match without_dialog(app.dialogs.open(&extensions)) {
+            Ok(paths) => {
+                let (docs, notes) = open_all(app, &paths)?;
+                json!({ "docs": docs, "notes": notes })
+            }
+            Err(answer) => answer,
+        })
+    })
+    .await?;
+    Ok(Json(answer))
+}
+
+#[derive(Deserialize)]
+struct Upload {
+    name: String,
+}
+
+async fn upload(State(app): Shared, Query(q): Query<Upload>, body: Bytes) -> Reply<Json<Value>> {
+    let (doc, notes) = blocking(app, move |app| app.store.upload(&q.name, &body)).await?;
+    Ok(Json(json!({ "docs": [doc], "notes": notes })))
+}
+
+async fn pending(State(app): Shared) -> Reply<Json<Value>> {
+    Ok(Json(json!({ "docs": app.store.take_pending()? })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Save {
+    force: bool,
+}
+
+async fn save(
+    State(app): Shared,
+    Path(id): Path<String>,
+    body: Option<Json<Save>>,
+) -> Reply<Json<Value>> {
+    let force = body.unwrap_or_default().0.force;
+    let (home, notes) = blocking(app, move |app| app.store.save_file(&id, force)).await?;
+    Ok(Json(json!({ "home": home, "notes": notes })))
+}
+
+#[derive(Deserialize)]
+struct SaveAs {
+    format: String,
+}
+
+async fn save_as(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Json(body): Json<SaveAs>,
+) -> Reply<Json<Value>> {
+    let answer = blocking(app, move |app| {
+        let format =
+            formats::by_id(&body.format).ok_or_else(|| anyhow::anyhow!("unknown kind of file"))?;
+        if let Err(reason) = (format.available)() {
+            anyhow::bail!("{reason}");
+        }
+        let doc = app.store.load(&id)?;
+        let extension = format.extensions[0];
+        let name = match &doc.home {
+            // Next to the file it has now.
+            Home::File(f) => f.path.with_extension(extension),
+            _ => format!("{}.{extension}", file_name(&doc.title)).into(),
+        };
+        let answer = app.dialogs.save(&name.to_string_lossy(), extension);
+        Ok(match without_dialog(answer) {
+            Ok(path) => {
+                let (home, notes) = app.store.save_as(&id, format.id, &path)?;
+                json!({ "home": home, "notes": notes })
+            }
+            Err(answer) => answer,
+        })
+    })
+    .await?;
+    Ok(Json(answer))
 }

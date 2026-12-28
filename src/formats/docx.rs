@@ -6,7 +6,7 @@
 //! it is carried over, untouched paragraphs byte for byte, and only the text
 //! she changed is rewritten. The imported file itself is never modified.
 
-use super::{Format, Opened, Saved};
+use super::{markdown::as_rich, Format, Opened, Saved};
 use crate::doc::{page_twips, Block, Doc, Mode, Run, Settings};
 use anyhow::{Context, Result};
 use roxmltree::Node;
@@ -31,7 +31,7 @@ pub const FORMAT: Format = Format {
         Ok(Opened { doc, notes })
     },
     save: |doc, original| {
-        let (bytes, notes) = write(doc, original)?;
+        let (bytes, notes) = write(&as_rich(doc), original)?;
         Ok(Saved { bytes, notes })
     },
 };

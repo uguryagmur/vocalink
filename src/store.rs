@@ -1,31 +1,198 @@
 //! Documents on disk. Every write is atomic, older versions are kept and
 //! nothing is ever erased: deleting moves a document to `trash/`.
+//!
+//! A document may belong to a file elsewhere. `originals/` holds what was in
+//! that file when it came in (never changed) and, per format, what was last
+//! written to it, which the next save builds on.
 
 use crate::{
-    doc::Doc,
-    fault::{Fault, CONFLICT},
+    doc::{Doc, FileHome, Home},
+    fault::{Fault, CHANGED_ON_DISK, CONFLICT, NO_FILE},
+    formats::{self, Format},
 };
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use std::{
+    collections::HashMap,
     fs,
-    io::Write,
+    io::{ErrorKind, Read as _, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const VERSION_EVERY: Duration = Duration::from_secs(10 * 60);
 
+/// Larger than any book; reading more would only exhaust the memory.
+const FILE_LIMIT: u64 = 100 << 20;
+
 pub struct Store {
     root: PathBuf,
     lock: Mutex<()>,
+    /// Held while files elsewhere are read or written, which may take long;
+    /// autosave must not wait for that. Taken before `lock`.
+    files: Mutex<()>,
+    /// What the list shows, so that it does not read every book every time;
+    /// valid while the document's file has this time and size.
+    listed: Mutex<HashMap<PathBuf, (SystemTime, u64, DocInfo)>>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DocInfo {
     pub id: String,
     pub title: String,
+    pub mode: crate::doc::Mode,
+    pub home: Home,
+    pub unsaved: bool,
+    /// Milliseconds since 1970.
+    pub modified: u64,
+}
+
+fn info(doc: Doc, modified: SystemTime) -> DocInfo {
+    let unsaved = match &doc.home {
+        Home::Library => false,
+        Home::Draft => doc
+            .blocks
+            .iter()
+            .any(|b| b.runs.iter().any(|r| !r.text.is_empty())),
+        Home::File(f) => doc.rev != f.saved_rev,
+    };
+    let since = modified.duration_since(UNIX_EPOCH).unwrap_or_default();
+    DocInfo {
+        id: doc.id,
+        title: doc.title,
+        mode: doc.mode,
+        home: doc.home,
+        unsaved,
+        modified: since.as_millis() as u64,
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn sum(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A regular file of a sensible size: never a pipe that would not end.
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let cannot = || format!("cannot read {}", path.display());
+    let meta = fs::metadata(path).with_context(cannot)?;
+    if !meta.is_file() || meta.len() > FILE_LIMIT {
+        bail!("{} is not a file VocalInk can open", path.display());
+    }
+    let mut out = Vec::new();
+    fs::File::open(path)
+        .with_context(cannot)?
+        .take(FILE_LIMIT)
+        .read_to_end(&mut out)
+        .with_context(cannot)?;
+    Ok(out)
+}
+
+/// Writes a file of the user's so that it is never left half written: a new file
+/// next to it, then renamed over it. Permissions and symlinks stay. Where the
+/// folder allows no new file, the file is written in place.
+pub fn write_file(path: &Path, data: &[u8]) -> Result<()> {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target = match is_link {
+        true => fs::canonicalize(path)
+            .with_context(|| format!("{} points to nothing", path.display()))?,
+        false => path.to_path_buf(),
+    };
+    let cannot = || format!("cannot write {}", path.display());
+    let old = fs::metadata(&target).ok();
+    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
+        bail!("{} is read-only; use Save As", path.display());
+    }
+    let tmp = target.with_file_name(format!(".vocalink-{}-{}.tmp", std::process::id(), now_ms()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Nobody else may read it before it has the old file's permissions.
+    #[cfg(unix)]
+    if old.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    let refused = |e: &std::io::Error| {
+        matches!(
+            e.kind(),
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+        )
+    };
+    let replaced = options.open(&tmp).and_then(|mut file| {
+        let done = file.write_all(data).and_then(|()| {
+            if let Some(old) = &old {
+                file.set_permissions(old.permissions())?;
+            }
+            file.sync_all()?;
+            fs::rename(&tmp, &target)
+        });
+        if done.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        done
+    });
+    match replaced {
+        Ok(()) => Ok(()),
+        Err(e) if refused(&e) && old.is_some() => {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .open(&target)
+                .with_context(cannot)?;
+            file.write_all(data).with_context(cannot)?;
+            file.set_len(data.len() as u64).with_context(cannot)?;
+            file.sync_all().with_context(cannot)
+        }
+        Err(e) => Err(e).with_context(cannot),
+    }
+}
+
+/// A title as a file name.
+pub fn file_name(title: &str) -> String {
+    let name: String = title
+        .chars()
+        .map(|c| {
+            if "/\\:".contains(c) || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .take(100)
+        .collect();
+    match name.trim().trim_start_matches('.') {
+        "" => "Untitled".into(),
+        name => name.into(),
+    }
+}
+
+/// The ending of a file name, when it is one of the format's.
+fn ending(format: &Format, name: &str) -> String {
+    let ending = name.rsplit_once('.').map(|e| e.1.to_lowercase());
+    ending
+        .filter(|e| format.extensions.contains(&e.as_str()))
+        .unwrap_or_else(|| format.extensions[0].into())
+}
+
+fn title_of(name: &str) -> &str {
+    name.rsplit_once('.')
+        .map(|n| n.0)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(name)
+}
+
+fn format_of(id: &str) -> Result<&'static Format> {
+    let format = formats::by_id(id).context("unknown kind of file")?;
+    if let Err(reason) = (format.available)() {
+        bail!("{reason}");
+    }
+    Ok(format)
 }
 
 pub fn now_ms() -> u128 {
@@ -69,6 +236,8 @@ impl Store {
         Ok(Store {
             root: root.to_path_buf(),
             lock: Mutex::new(()),
+            files: Mutex::new(()),
+            listed: Mutex::new(HashMap::new()),
         })
     }
 
@@ -77,22 +246,47 @@ impl Store {
         Ok(self.root.join("docs").join(format!("{id}.json")))
     }
 
+    /// Newest change first.
     pub fn list(&self) -> Result<Vec<DocInfo>> {
+        let mut listed = lock(&self.listed);
         let mut out = Vec::new();
+        let mut seen = HashMap::new();
         for entry in fs::read_dir(self.root.join("docs"))? {
             let path = entry?.path();
-            if path.extension().is_some_and(|e| e == "json") {
-                match read(&path) {
-                    Ok(d) => out.push(DocInfo {
-                        id: d.id,
-                        title: d.title,
-                    }),
-                    Err(e) => eprintln!("unreadable document {}: {e:#}", path.display()),
-                }
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
             }
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            let (time, len) = (meta.modified()?, meta.len());
+            let known = listed
+                .remove(&path)
+                .filter(|(t, l, _)| (*t, *l) == (time, len));
+            let entry = match known {
+                Some((_, _, info)) => info,
+                None => match read(&path) {
+                    Ok(doc) => info(doc, time),
+                    Err(e) => {
+                        eprintln!("unreadable document {}: {e:#}", path.display());
+                        continue;
+                    }
+                },
+            };
+            out.push(entry.clone());
+            seen.insert(path, (time, len, entry));
         }
-        out.sort_by(|a, b| b.id.cmp(&a.id));
+        *listed = seen;
+        out.sort_by(|a, b| (b.modified, &b.id).cmp(&(a.modified, &a.id)));
         Ok(out)
+    }
+
+    /// Every change to a document's file goes through here.
+    fn put(&self, doc: &Doc) -> Result<()> {
+        let path = self.path(&doc.id)?;
+        write_atomic(&path, &serde_json::to_vec(doc)?)?;
+        lock(&self.listed).remove(&path);
+        Ok(())
     }
 
     pub fn load(&self, id: &str) -> Result<Doc> {
@@ -107,7 +301,10 @@ impl Store {
         }
         doc.id = n.to_string();
         doc.rev = 1;
-        write_atomic(&self.path(&doc.id)?, &serde_json::to_vec(&doc)?)?;
+        if let Home::File(file) = &mut doc.home {
+            file.saved_rev = 1;
+        }
+        self.put(&doc)?;
         Ok(doc)
     }
 
@@ -123,7 +320,10 @@ impl Store {
         self.keep_version(&doc.id, &path, false)?;
         let mut doc = doc;
         doc.rev += 1;
-        write_atomic(&path, &serde_json::to_vec(&doc)?)?;
+        // Where it belongs is the server's to say; the page may be behind.
+        doc.home = old.home;
+        doc.original = old.original;
+        self.put(&doc)?;
         Ok(doc.rev)
     }
 
@@ -170,7 +370,9 @@ impl Store {
         let current = read(&path)?;
         self.keep_version(id, &path, true)?;
         doc.rev = current.rev + 1;
-        write_atomic(&path, &serde_json::to_vec(&doc)?)?;
+        doc.home = current.home;
+        doc.original = current.original;
+        self.put(&doc)?;
         Ok(doc)
     }
 
@@ -181,21 +383,278 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps the imported Word file, which saving as Word builds on.
-    pub fn save_original(&self, docx: &[u8]) -> Result<String> {
+    /// Keeps a copy of a file exactly as it was; it is never written again.
+    pub fn save_original(&self, bytes: &[u8], extension: &str) -> Result<String> {
         let dir = self.root.join("originals");
         let mut n = now_ms();
-        while dir.join(format!("{n}.docx")).exists() {
-            n += 1;
+        loop {
+            let path = dir.join(format!("{n}.{extension}"));
+            match fs::File::create_new(&path) {
+                Ok(mut file) => {
+                    file.write_all(bytes)?;
+                    file.sync_all()?;
+                    return Ok(n.to_string());
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(e.into()),
+            }
         }
-        write_atomic(&dir.join(format!("{n}.docx")), docx)?;
-        Ok(n.to_string())
     }
 
-    pub fn original(&self, id: &str) -> Result<Vec<u8>> {
+    fn last_written(&self, id: &str, format: &Format) -> Result<PathBuf> {
         check_id(id)?;
-        let path = self.root.join("originals").join(format!("{id}.docx"));
-        fs::read(&path).with_context(|| format!("cannot read {}", path.display()))
+        let name = format!("{id}.last.{}", format.id);
+        Ok(self.root.join("originals").join(name))
+    }
+
+    /// The file that saving `doc` in this format builds on, if there is one.
+    fn base(&self, doc: &Doc, format: &Format) -> Result<Option<Vec<u8>>> {
+        let mut paths = vec![self.last_written(&doc.id, format)?];
+        if let Some(original) = &doc.original {
+            check_id(original)?;
+            let dir = self.root.join("originals");
+            paths.extend(
+                format
+                    .extensions
+                    .iter()
+                    .map(|e| dir.join(format!("{original}.{e}"))),
+            );
+        }
+        match paths.iter().find(|p| p.is_file()) {
+            Some(path) => Ok(Some(read_file(path)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Changes what the server alone decides about a document.
+    fn update(&self, id: &str, change: impl FnOnce(&mut Doc)) -> Result<Doc> {
+        let _guard = lock(&self.lock);
+        let mut doc = self.load(id)?;
+        change(&mut doc);
+        self.put(&doc)?;
+        Ok(doc)
+    }
+
+    /// A draft stays in the library.
+    pub fn keep(&self, id: &str) -> Result<Home> {
+        let doc = self.update(id, |doc| {
+            if doc.home == Home::Draft {
+                doc.home = Home::Library;
+            }
+        })?;
+        Ok(doc.home)
+    }
+
+    /// The document of a file: the one it already has, or a new one.
+    pub fn open_file(&self, path: &Path) -> Result<(Doc, Vec<String>)> {
+        let path =
+            fs::canonicalize(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let name = path
+            .to_str()
+            .and_then(|_| path.file_name()?.to_str())
+            .context("this file's name is not readable text; please rename it")?;
+        let _files = lock(&self.files);
+        let bytes = read_file(&path)?;
+        let known = self.list()?.into_iter().find_map(|d| match d.home {
+            Home::File(f) if f.path == path => Some((d.id, f)),
+            _ => None,
+        });
+        if let Some((id, home)) = known {
+            if sum(&bytes) == home.sum {
+                return Ok((self.load(&id)?, Vec::new()));
+            }
+            return self.reload(&id, home, name, &bytes);
+        }
+        let format = formats::for_file(name)?;
+        let opened = (format.open)(&bytes, title_of(name))?;
+        let mut doc = opened.doc;
+        doc.original = Some(self.save_original(&bytes, &ending(format, name))?);
+        doc.home = Home::File(FileHome {
+            path: path.clone(),
+            format: format.id.into(),
+            saved_rev: 0,
+            sum: sum(&bytes),
+        });
+        Ok((self.create(doc)?, opened.notes))
+    }
+
+    /// Another program changed the file: its content is the new revision, and
+    /// what was here before stays as a version.
+    fn reload(
+        &self,
+        id: &str,
+        home: FileHome,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<(Doc, Vec<String>)> {
+        let format = format_of(&home.format)?;
+        let opened = (format.open)(bytes, title_of(name))?;
+        self.save_original(bytes, &ending(format, name))?;
+        write_atomic(&self.last_written(id, format)?, bytes)?;
+        let _guard = lock(&self.lock);
+        let path = self.path(id)?;
+        self.keep_version(id, &path, true)?;
+        let mut doc = read(&path)?;
+        doc.rev += 1;
+        doc.mode = opened.doc.mode;
+        doc.blocks = opened.doc.blocks;
+        // The language and the names are not the file's to say.
+        doc.settings = crate::doc::Settings {
+            lang: doc.settings.lang,
+            names: doc.settings.names,
+            ..opened.doc.settings
+        };
+        doc.home = Home::File(FileHome {
+            saved_rev: doc.rev,
+            sum: sum(bytes),
+            ..home
+        });
+        self.put(&doc)?;
+        let mut notes = opened.notes;
+        notes.push(
+            "another program changed this file; what you had here is kept in the versions".into(),
+        );
+        Ok((doc, notes))
+    }
+
+    /// A file whose place is not known, as a draft.
+    pub fn upload(&self, name: &str, bytes: &[u8]) -> Result<(Doc, Vec<String>)> {
+        let format = formats::for_file(name)?;
+        let opened = (format.open)(bytes, title_of(name))?;
+        let mut doc = opened.doc;
+        doc.original = Some(self.save_original(bytes, &ending(format, name))?);
+        doc.home = Home::Draft;
+        Ok((self.create(doc)?, opened.notes))
+    }
+
+    /// Writes the document to its file. Without `force`, not over changes that
+    /// another program made.
+    pub fn save_file(&self, id: &str, force: bool) -> Result<(Home, Vec<String>)> {
+        let _files = lock(&self.files);
+        let doc = self.load(id)?;
+        let Home::File(home) = &doc.home else {
+            return Err(Fault::new(NO_FILE, "this document has no file yet").into());
+        };
+        let format = format_of(&home.format)?;
+        let base = self.base(&doc, format)?;
+        let saved = (format.save)(&doc, base.as_deref())?;
+        // Gone or moved away: it is simply written again.
+        if home.path.exists() {
+            let there = read_file(&home.path)?;
+            if sum(&there) != home.sum {
+                if !force {
+                    let message = "another program changed this file";
+                    return Err(Fault::new(CHANGED_ON_DISK, message).into());
+                }
+                let name = home.path.to_string_lossy();
+                self.save_original(&there, &ending(format, &name))?;
+            }
+        }
+        let home = self.write_home(&doc, format, home.path.clone(), &saved.bytes)?;
+        Ok((home, saved.notes))
+    }
+
+    /// Writes the document to a new place, which it then belongs to. The user
+    /// has agreed to whatever is there being replaced.
+    pub fn save_as(&self, id: &str, format: &str, path: &Path) -> Result<(Home, Vec<String>)> {
+        let _files = lock(&self.files);
+        let format = format_of(format)?;
+        let doc = self.load(id)?;
+        let mut path = path.to_path_buf();
+        let typed = formats::by_name(&path.to_string_lossy());
+        if typed.is_none_or(|f| f.id != format.id) {
+            let mut name = path.into_os_string();
+            name.push(".");
+            name.push(format.extensions[0]);
+            path = name.into();
+            // The dialog asked about the name as typed, not about this one.
+            if path.exists() {
+                bail!("{} already exists; choose it to replace it", path.display());
+            }
+        }
+        anyhow::ensure!(path.to_str().is_some(), "please choose another file name");
+        let base = self.base(&doc, format)?;
+        let saved = (format.save)(&doc, base.as_deref())?;
+        if path.exists() {
+            let name = path.to_string_lossy();
+            self.save_original(&read_file(&path)?, &ending(format, &name))?;
+        }
+        let home = self.write_home(&doc, format, path, &saved.bytes)?;
+        // A file belongs to one document.
+        let Home::File(new) = &home else {
+            return Ok((home, saved.notes));
+        };
+        for other in self.list()? {
+            if other.id != id && matches!(&other.home, Home::File(f) if f.path == new.path) {
+                self.update(&other.id, |d| d.home = Home::Library)?;
+            }
+        }
+        Ok((home, saved.notes))
+    }
+
+    fn write_home(&self, doc: &Doc, format: &Format, path: PathBuf, bytes: &[u8]) -> Result<Home> {
+        write_file(&path, bytes)?;
+        write_atomic(&self.last_written(&doc.id, format)?, bytes)?;
+        let home = Home::File(FileHome {
+            path: fs::canonicalize(&path)?,
+            format: format.id.into(),
+            saved_rev: doc.rev,
+            sum: sum(bytes),
+        });
+        Ok(self.update(&doc.id, |d| d.home = home)?.home)
+    }
+
+    /// A new file in `dir`; nothing there is ever overwritten.
+    pub fn export(&self, id: &str, format: &str, dir: &Path) -> Result<(PathBuf, Vec<String>)> {
+        let format = format_of(format)?;
+        let doc = self.load(id)?;
+        let base = self.base(&doc, format)?;
+        let saved = (format.save)(&doc, base.as_deref())?;
+        fs::create_dir_all(dir)?;
+        let name = file_name(&doc.title);
+        let extension = format.extensions[0];
+        for n in 1.. {
+            let suffix = if n == 1 {
+                String::new()
+            } else {
+                format!(" ({n})")
+            };
+            let path = dir.join(format!("{name}{suffix}.{extension}"));
+            match fs::File::create_new(&path) {
+                Ok(mut file) => {
+                    file.write_all(&saved.bytes)?;
+                    return Ok((path, saved.notes));
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        unreachable!()
+    }
+
+    /// Documents opened from outside the page, for it to show. Kept on disk,
+    /// because a second start of the program may add to them.
+    pub fn add_pending(&self, id: &str) -> Result<()> {
+        check_id(id)?;
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.root.join("pending"))?;
+        writeln!(file, "{id}")?;
+        Ok(())
+    }
+
+    /// Each is told once.
+    pub fn take_pending(&self) -> Result<Vec<String>> {
+        let _guard = lock(&self.lock);
+        let path = self.root.join("pending");
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        fs::remove_file(path)?;
+        Ok(text.lines().map(String::from).collect())
     }
 
     /// Keeps the original recording, so no dictation is lost if recognition fails.
@@ -221,6 +680,92 @@ fn read(path: &Path) -> Result<Doc> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::Mode;
+
+    /// Documents from before there were files have neither mode nor home.
+    #[test]
+    fn old_documents_stay_library_documents() {
+        let (store, dir) = temp();
+        let old = r#"{"id":"1700000000000","title":"Old","rev":7,"settings":{"font":"Times New Roman","size":12.0,"page":"a4","landscape":false,"lang":"en","names":""},"blocks":[{"style":"p","runs":[{"text":"Hello"}]}],"original":"1699999999999"}"#;
+        fs::write(dir.join("docs/1700000000000.json"), old).unwrap();
+        fs::write(dir.join("originals/1699999999999.docx"), b"word").unwrap();
+        let doc = store.load("1700000000000").unwrap();
+        assert_eq!((doc.mode, &doc.home), (Mode::Rich, &Home::Library));
+        let listed = &store.list().unwrap()[0];
+        assert!(!listed.unsaved && listed.title == "Old");
+        let base = store.base(&doc, formats::by_id("docx").unwrap()).unwrap();
+        assert_eq!(base.as_deref(), Some(&b"word"[..]));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_page_cannot_change_where_a_document_belongs() {
+        let (store, dir) = temp();
+        let mut doc = store
+            .create(Doc {
+                home: Home::Draft,
+                ..Doc::default()
+            })
+            .unwrap();
+        assert!(!store.list().unwrap()[0].unsaved);
+        doc.blocks.push(crate::doc::Block {
+            style: "p".into(),
+            align: None,
+            runs: vec![crate::doc::Run {
+                text: "x".into(),
+                ..Default::default()
+            }],
+        });
+        doc.home = Home::Library;
+        doc.original = Some("5".into());
+        store.save(doc.clone()).unwrap();
+        let stored = store.load(&doc.id).unwrap();
+        assert_eq!((stored.home, stored.original), (Home::Draft, Option::None));
+        assert!(store.list().unwrap()[0].unsaved);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_are_replaced_whole_and_stay_what_they_were() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (_store, dir) = temp();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let set = |p: &Path, m| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+        let (file, link) = (dir.join("a.txt"), dir.join("link.txt"));
+        fs::write(&file, b"old").unwrap();
+        set(&file, 0o640);
+        symlink(&file, &link).unwrap();
+        write_file(&link, b"new").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(
+            (fs::read(&file).unwrap(), mode(&file)),
+            (b"new".to_vec(), 0o640)
+        );
+
+        // A folder that takes no new files: written in place.
+        let closed = dir.join("closed");
+        fs::create_dir(&closed).unwrap();
+        let inside = closed.join("b.txt");
+        fs::write(&inside, b"a longer old text").unwrap();
+        set(&closed, 0o500);
+        write_file(&inside, b"short").unwrap();
+        assert_eq!(fs::read(&inside).unwrap(), b"short");
+        set(&closed, 0o700);
+
+        set(&file, 0o440);
+        assert!(write_file(&file, b"no").is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(
+            fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .filter(|e| { e.file_name().to_string_lossy().ends_with(".tmp") })
+                .count(),
+            0
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn temp() -> (Store, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
