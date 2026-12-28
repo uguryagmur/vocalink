@@ -116,7 +116,7 @@ impl Assistant {
     /// Starts the program if needed and keeps it, with one model loaded. On a
     /// crash or silence it is killed and dropped, so the next question starts a
     /// fresh one.
-    fn ask<T>(
+    pub(crate) fn ask<T>(
         &self,
         model: &Path,
         question: &Value,
