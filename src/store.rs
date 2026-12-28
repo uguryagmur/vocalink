@@ -383,6 +383,14 @@ impl Store {
         Ok(())
     }
 
+    pub fn untrash(&self, id: &str) -> Result<()> {
+        let _guard = lock(&self.lock);
+        let to = self.path(id)?;
+        anyhow::ensure!(!to.exists(), "this document is not in the trash");
+        fs::rename(self.root.join("trash").join(format!("{id}.json")), &to)
+            .context("this document is not in the trash")
+    }
+
     /// Keeps a copy of a file exactly as it was; it is never written again.
     pub fn save_original(&self, bytes: &[u8], extension: &str) -> Result<String> {
         let dir = self.root.join("originals");

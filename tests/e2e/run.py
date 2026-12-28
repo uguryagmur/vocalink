@@ -29,7 +29,7 @@ def specs(purpose):
 
 
 CATALOG = specs("speech")
-COMMAND_MODELS = specs("assistant")
+ASSISTANTS = specs("assistant")
 LOCAL = re.compile(r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?/|data:|blob:)")
 failed = []
 
@@ -95,13 +95,24 @@ class Page:
             self.pg.wait_for_timeout(100)
 
     def new_doc(self, title="Test"):
-        old = self.pg.evaluate("doc.id")
-        self.pg.evaluate("title => create(title)", title)
-        self.wait(f"doc.id !== '{old}'")
-        self.pg.click("#page")
+        self.pg.evaluate("title => app.docs.create({ title })", title)
+        self.pg.evaluate("app.editor.focus()")
+
+    def load(self):
+        self.pg.goto(self.pg.url)
+        self.wait("document.body.dataset.ready === '1'")
+
+    def through_word(self):
+        """Exports the document as Word and opens that file as a new one."""
+        self.wait("app.docs.stored")
+        with self.pg.expect_response(lambda r: "/export?" in r.url) as answer:
+            self.pg.evaluate("app.run('export', { format: 'docx' })")
+        old = self.pg.evaluate("app.docs.current.id")
+        self.pg.set_input_files("#file", str(self.tmp / answer.value.json()["path"]))
+        self.wait(f"app.docs.current.id !== '{old}'")
 
     def paragraphs(self):
-        return self.pg.evaluate("serialize(editor).map(b => b.runs.map(r => r.text).join(''))")
+        return self.pg.evaluate("app.editor.blocks().map(b => b.runs.map(r => r.text).join(''))")
 
     def dictate(self, sentence, voice="en", speed=130):
         """Plays the sentence into the microphone and returns what the server answered."""
@@ -109,15 +120,15 @@ class Page:
         replies = []
         listen = lambda r: "/api/transcribe?" in r.url and replies.append(r)
         self.pg.on("response", listen)
-        self.pg.click("#dictate")
-        self.wait("Boolean(recording)")
+        self.pg.evaluate("app.run('toggle_dictation')")
+        self.wait("app.dictation.on")
         end = time.time() + 180
         while not replies:
             if time.time() > end:
                 raise TimeoutError("no passage for " + sentence)
             self.pg.wait_for_timeout(100)
-        self.pg.click("#dictate")
-        self.wait("!recording && pending === 0", 180)
+        self.pg.evaluate("app.run('toggle_dictation')")
+        self.wait("!app.dictation.on && !app.dictation.busy", 180)
         self.pg.remove_listener("response", listen)
         answers = [r.json() for r in replies]
         print(f"     said {sentence!r} -> {[a.get('action') or a.get('text') for a in answers]}", flush=True)
@@ -163,6 +174,25 @@ def test_scratch_that(p):
     check("and takes the passage back", p.paragraphs() == before, p.paragraphs())
 
 
+def test_instruction(p):
+    """What the program is for: said, understood by the real model, done, undone."""
+    p.new_doc()
+    p.pg.keyboard.type("The night was long. The wind was cold. Nobody came home.")
+    before = p.paragraphs()
+    p.dictate("remove the last two sentences")
+    check("an instruction is carried out", p.paragraphs() == ["The night was long."], p.paragraphs())
+    p.pg.evaluate("app.run('undo')")
+    check("and undone in one step", p.paragraphs() == before, p.paragraphs())
+    # Not one of the fixed phrases: only the model can know it.
+    p.dictate("make the first sentence bold please")
+    bold = p.pg.evaluate("app.editor.blocks().flatMap(b => b.runs).filter(r => r.b).map(r => r.text).join('')")
+    check("the assistant understands other words", bold.strip() == "The night was long.", bold)
+    p.new_doc()
+    p.dictate("he told her to remove the last two sentences from the letter")
+    text = " ".join(p.paragraphs())
+    check("the story is written, not carried out", re.search(r"remove the last two sentences", text, re.I), repr(text))
+
+
 def test_word_round_trip(p, spoken):
     if not spoken:
         p.new_doc("Quotes")
@@ -171,13 +201,7 @@ def test_word_round_trip(p, spoken):
         p.new_doc("Quotes")
         p.dictate("begin quote it was a nightmare end quote")
     written = p.paragraphs()
-    p.pg.click("#tab-file")
-    p.pg.click("#export")
-    p.wait("$('#message span').textContent.startsWith('Saved as')")
-    path = re.search(r"Saved as (.*\.docx)", p.pg.inner_text("#message span")).group(1)
-    old = p.pg.evaluate("doc.id")
-    p.pg.set_input_files("#file", str(p.tmp / path))
-    p.wait(f"doc.id !== '{old}'")
+    p.through_word()
     check("saved as Word and opened again, the quotes are kept",
           p.paragraphs() == written and "“" in written[0] and "”" in written[0], [written, p.paragraphs()])
 
@@ -188,17 +212,10 @@ def test_final_line_break(p):
     p.pg.keyboard.press("Shift+Enter")
     p.pg.keyboard.press("Enter")
     p.pg.keyboard.type("Two.")
-    p.wait("changes === savedChanges")
-    p.pg.reload()
-    p.wait("Boolean(doc && doc.id && engines.models.length)")
+    p.wait("app.docs.stored")
+    p.load()
     check("a final line break is saved once", p.paragraphs() == ["One.\n", "Two."], p.paragraphs())
-    p.pg.click("#tab-file")
-    p.pg.click("#export")
-    p.wait("$('#message span').textContent.startsWith('Saved as')")
-    path = re.search(r"Saved as (.*\.docx)", p.pg.inner_text("#message span")).group(1)
-    old = p.pg.evaluate("doc.id")
-    p.pg.set_input_files("#file", str(p.tmp / path))
-    p.wait(f"doc.id !== '{old}'")
+    p.through_word()
     check("and once in the Word file", p.paragraphs() == ["One.\n", "Two."], p.paragraphs())
 
 
@@ -208,13 +225,11 @@ def test_delete_model(p):
     path = p.tmp / "models" / file
     with open(path, "wb") as f:
         f.truncate(size)
-    p.pg.reload()
-    p.wait("Boolean(doc && doc.id && engines.models.length)")
-    p.pg.click("#tab-settings")
-    row = '.models li[data-id="whisper-large-v3"]'
-    p.pg.click(row + " >> text=Delete")
-    p.pg.click("#ask >> text=OK")
-    p.wait(f"""document.querySelector('{row}').textContent.includes('Download')""")
+    p.load()
+    p.pg.evaluate("app.run('models')")
+    p.pg.click('dialog[open] [data-id="whisper-large-v3"] >> text=Delete')
+    p.pg.locator("dialog[open]").last.locator("button", has_text="Delete").last.click()
+    p.wait("!app.engines.speech.some(m => m.id === 'whisper-large-v3' && m.downloaded)")
     check("deleting a model in Settings removes its file", not path.exists(), path)
 
 
@@ -246,15 +261,16 @@ def main():
     wanted = os.environ.get("VOCALINK_E2E_MODEL")
     model = next((id for id in ([wanted] if wanted else PREFERRED) if present(CATALOG[id])), None)
     why = "espeak-ng is missing" if not shutil.which("espeak-ng") else None if model else f"no speech model in {MODELS}"
+    judge = None
     tmp = Path(tempfile.mkdtemp(prefix="vocalink-e2e-"))
     (tmp / "models").mkdir()
     if not why:
         link(tmp, CATALOG[model])
-        # The page turns the Smart check on by itself when its model is there.
-        judge = next((id for id in COMMAND_MODELS if present(COMMAND_MODELS[id])), None)
+        # The page uses the assistant by itself when its model is there.
+        judge = next((id for id in ASSISTANTS if present(ASSISTANTS[id])), None)
         if judge:
-            link(tmp, COMMAND_MODELS[judge])
-        print(f"speech model: {model}, command model: {judge or 'none, rules only'}")
+            link(tmp, ASSISTANTS[judge])
+        print(f"speech model: {model}, assistant: {judge or 'none, fixed phrases only'}")
         speak(tmp / "mic.wav", "one")
     server, port = start_server(tmp)
     outside, errors = [], []
@@ -276,8 +292,12 @@ def main():
             key = (tmp / "data" / "session").read_text()
             pg.goto(f"http://localhost:{port}/?k={key}")
             p = Page(pg, tmp)
-            p.wait("Boolean(doc && doc.id && engines.models.length)")
+            p.wait("document.body.dataset.ready === '1'")
+            # Nothing is asked about the language or models here.
+            p.pg.evaluate("app.changeSettings({ setup_done: true })")
+            p.load()
             tests = [] if why else [test_quote, test_new_paragraph, test_comma, test_scratch_that]
+            tests += [test_instruction] if judge else []
             tests += [lambda p: test_word_round_trip(p, not why), test_final_line_break, test_delete_model]
             for test in tests:
                 try:
@@ -285,8 +305,7 @@ def main():
                 except Exception as e:
                     check(f"{test.__name__} finished", False, f"{type(e).__name__}: {e}")
                     traceback.print_exc()
-                    pg.reload()
-                    p.wait("Boolean(doc && doc.id && engines.models.length)")
+                    p.load()
             check("no script errors", not errors, errors)
             check("the page asked nothing outside this computer", not outside, outside)
             # Last, as it tries to reach out on purpose.

@@ -19,6 +19,7 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/docs", get(list).post(create))
         .route("/api/docs/{id}", get(load).put(save).delete(trash))
+        .route("/api/docs/{id}/untrash", post(untrash))
         .route("/api/docs/{id}/keep", post(keep))
         .route("/api/docs/{id}/versions", get(versions))
         .route("/api/docs/{id}/versions/{v}", post(restore))
@@ -59,6 +60,11 @@ async fn save(
 async fn trash(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
     app.store.trash(&id)?;
     Ok(Json(json!({})))
+}
+
+async fn untrash(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Doc>> {
+    app.store.untrash(&id)?;
+    Ok(Json(app.store.load(&id)?))
 }
 
 async fn versions(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {

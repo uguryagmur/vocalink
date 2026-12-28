@@ -58,12 +58,18 @@ if "$python" -c 'import playwright' 2>/dev/null; then
     done
     for part in 1/3 2/3 3/3; do
         side "editor tests $part" "$python" tests/ui/editor.py "$part"
+        side "voice tests $part" "$python" tests/ui/voice.py "$part"
     done
+    side "website" "$python" tests/site/run.py
     side "end to end" heavy "$python" tests/e2e/run.py
 else
     echo "SKIPPED the browser tests: $python has no playwright; set VOCALINK_PYTHON"
 fi
 wait
+# Measures milliseconds, so nothing may run next to it.
+if "$python" -c 'import playwright' 2>/dev/null; then
+    first "editor speed" "$python" tests/ui/editor.py speed
+fi
 
 summary=()
 for name in "${names[@]}"; do

@@ -81,10 +81,29 @@ export function createKeys(app) {
     if (!e.repeat) Promise.resolve(found.run()).catch(app.report);
   });
 
+  // Held down, whatever is said is an instruction. Not a key with ⌘: a Mac does
+  // not tell when such a key is let go.
+  let held = false;
+  const instruct = (on) => {
+    if (held === on) return;
+    held = on;
+    app.run("toggle_dictation", { instruction: on });
+  };
+  addEventListener("keydown", (e) => {
+    if (e.code !== "Space" || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return;
+    if (document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) instruct(true);
+  }, true);
+  addEventListener("keyup", (e) => ["Space", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight"].includes(e.code) && instruct(false));
+  addEventListener("blur", () => instruct(false));
+
   // The list of all of them.
   function table() {
     return h("table", { class: "shortcuts" }, shortcuts().filter((s) => keysLabel(s.keys).length).map((s) =>
-      h("tr", {}, h("td", {}, s.title), h("td", {}, keysLabel(s.keys).map((k) => h("kbd", {}, k))))));
+      h("tr", {}, h("td", {}, s.title), h("td", {}, keysLabel(s.keys).map((k) => h("kbd", {}, k))))),
+      h("tr", {}, h("td", {}, "Hold: what you say is an instruction"), h("td", {}, h("kbd", {}, keyLabel("alt+shift+Space")))));
   }
 
   // Controls say which keys do the same.

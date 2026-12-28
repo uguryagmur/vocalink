@@ -20,15 +20,20 @@ export function createAssistant(app) {
     if (wanted === "off") return "";
     if (wanted === "cloud") return "cloud";
     if (app.engines?.helper?.available === false) return "";
+    // The program lists the best first.
     const list = (app.engines?.assistant || []).filter((m) => m.downloaded);
-    return (list.find((m) => m.id === wanted) || list.find((m) => m.id === app.engines.recommended?.assistant))?.id || "";
+    return (list.find((m) => m.id === wanted) || list.find((m) => m.fit !== "too_big"))?.id || "";
   }
 
   const context = () => ({ title: app.docs.current.title, mode: app.docs.current.mode, ...app.editor.textAround(600) });
 
-  async function ask(path, body) {
+  // `writing`: new text for a passage; otherwise what an utterance asks for.
+  async function ask(writing, body) {
     const id = model();
-    const post = async (once) => app.api(path, { method: "POST", json: { ...body, model: id, ...(once ? { once: true } : {}) } });
+    const post = async (once) => {
+      const request = { method: "POST", json: { ...body, model: id, ...(once ? { once: true } : {}) } };
+      return writing ? app.api("/api/assistant/write", request) : app.api("/api/assistant", request);
+    };
     if (id !== "cloud") return post(false);
     return throughNetwork(app, "assistant", (host) => `What you say and the text around your cursor are sent to ${host}.`, post);
   }
@@ -202,7 +207,7 @@ export function createAssistant(app) {
     let reply;
     app.emit("dictation", { state: "thinking" });
     try {
-      reply = await ask("/api/assistant", { utterance: words, lang, tools: tools(app), context: context() });
+      reply = await ask(false, { utterance: words, lang, tools: tools(app), context: context() });
     } catch (e) {
       reply = { calls: [], warning: "the assistant did not work: " + e.message };
     }
@@ -220,7 +225,7 @@ export function createAssistant(app) {
     get model() { return model(); },
     async write(instruction, text) {
       if (!model()) throw new Error(HINT);
-      return (await ask("/api/assistant/write", { instruction, text, lang: app.lang, context: context() })).text;
+      return (await ask(true, { instruction, text, lang: app.lang, context: context() })).text;
     },
     handle,
   };

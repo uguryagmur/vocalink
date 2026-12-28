@@ -17,9 +17,10 @@ from playwright.sync_api import sync_playwright
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path[:0] = [str(HERE), str(HERE / "voice")]
-from run import BINARY, check, equal, failed, speech_like, start_server, wav  # noqa: E402
+from run import BINARY, check, equal, failed, start_server  # noqa: E402
 from editor import block  # noqa: E402
 from harness import Page  # noqa: E402
+from sound import speech_like, wav  # noqa: E402
 
 TOOLS = ROOT / "experiments" / "assistant" / "tools.json"
 
@@ -359,6 +360,10 @@ def test_without_and_off(open_page):
     equal("with the hint once", sum("download an assistant" in m for m in p.messages()), 1)
     p.press("Choose one")
     equal("which leads to the models", p.js("log.shown"), ["settings/models"])
+    # A computer that could do more, with only a smaller model downloaded.
+    p.js("app.engines.assistant = [{ id: 'big', fit: 'good' }, { id: 'huge', fit: 'too_big', downloaded: true }, { id: 'small', fit: 'good', downloaded: true }]")
+    p.js("app.engines.recommended.assistant = 'big'")
+    equal("the one that is here is used, though another is recommended", p.js("app.assistant.model"), "small")
     p.js("app.prefs.set('instructions', '0')")
     p.open(*STORY)
     p.hear("Remove the last sentence.")

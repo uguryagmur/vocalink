@@ -27,17 +27,11 @@ fn new_doc(server: &Server, title: &str) -> Value {
 
 /// A file of the right size counts as downloaded.
 fn pretend_downloaded(server: &Server, id: &str) -> std::path::PathBuf {
-    let engines = server.get("/api/engines").json();
-    let model = ["models", "command_models"]
-        .iter()
-        .flat_map(|k| engines[k].as_array().unwrap())
-        .find(|m| m["id"] == id)
-        .unwrap_or_else(|| panic!("no model {id}"))
-        .clone();
+    let bytes = vocalink::models::spec(id).unwrap().bytes();
     let file = server.models().join(file_of(id));
     std::fs::File::create(&file)
         .unwrap()
-        .set_len(model["bytes"].as_u64().unwrap())
+        .set_len(bytes)
         .unwrap();
     file
 }
@@ -52,8 +46,11 @@ fn file_of(id: &str) -> &'static str {
 
 fn downloaded(server: &Server, id: &str) -> bool {
     let engines = server.get("/api/engines").json();
-    let models = engines["models"].as_array().unwrap();
-    models.iter().find(|m| m["id"] == id).unwrap()["downloaded"] == true
+    let models = engines["speech"].as_array().unwrap();
+    // One that is no longer offered is listed only while it is here.
+    models
+        .iter()
+        .any(|m| m["id"] == id && m["downloaded"] == true)
 }
 
 fn transcribe(server: &Server, doc: &Value, query: &str, audio: &[u8]) -> Response {
@@ -154,14 +151,17 @@ fn word_files_go_out_and_come_back() {
 fn engines_have_the_agreed_shape() {
     let server = Server::start();
     let engines = server.get("/api/engines").json();
-    assert!(!engines["models"].as_array().unwrap().is_empty());
-    for list in ["models", "command_models"] {
+    assert!(!engines["speech"].as_array().unwrap().is_empty());
+    for list in ["speech", "assistant"] {
         for model in engines[list].as_array().unwrap() {
             for key in [
                 "id",
                 "name",
                 "bytes",
-                "langs",
+                "memory",
+                "fit",
+                "error_rate",
+                "licence",
                 "names",
                 "note",
                 "downloaded",
@@ -174,7 +174,7 @@ fn engines_have_the_agreed_shape() {
         }
     }
     assert!(engines["apple"]["available"].is_boolean());
-    let judge = &engines["judge"];
+    let judge = &engines["helper"];
     assert_eq!(
         judge["available"].as_bool().unwrap(),
         judge["reason"].is_null()

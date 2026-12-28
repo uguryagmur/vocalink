@@ -949,7 +949,8 @@ def main():
     if not BINARY.exists():
         raise SystemExit(f"FAIL build first: {BINARY} is missing")
     names = [a for a in sys.argv[1:] if "/" not in a]
-    tests = [f for n, f in globals().items() if n.startswith("test_") and (not names or n[5:] in names)]
+    # `speed` runs only when named: what runs next to it would spoil the numbers.
+    tests = [f for n, f in globals().items() if n.startswith("test_") and (n[5:] in names if names else n != "test_speed")]
     # "2/3": the second of three equal parts, so that parts can run side by side.
     for part in [a for a in sys.argv[1:] if "/" in a]:
         i, n = map(int, part.split("/"))

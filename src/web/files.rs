@@ -23,6 +23,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/files/open", post(open))
         .route("/api/files/upload", post(upload))
         .route("/api/files/pending", get(pending))
+        .route("/api/docs/{id}/reload", post(reload))
         .route("/api/docs/{id}/save", post(save))
         .route("/api/docs/{id}/save-as", post(save_as))
 }
@@ -128,6 +129,16 @@ async fn save(
     let force = body.unwrap_or_default().0.force;
     let (home, notes) = blocking(app, move |app| app.store.save_file(&id, force)).await?;
     Ok(Json(json!({ "home": home, "notes": notes })))
+}
+
+/// Takes over what another program wrote into the document's file.
+async fn reload(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
+    let (doc, notes) = blocking(app, move |app| match app.store.load(&id)?.home {
+        Home::File(file) => app.store.open_file(&file.path),
+        _ => anyhow::bail!("this document has no file"),
+    })
+    .await?;
+    Ok(Json(json!({ "doc": doc, "notes": notes })))
 }
 
 #[derive(Deserialize)]

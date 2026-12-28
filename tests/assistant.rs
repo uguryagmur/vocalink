@@ -182,12 +182,14 @@ fn the_cloud_is_not_asked_without_leave() {
 #[test]
 fn a_real_model_tells_an_instruction_from_the_story() {
     let spec = models::spec(MODEL).unwrap();
-    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("data/models")
-        .join(spec.files[0].name());
+    let dir = std::env::var_os("VOCALINK_MODELS")
+        .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/data/models").into());
+    let model = Path::new(&dir).join(spec.files[0].name());
     let program = Path::new(BIN).with_file_name("vocalink-assistant");
     if !model.is_file() || !program.is_file() {
-        eprintln!("SKIPPED the assistant with a real model: none in data/models, or not built");
+        eprintln!(
+            "SKIPPED the assistant with a real model: none in the models folder, or not built"
+        );
         return;
     }
     let assistant = Assistant::new(Some(program));

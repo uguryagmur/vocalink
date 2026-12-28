@@ -291,7 +291,7 @@ action({
 });
 
 action({
-  id: "redo", title: "Redo", keys: ["mod+shift+Z"], palette: true, when: open,
+  id: "redo", title: "Redo", keys: ["mod+shift+Z", "mod+Y"], palette: true, when: open,
   voice: { description: "Redo what was undone.", parameters: object(steps) },
   history: true,
   revert: (app, { count }) => () => times(app, "undo", count),
@@ -303,12 +303,13 @@ action({
 });
 
 action({
-  id: "read_aloud", title: "Read aloud", keys: ["mod+4"], palette: true, when: open,
+  id: "read_aloud", title: "Read aloud from here", keys: ["mod+4"], palette: true, when: open,
   voice: { description: "Read part of the text to the user.", parameters: onTarget() },
   variants: ["sentence", "paragraph", "chapter", "here", "selection"].flatMap((scope, i) => scope === "here" ? [] :
     [{ title: `Read aloud: ${scope}`, keys: ["mod+" + (i + 1)], args: { scope } }]),
   revert: (app) => () => app.reading.stop(),
   run: async (app, { target, scope = "here" }) => {
+    if (!app.reading) throw new Error("Reading aloud is not available.");
     await app.reading.start(target ? app.editor.resolve(target) : scope);
     return "Reading aloud";
   },
@@ -330,7 +331,7 @@ action({
 });
 
 action({
-  id: "new_document", title: "New document", palette: true,
+  id: "new_document", title: "New document", keys: ["mod+N"], palette: true,
   voice: { description: "Start a new, empty document.", parameters: object({ title: text }) },
   confirm: (app) => open(app) ? "Leave this document and start a new one?" : "",
   revert: backToDocument,
@@ -342,7 +343,7 @@ action({
 });
 
 action({
-  id: "open_document", title: "Open a file", keys: ["mod+O"], palette: true,
+  id: "open_document", title: "Open a file…", keys: ["mod+O"], palette: true,
   voice: { description: "Open a document or file.", parameters: object({ name: text }) },
   confirm: (app, { name }) => (name ? `Open ${quoted(name)}?` : "Open another file?"),
   revert: backToDocument,
@@ -360,14 +361,14 @@ action({
 });
 
 action({
-  id: "close_document", title: "Close document", palette: true, when: open,
+  id: "close_document", title: "Close document", keys: ["mod+W"], palette: true, when: open,
   voice: { description: "Close the document.", parameters: object() },
   confirm: (app) => `Close ${quoted(app.docs.current.title || "Untitled")}?`,
   revert: (app) => {
     const { id } = app.docs.current;
     return () => app.docs.open(id);
   },
-  run: async (app) => void await app.docs.close(app.docs.current.id) || "Closed the document",
+  run: async (app) => await app.docs.close(app.docs.current.id) ? "Closed the document" : "",
 });
 
 action({
@@ -384,7 +385,7 @@ action({
 });
 
 action({
-  id: "find", title: "Find", keys: ["mod+F"], palette: true, when: open,
+  id: "find", title: "Find and replace", keys: ["mod+F"], palette: true, when: open,
   voice: { description: "Search the text for a word and show where it is.", parameters: object({ text }, ["text"]) },
   revert: (app) => {
     const back = keepSelection(app);
@@ -449,7 +450,7 @@ action({
 });
 
 action({
-  id: "export", title: "Export a copy", palette: true, when: open,
+  id: "export", title: "Export a copy to Downloads…", palette: true, when: open,
   run: async (app, { format = "docx" }) => void await app.docs.export(app.docs.current.id, format) || "",
 });
 
@@ -459,7 +460,7 @@ action({
 });
 
 action({
-  id: "rename_document", title: "Rename document", palette: true, when: open,
+  id: "rename_document", title: "Rename document…", palette: true, when: open,
   run: async (app, { title }) => {
     const { id } = app.docs.current;
     if (title === undefined) {
@@ -475,14 +476,15 @@ action({
   },
 });
 
-action({ id: "next_tab", title: "Next document", palette: true, when: open, run: (app) => void tab(app, 1) || "" });
-action({ id: "previous_tab", title: "Previous document", palette: true, when: open, run: (app) => void tab(app, -1) || "" });
+action({ id: "next_tab", title: "Next document", keys: ["alt+PageDown"], palette: true, when: open, run: (app) => void tab(app, 1) || "" });
+action({ id: "previous_tab", title: "Previous document", keys: ["alt+PageUp"], palette: true, when: open, run: (app) => void tab(app, -1) || "" });
 
 // { instruction: true } while the instruction key is held, { instruction: false }
 // when it is let go: what is said in between is never written.
 action({
   id: "toggle_dictation", title: "Start or stop dictating", keys: ["ctrl+Space", "mod+Space", "mod+D"], palette: true,
   run: async (app, { instruction }) => {
+    if (!app.dictation) throw new Error("Dictation is not available.");
     if (instruction === undefined) await app.dictation.toggle();
     else await app.dictation.instruct(instruction);
     return "";
@@ -510,8 +512,8 @@ action({ id: "read_faster", title: "Faster voice", keys: ["mod+shift+Period"], p
 action({ id: "read_slower", title: "Slower voice", keys: ["mod+shift+Comma"], palette: true, run: (app) => rate(app, -0.1) });
 
 for (const [id, title, keys, panel = id] of [
-  ["palette", "All commands", ["mod+K"]], ["library", "Library"], ["sidebar", "Sidebar"], ["versions", "Earlier versions"],
-  ["settings", "Settings", ["mod+Comma"]], ["models", "AI models", undefined, "settings/models"],
+  ["palette", "All actions", ["mod+K"]], ["library", "Library: all your documents"], ["sidebar", "Show or hide the sidebar", ["mod+Backslash"]], ["versions", "Earlier versions"],
+  ["settings", "Settings", ["mod+Comma"]], ["models", "Language and AI models", undefined, "settings/models"],
   ["shortcuts", "Keyboard shortcuts", ["mod+Slash"]], ["setup", "Set up VocalInk"],
 ]) {
   action({ id, title, keys, palette: true, run: (app) => void app.show(panel) || "" });
@@ -523,19 +525,11 @@ action({
 });
 
 action({
-  id: "focus_mode", title: "Focus mode", palette: true,
+  id: "focus_mode", title: "Focus mode", keys: ["mod+shift+F"], palette: true,
   run: (app) => void cycle(app, "focus", ["0", "1"]) || "",
 });
 
 action({
   id: "quit", title: "Quit VocalInk", palette: true,
-  run: async (app) => {
-    app.dictation.stop();
-    // Passages may still be arriving.
-    if (!await app.dictation.finished()) throw new Error("A passage could not be written. Quit again to close anyway.");
-    for (const d of app.docs.tabs) await app.docs.flush(d.id);
-    await app.api("/api/quit", { method: "POST" }).catch(() => {});
-    document.body.textContent = "VocalInk has stopped. You can close this window.";
-    return "";
-  },
+  run: async (app) => void (await app.docs.quit()) || "",
 });

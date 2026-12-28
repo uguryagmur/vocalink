@@ -18,8 +18,13 @@ export function score(query, text) {
   return total - hay.length / 100;
 }
 
+// What people look for most comes first; the rest keeps its order.
+const FIRST = ["new_document", "open_document", "save", "save_as", "toggle_dictation", "read_aloud", "find", "library", "settings", "models"];
+const place = (a) => (FIRST.indexOf(a.id) + 1 || FIRST.length + 1);
+
 function entries(app) {
   const actions = app.actions.filter((a) => a.palette && a.id !== "palette" && (!a.when || a.when(app)))
+    .sort((a, b) => place(a) - place(b))
     .map((a) => ({ text: a.title, keys: keysLabel(a.keys), run: () => app.run(a.id) }));
   const docs = app.docs.tabs.filter((d) => d.id !== app.docs.current?.id)
     .map((d) => ({ text: "Go to: " + (d.title || "Untitled"), keys: [], run: () => app.docs.show(d.id) }));

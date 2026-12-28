@@ -336,11 +336,15 @@ export function createDocs(app) {
       if (e.code !== "changed_on_disk") throw e;
       const choice = await app.ask({
         title: "The file was changed by another program",
-        text: "Overwrite it with what you see here, or open the file again? Nothing is lost: what is replaced is kept.",
-        buttons: [{ label: "Cancel", value: null }, { label: "Open it again…", value: "reload" }, { label: "Overwrite", value: "force", kind: "primary" }],
+        text: "Overwrite it with what you see here, or show what is in the file now? Nothing is lost: what is replaced is kept.",
+        buttons: [{ label: "Cancel", value: null }, { label: "Take over the file", value: "reload" }, { label: "Overwrite", value: "force", kind: "primary" }],
       });
       if (choice === "force") return saveFile(id, true);
-      if (choice === "reload") await openFile();
+      if (choice === "reload") {
+        const answer = await app.api(`/api/docs/${id}/reload`, { method: "POST" });
+        await arrived([answer.doc]);
+        notes(answer.notes);
+      }
       return false;
     }
   }
@@ -382,9 +386,8 @@ export function createDocs(app) {
       actions: [{
         label: "Undo",
         run: async () => {
-          const back = await app.api("/api/docs", { method: "POST", json: doc });
-          if (doc.home.kind !== "draft") await app.api(`/api/docs/${back.id}/keep`, { method: "POST" });
-          await openDoc(back.id);
+          await app.api(`/api/docs/${id}/untrash`, { method: "POST" });
+          await openDoc(id);
         },
       }],
     });

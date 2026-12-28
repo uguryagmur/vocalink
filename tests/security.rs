@@ -74,7 +74,7 @@ fn both_ai_helpers_cannot_open_internet_sockets() {
 #[test]
 fn the_page_may_only_talk_to_this_program() {
     let app = App::start(&[]);
-    for path in ["/", "/app.js", "/recorder.js", "/api/engines"] {
+    for path in ["/", "/js/main.js", "/js/voice/recorder.js", "/api/engines"] {
         let head = app.request("GET", path, b"").head;
         let policy = head
             .lines()

@@ -5,7 +5,8 @@ import json, time
 from urllib.parse import parse_qs, urlparse
 
 from editor import block
-from run import check, wav
+from run import check
+from sound import wav
 
 # The smallest app of the contract: what voice/* and actions.js use.
 PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
@@ -92,6 +93,7 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
       editor.close(id);
       if (tabs.length) show(tabs.at(-1).id);
       else app.emit("document");
+      return true;
     },
     openFile: async () => log.docs.push("openFile"),
     save: async (id) => log.docs.push("save"),

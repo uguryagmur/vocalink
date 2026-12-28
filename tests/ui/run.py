@@ -623,6 +623,8 @@ def test_library(open_page):
     p.key("Control+\\")
     check("and hides", not p.is_visible("#sidebar"))
 
+    # Made with its text, so that nothing older exists.
+    p.js("app.docs.create({ title: 'Versions', blocks: [{ style: 'p', runs: [{ text: 'unique words here' }] }] })")
     doc = p.doc()
     p.js("app.run('versions')")
     p.wait("Boolean(document.querySelector('dialog.versions'))")
@@ -704,7 +706,7 @@ def test_palette(open_page):
     p.key("Control+k")
     p.type("theme")
     p.key("Enter", 200)
-    check("an action runs and says what it did", "Theme: Light" in p.toasts(), p.toasts())
+    check("an action runs and says what it did", "Theme: light" in p.toasts(), p.toasts())
     p.close()
 
 
@@ -809,7 +811,7 @@ def test_shortcuts_on_a_mac(open_page):
     check("⌘⇧7 printing / is ⌘/", p.press_event(key="/", code="Digit7", metaKey=True, shiftKey=True))
     check("and shows the shortcuts", p.is_visible("dialog.sheet"))
     p.key("Escape")
-    for key, code, want in ((";", "Backslash", "0.9"), (":", "Slash", "1.0"), ("<", "Comma", "0.9"), (">", "Period", "1.0")):
+    for key, code, want in ((";", "Backslash", "0.9"), (":", "Slash", "1"), ("<", "Comma", "0.9"), (">", "Period", "1")):
         p.press_event(key=key, code=code, metaKey=True, shiftKey=True)
         equal(f"⌘⇧ with {key}", p.js("app.prefs.get('rate')"), want)
     p.js("window.vocalink.run('new')")

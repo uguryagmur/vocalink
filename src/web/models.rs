@@ -4,12 +4,7 @@ use super::{App, Reply, Shared};
 use crate::{
     hardware::{self, Hardware},
     languages::LANGUAGES,
-    models::{
-        self,
-        download::HOST,
-        fit::{self, Fit},
-        ModelSpec, Progress, Purpose, CATALOG,
-    },
+    models::{self, download::HOST, fit, ModelSpec, Progress, Purpose, CATALOG},
     speech::stt,
 };
 use axum::{
@@ -88,26 +83,6 @@ fn offers(app: &App, purpose: Purpose, lang: &str, partner: Option<&ModelSpec>) 
         .collect()
 }
 
-/// The list the old page reads: every speech model for its two languages, the
-/// retired ones too, and the assistants that can run here.
-fn old_list(app: &App, purpose: Purpose) -> Vec<Value> {
-    CATALOG
-        .iter()
-        .filter(|m| m.purpose == purpose && (m.knows("en") || m.knows("tr")))
-        .filter(|m| {
-            purpose == Purpose::Speech
-                || app.models.downloaded(m)
-                || fit::fit(m, hardware::get(), None) != Fit::TooBig
-        })
-        .map(|m| {
-            let mut value = entry(app, m);
-            let langs = LANGUAGES.iter().map(|l| l.code).filter(|l| m.knows(l));
-            value["langs"] = json!(langs.collect::<Vec<_>>());
-            value
-        })
-        .collect()
-}
-
 #[derive(Deserialize)]
 struct EnginesQuery {
     /// Without it, the language in the settings, else English.
@@ -147,9 +122,6 @@ async fn engines(State(app): Shared, Query(q): Query<EnginesQuery>) -> Json<Valu
         "apple": { "available": apple.is_ok(), "reason": apple.err() },
         "helper": helper,
         "hidden": offered - listed,
-        "models": old_list(&app, Purpose::Speech),
-        "command_models": old_list(&app, Purpose::Assistant),
-        "judge": helper,
     }))
 }
 

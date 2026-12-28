@@ -238,6 +238,45 @@ fn a_word_file_with_footnotes_survives_many_saves() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn what_another_program_wrote_is_taken_over() {
+    let server = start();
+    let file = server.data().join("notes.md");
+    fs::write(&file, "mine").unwrap();
+    let doc = open(&server, &file);
+    fs::write(&file, "theirs").unwrap();
+    let refused = save(&server, &doc);
+    assert_eq!(refused.status, 409);
+    assert_eq!(refused.json()["code"], "changed_on_disk");
+    let path = format!("/api/docs/{}/reload", id(&doc));
+    let now = ok(post(&server, &path, json!({})));
+    assert_eq!(id(&now["doc"]), id(&doc));
+    assert_eq!(text(&now["doc"]), "theirs");
+    assert!(now["notes"].to_string().contains("versions"), "{now}");
+    // Without a file there is nothing to take over.
+    let draft = ok(post(&server, "/api/docs", json!({ "title": "x" })));
+    let path = format!("/api/docs/{}/reload", id(&draft));
+    assert_ne!(post(&server, &path, json!({})).status, 200);
+}
+
+#[test]
+fn a_document_comes_back_from_the_trash_as_it_was() {
+    let server = start();
+    let file = server.data().join("back.md");
+    fs::write(&file, "words").unwrap();
+    let doc = open(&server, &file);
+    let path = format!("/api/docs/{}", id(&doc));
+    ok(server.request("DELETE", &path, b""));
+    assert_ne!(server.get(&path).status, 200);
+    let back = ok(post(&server, &format!("{path}/untrash"), json!({})));
+    assert_eq!((id(&back), &back["home"]), (id(&doc), &doc["home"]));
+    assert_eq!(text(&back), "words");
+    assert_ne!(
+        post(&server, &format!("{path}/untrash"), json!({})).status,
+        200
+    );
+}
+
+#[test]
 fn a_draft_finds_its_place() {
     let server = start();
     let blocks = json!([{ "style": "h1", "runs": [{ "text": "Plan" }] },

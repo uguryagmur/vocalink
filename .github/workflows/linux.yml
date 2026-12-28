@@ -22,7 +22,7 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake espeak-ng strace
+          sudo apt-get install -y cmake espeak-ng strace libreoffice-writer
           rustup component add rustfmt clippy
           python3 -m venv "$RUNNER_TEMP/py"
           "$RUNNER_TEMP/py/bin/pip" install -q playwright
@@ -30,16 +30,14 @@ jobs:
           # Ubuntu forbids `unshare -rn` by default; this runner is thrown away.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-      # A speech model that writes down espeak-ng's voice well, and the default
-      # command model if the program lists one.
+      # A speech model that writes down espeak-ng's voice well, and the assistant
+      # for a computer of this size.
       - name: Get the models
         run: |
           mkdir -p "$RUNNER_TEMP/models"
           get() { curl -sfL -o "$RUNNER_TEMP/models/$2" "https://huggingface.co/$1/resolve/main/$2"; }
           get handy-computer/cohere-transcribe-2.0-gguf cohere-transcribe-2.0-Q8_0.gguf
-          repo=$(sed -n 's/.*repo: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
-          file=$(sed -n 's/.*file: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
-          [ -z "$repo" ] || get "$repo" "$file"
+          get unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-Q4_K_M.gguf
 
       - name: All tests
         run: |
