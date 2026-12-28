@@ -4,40 +4,62 @@ Talk to write, then have any sentence, paragraph or chapter read back to you. Fo
 authors, lawyers and everybody else who thinks faster than they type. Free and
 open source; the writing and listening happen on your own computer.
 
-## Put it on the Mac
+**Download: <https://uguryagmur.github.io/vocalink/>** (macOS on Apple Silicon, Linux x86_64)
 
-Needs macOS 26 or later (Golden Gate is fine) on Apple Silicon.
+- **Speak and it writes**, in 24 languages, with the AI model that suits your
+  language and your computer.
+- **Say what to change**: “Remove the last three sentences”, “Make this a
+  heading”, “Rewrite this paragraph more politely”. It is done, not written down,
+  and one Undo takes it back.
+- **Your files**: Word, old Word, OpenDocument, RTF, Markdown, plain text and
+  HTML, in tabs, saved back to the file.
+- **Markdown looks finished while you write it**; only the line with the cursor
+  shows its marks.
+- **Private**: the AI runs on your computer. The network switch is off by default.
 
-1. In Terminal: `xcode-select --install` (Apple's free command line tools).
-2. Install Rust from <https://rustup.rs>.
-3. `git clone https://github.com/uguryagmur/vocalink.git && cd vocalink`
-4. `./mac/build-app.sh`
-5. Drag `dist/VocalInk.app` to Applications and double-click it.
+## Install
 
-The first time, macOS asks for the microphone, and maybe for speech recognition
-(Apple dictation). In **Settings → AI models** download:
+**Mac** (macOS 26 or later, Apple Silicon): unpack the zip and drag VocalInk to
+Applications. The app is not signed with a paid Apple certificate, so macOS stops
+it the first time: open it once, then press **Open Anyway** in System Settings →
+Privacy & Security.
 
-- *Cohere Transcribe 2* to dictate in English (2.4 GB, once),
-- *Qwen 3.5 4B* so that spoken commands are understood well (2.7 GB, once),
-- *Whisper large v3 turbo* (0.9 GB) if you write in Turkish or want names
-  spelled right.
+**Linux**: unpack and run `./install.sh`; it installs for you only, into
+`~/.local`. Reading aloud needs `espeak-ng`, old Word and OpenDocument files need
+LibreOffice.
 
-The same place deletes a model again and shows the disk space they use.
+At the first start VocalInk asks for your language, looks at your computer and
+suggests a speech model and an assistant. Nothing is downloaded before you say
+so. Settings → Language and AI models shows all that suit, and deletes them again.
+
+### Build it yourself
+
+1. Mac: `xcode-select --install`. Everywhere: Rust from <https://rustup.rs> and `cmake`
+   (`mac/build-app.sh` brings its own).
+2. `git clone https://github.com/uguryagmur/vocalink.git && cd vocalink`
+3. Mac: `./mac/build-app.sh`, then drag `dist/VocalInk.app` to Applications.
+   Linux: `./run.sh`
 
 ## Privacy
 
 What the app does:
 
 - Speech is turned into text, and text into speech, on this computer.
-- The only connections it makes are to download a model **when you press
-  Download** (from huggingface.co; nothing about your writing is sent).
+- **The network switch is off by default.** While it is off, the program makes no
+  connection, unless you allow a single one: it asks, and says who would see your
+  IP address. That is huggingface.co when you download a model (nothing about your
+  writing is sent). There is no telemetry and no update check.
+- **Cloud AI is optional**, with your own key: any service that speaks OpenAI's or
+  Anthropic's protocol, for dictation, for instructions, or both. What you say, and
+  for instructions the text around the cursor, then goes to that service. The key
+  is kept in a file only you can read and never shown again.
 - **The AI models cannot reach the internet.** Each runs in its own process that
   switches networking off for itself before it loads anything; the operating
   system then refuses any connection. Automated tests check this.
 - It has its own window, not a web browser, so no browser extension or browser
   spell-checking service can see the text. The page is not allowed to contact
   anything but the app, and other accounts on the Mac cannot read through it.
-- Books are kept in `~/VocalInk`, which iCloud Drive does not sync.
+- Documents are kept in `~/VocalInk`, which iCloud Drive does not sync.
 
 Where the app's word is not enough:
 
@@ -57,35 +79,44 @@ What no app can promise, so look after these yourself:
 - Other software on the Mac with access to the screen, the keyboard or your files.
 - Apple features you invoke on selected text (Look Up, Translate, Writing Tools)
   and Handoff's shared clipboard are Apple's, not the app's.
-- Turn on FileVault, so a lost MacBook does not give away the book. The voice
+- Turn on FileVault, so a lost MacBook does not give away what you wrote. The voice
   recordings are kept too (see below).
 
-Run on Linux, or with `--browser`, the editor opens in a web browser. Then that
-browser's extensions can read it, and so can other accounts on the computer,
-through the local port. Use the app for the real book.
-
-## Quitting
-
-Use ⌘Q, **Quit** or the red window button: the app saves first. Quitting from
-the Dock, logging out or restarting does not wait, so the last second of typing
-and words still being transcribed can be missing (their recordings are kept).
+On Linux, or with `--browser`, the page opens in your web browser. Other accounts
+on the computer cannot read it: the address holds a secret. But that browser's
+extensions can, so use a profile without extensions for confidential work.
 
 ## Using it
 
-The tabs: **File** (documents, Word, print, history), **Style** (headings, fonts,
-page), **Voice & AI** (language, model, read aloud), **Settings** (dark theme,
-spoken commands, AI models, shortcut list). **Dictate** is always at the top.
-
 | To | Do |
 |---|---|
-| Dictate | **Dictate**. Text appears each time you pause. |
-| Hear it | **Sentence**, **Paragraph**, **Chapter**, **From cursor**, **Selection** |
-| Fix what you heard | **Stop** (Esc) leaves the cursor at that sentence |
-| Make a chapter | Style **Heading 1**; chapters are listed on the left |
-| Get names spelled right | Type them in **Names to recognise** (greyed out if the model ignores them) |
-| Go back | **History** (a version is kept every 10 minutes of writing) |
+| Dictate | The round microphone button. Text appears each time you pause. |
+| Give an instruction | Just say it. To be sure it is never written: start with “VocalInk, …” or hold ⌥⇧Space (Alt+Shift+Space) while you speak |
+| Take it back | **Undo** on the card, or **Write it instead** if it was part of your story |
+| Hear it | The loudspeaker button; ⌘1 to ⌘5 for sentence, paragraph, chapter, from here, selection |
+| Find any function | ⌘K (Ctrl+K), then type a few letters |
+| See your chapters and documents | The sidebar, ⌘\ |
+| Get names spelled right | Settings → Document → names (not every model uses them) |
+| Go back | Earlier versions (one is kept every 10 minutes of writing) |
 
-### Spoken commands
+Closing a tab with unsaved changes asks. Quitting (⌘Q, or the red button) asks
+and saves too; logging out or quitting from the Dock does not wait, so the last
+second of typing can be missing. Recordings are always kept.
+
+### Instructions
+
+Some work without an assistant model (“undo”, “delete the last sentence”, “save”,
+“read it to me”; English and Turkish). With one you can use your own words, in any
+language the model knows: delete, replace, rewrite, translate, shorten, write
+something new, bold, headings, align, move, select, go to, find, read aloud, open,
+save, switch documents, count words, change the language.
+
+A sentence of your story that sounds like an instruction (“Remove the last three
+sentences, said the editor”) is written. In our test no recommended model carried
+out one of 47 such sentences; the lighter the model, the more real instructions it
+misses (`experiments/assistant/RESULTS.md`).
+
+### Spoken punctuation
 
 | Say | Get |
 |---|---|
@@ -97,26 +128,25 @@ spoken commands, AI models, shortcut list). **Dictate** is always at the top.
 | tırnak aç … tırnak kapat, virgül, nokta, soru işareti, yeni satır, yeni paragraf, bunu sil | the same in Turkish |
 
 “He gave me a quote” or “a long probation period” stay as words: a word of your
-story is not removed unless it was clearly a command. With the *Qwen 3.5 4B*
-model you can usually speak without stopping around commands. If a command shows
-up as words, pause briefly before and after it. Without a command model, pause
-around every command. Turkish commands are recognised less well than English.
+story is not removed unless it was clearly a command. With an assistant model you
+can usually speak without stopping around commands; without one, pause around each.
+This table exists for English and Turkish. The speech models put in punctuation by
+themselves in every language.
 
 ### Keyboard
 
-| Keys (⌘ on the Mac, Ctrl elsewhere) | Does |
+⌘/ (Ctrl+/) shows them all. The ones worth learning (Ctrl instead of ⌘ on Linux):
+
+| Keys | Does |
 |---|---|
 | ⌘D, or Control+Space | start or stop dictating |
-| ⌘1 ⌘2 ⌘3 ⌘4 ⌘5 | read sentence, paragraph, chapter, from cursor, selection |
-| ⌘⇧Space | pause or resume reading |
-| Esc or ⌘. | stop reading |
-| ⌥↑ ⌥↓ | previous or next sentence while reading |
-| ⌘⇧, ⌘⇧. | slower or faster voice |
-| ⌘⌥0, ⌘⌥1–3, ⌘⌥T | normal text, heading 1–3, title |
-| ⌘⇧L E R J | align left, centre, right, justify |
-| ⌘S, ⌘⇧S, ⌘O, ⌘P | save, save as Word, open Word file, print |
-| ⌘, ⌘/ | settings, shortcut list |
-| ⌘⇧D | change theme |
+| ⌥⇧Space, held | what you say is an instruction |
+| ⌘K | every function, document and heading |
+| ⌘1 to ⌘5, ⌘⇧Space, Esc | read aloud; pause; stop |
+| ⌥↑ ⌥↓, ⌘⇧, ⌘⇧. | previous or next sentence; slower or faster |
+| ⌘⌥0 to ⌘⌥3, ⌘⌥T | normal text, headings, title |
+| ⌘N ⌘O ⌘S ⌘⇧S ⌘W | new, open, save, save as, close |
+| ⌘F, ⌘\, ⌘⇧F | find and replace, sidebar, focus mode |
 
 ⌘Space belongs to Spotlight on a Mac, and Control+Space may switch the keyboard
 language if you have more than one. ⌘D always works.
@@ -124,10 +154,19 @@ language if you have more than one. ⌘D always works.
 Nicer Mac voices: System Settings → Accessibility → Read & Speak → System
 voice → manage voices, then download an *Enhanced* or *Premium* one.
 
-## Word files
+## Files
 
-**Open Word file…** takes a copy; your file is never changed. **Save as Word**
-writes a new file to Downloads.
+**Save** writes to the file you opened. An untouched copy of the original stays in
+`~/VocalInk/originals`. If another program changed the file meanwhile, VocalInk
+asks. A document without a file is a draft; it can also simply stay in VocalInk.
+
+| Format | Kept when saving |
+|---|---|
+| Word (.docx) | everything, also what is not shown (see below) |
+| Markdown, plain text | every character |
+| Old Word (.doc), OpenDocument, RTF, HTML | text, headings, bold, italic; some layout, footnotes or pictures may be lost, and saving says so |
+
+### Word
 
 The screen shows paragraphs, headings, bold, italic, underline, fonts and sizes.
 The rest of your file — indents, margins, line spacing, page numbers, headers,
@@ -143,49 +182,45 @@ Microsoft Word itself. Open the first few saved files in Word and look.
 
 ## Which model
 
-Word errors on 60 read-aloud sentences per language (FLEURS test set), so free
-dictation in her own voice will differ. Lower is better.
+VocalInk suggests the best pair for your language and memory. In short:
 
-| Model | English | Turkish | Uses the names box | Size |
-|---|---|---|---|---|
-| Cohere Transcribe 2 | **3.4%** | — | no | 2.4 GB |
-| Qwen3-ASR 1.7B | 4.3% | 9.4% | yes | 2.2 GB |
-| Whisper large v3 | 5.2% | 8.8% | yes | 1.2 GB |
-| Whisper large v3 turbo | 5.7% | **8.7%** | yes | 0.9 GB |
-| Nemotron 3.5 | 10.2% | 16.4% | yes | 0.8 GB |
+| Memory | Speech | Assistant |
+|---|---|---|
+| 8 GB | a light one (0.3 to 1 GB) | Qwen 3.5 2B |
+| 16 GB | the best for the language (1 to 3 GB) | Qwen 3.5 4B |
+| 24 to 128 GB | the best for the language | Qwen 3.5 9B; larger ones as further choices |
 
-For a novel with unusual names, try Qwen3-ASR with the names typed in.
+Error rates per language are in the app. How the models were compared:
+`experiments/speech/RESULTS.md`, `experiments/assistant/RESULTS.md`.
 
-## Where things are (Mac)
+## Where things are
 
-- `~/VocalInk/docs` — the books; `versions`, `trash` and `originals` (imported
-  Word files) beside it. Delete only moves a book to `trash`.
-- `~/VocalInk/audio` — every dictated recording (about 115 MB per hour of
+- `~/VocalInk/docs`: the documents; `versions`, `trash` and `originals` (the files
+  as you first opened them) beside it. Delete only moves a document to `trash`.
+- `~/VocalInk/audio`: every dictated recording (about 115 MB per hour of
   speech; safe to delete)
-- `~/Library/Application Support/VocalInk/models` — downloaded models
-- `~/Library/Logs/VocalInk.log` — look here if the app seems to do nothing
+- Mac: `~/Library/Application Support/VocalInk/models` holds the models,
+  `~/Library/Logs/VocalInk.log` says what went wrong. Linux: `~/VocalInk/models`
 
 Back up `~/VocalInk`.
 
 ## Not in this version
 
-Editing tables, pictures, lists, footnotes, headers or page numbers; page breaks
-on screen for new pages; iPhone.
+Editing tables, pictures, footnotes, headers or page numbers in Word files; iPhone;
+Windows.
 
 ## Development
 
     ./run.sh       # builds and opens the editor in the browser (Linux or Mac)
     ./test.sh      # every check, see tests/README.md
 
-Documents and models then stay in `./data`; reading aloud on Linux uses
-`espeak-ng`, a robotic stand-in. `cmake` must be on the path (see `run.sh`).
-`vocalink transcribe MODEL LANG file.wav…` transcribes files, for comparing
-models. The AI uses 70 % of the processor's cores, at most 8; set
-`VOCALINK_THREADS` to change it. How the command model was chosen:
-`experiments/commands/RESULTS.md`.
+`AGENTS.md` has the rules and how to add a format, an action, a language or a
+model; `docs/architecture.md` how the parts talk to each other;
+`docs/releasing.md` how a release is made. The AI uses 70 % of the processor's
+cores, at most 8; `VOCALINK_THREADS` changes it.
 
-    src/     the program: documents, Word files, speech, commands, the Mac window
-    llm/     the small program that runs the command model
-    ui/      the editor page (plain HTML/JS, built into the program)
-    mac/     app bundle script and the Swift helper for Apple dictation
-    assets/  logo, icon, and the small Silero speech detector (MIT)
+## Licence
+
+GPL-3.0-or-later: use it, change it, share it; what is built on it stays open.
+`assets/` contains the Silero speech detector (MIT), `ui/vendor/` ProseMirror (MIT).
+The AI models have their own licences, shown before you download them.

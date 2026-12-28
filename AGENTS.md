@@ -36,6 +36,7 @@ of those tests is wrong until the owner says otherwise.
     src/store.rs     the library on disk; settings.rs; dialogs.rs; hardware.rs
     ui/js/           the page: core/, editor/, voice/, shell/, actions.js
     site/            the website (GitHub Pages)
+    linux/, mac/     packages, the app bundle, Apple's dictation helper
     experiments/     measurements behind decisions, with their data
     tests/           see tests/README.md
 
@@ -67,7 +68,7 @@ nothing in `editor/` knows the server.
 
 - Plain modules, no framework, no build step, nothing loaded from outside.
 - All changes to a document go through `editor.edit()`: one call, one Undo step.
-- Colours, sizes and spacing come from the variables in `ui/css/theme.css`. Light,
+- Colours, sizes and spacing come from the variables in `ui/css/base.css`. Light,
   dark and sepia must all work; so must keyboard only and reduced motion.
 - The writing comes first: controls stay out of the way until they are needed.
 
@@ -116,8 +117,8 @@ scores only choose what to try. Exact bytes and sha256: the `tree/main` API. Nev
 from memory.
 
 **Must hold:** free licence that allows commercial use; its architecture exists in
-the bundled `transcribe-cpp` / `llama-cpp-2`; thinking can be switched off; it was
-loaded and tried at least once.
+the bundled `transcribe-cpp` / `llama-cpp-2`; thinking can be switched off. To be
+recommended it was measured here, and carried out no sentence of the story.
 
 **Memory.** A Mac's graphics chip may use about 2/3 of the memory (3/4 above
 36 GB); on other computers we use half. Speech model + assistant must fit into that
@@ -128,13 +129,14 @@ use file size + 0.5 GB for speech, file size + KV cache + 1 GB for the assistant
 |---|---|---|
 | 8 GB | light one of the language | none, or 2B |
 | 16 GB | best one of the language | 4B |
-| 24 GB | best | 9B |
-| 32 GB | best | mixture of experts around 26B (about 4B active) |
-| 48-128 GB | best | mixture of experts around 35B (about 3B active) |
+| 24-128 GB | best | 9B; bigger ones as further choices |
 
-Prefer mixture-of-experts models on big computers: an answer has to come within
-about two seconds, and a dense 30B cannot do that. Without a graphics chip offer
-nothing above 9B.
+**Bigger was not better**: the 9B got 94 of 95 held-out cases right, a 26B with
+twice the memory 92 (`experiments/assistant/RESULTS.md`). The order in the catalog
+is the order of recommendation, so a bigger model goes first only after it won on
+our cases. Among big ones prefer mixture-of-experts models: an answer has to come
+within about two seconds, and a dense 30B cannot do that. Without a graphics chip
+offer nothing above 9B. A model nobody could try says so in its `note`.
 
 **Weight quantization.** Speech models: `Q8_0`. It equals F16 (within 0.02 points)
 and the files are small anyway; `Q4_K_M` costs up to 0.6 points and is not faster.
@@ -152,13 +154,16 @@ saves more and costs nothing. Speech models manage their own cache.
 **Steps:** add the entry to `src/models/catalog.rs` with a comment naming the
 source; run `experiments/assistant` (assistant) or `vocalink transcribe` on a few
 sentences (speech); write the numbers down in the experiment's RESULTS.md; run
-`./test.sh`.
+`experiments/speech/check_catalog.py` (sizes and checksums, needs the internet),
+`tests/site/models.py` (the website's list) and `./test.sh`.
 
 ## Working on it
 
 - `./run.sh` starts it, `./test.sh` runs every check. Run it before every commit to
   `main`; new behaviour comes with a test that fails without it.
 - One subject per commit; the message says why. `main` always works.
+- What loads a model runs under `flock /tmp/vocalink-heavy.lock`; what does not may
+  run side by side. Timing checks run alone, at the end of `test.sh`.
 - Several agents at once: one git worktree each, files owned by one of them, the
   contract in `docs/architecture.md` agreed first.
 - Release: raise the version in `Cargo.toml`, push a tag `vX.Y.Z`; GitHub builds the
@@ -173,6 +178,10 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - ggml's Metal backend can crash at exit; workers free the model, then `_exit`.
 - macOS menus take ⌘Z before the page sees it: undo is wired in `window.rs`.
 - Cookies are shared between ports of localhost; ours has the port in its name.
+- The app's window has no `confirm()`, `prompt()` or `alert()`: use `app.ask`.
+- A Mac does not report the release of a key pressed together with ⌘.
+- The speech engine is built for the processor of the build machine by default. For
+  packages `linux/package.sh` switches that off; else it crashes elsewhere.
 - Cargo keeps test programs with old absolute paths when the folder is moved: touch
   the test files.
 

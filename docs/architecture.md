@@ -42,12 +42,14 @@ also needs the header `x-vocalink: 1`. Errors are
 | `GET /api/docs/{id}` | the document |
 | `PUT /api/docs/{id}` document | `{rev}`; 409 `conflict` when based on an older revision |
 | `DELETE /api/docs/{id}` | `{}`; moves it to the trash |
+| `POST /api/docs/{id}/untrash` | the document, back from the trash as it was |
 | `POST /api/docs/{id}/keep` | `{home}`; a draft becomes a library document |
 | `GET /api/docs/{id}/versions`, `POST /api/docs/{id}/versions/{v}` | timestamps, newest first; restore one |
 | `GET /api/formats` | `[{id, name, extensions, mode, available, reason}]` |
 | `POST /api/files/open` | shows the computer's dialog: `{docs, notes}`, `{cancelled: true}` or `{dialog: false}` when there is none |
 | `POST /api/files/upload?name=x.md` file | `{docs: [doc], notes}`; a draft, because the page cannot know the path |
 | `POST /api/docs/{id}/save` `{force?}` | `{home, notes}`; writes the document's file. `no_file` without one; `changed_on_disk` when another program changed it, unless `force` |
+| `POST /api/docs/{id}/reload` | `{doc, notes}`; takes over what another program wrote into the file, the text here becomes a version |
 | `POST /api/docs/{id}/save-as` `{format}` | shows the dialog: `{home, notes}`, `{cancelled: true}` or `{dialog: false}` |
 | `POST /api/docs/{id}/export?format=md` | `{path, notes}`; a new file in Downloads, the document keeps its home |
 
@@ -153,11 +155,12 @@ only through it, so each can be tested with a small fake.
 
 ```js
 app.editor                       // the Editor
-app.api(path, { method, json, body })   // -> parsed answer; throws Error with .code and .status (core/api.js)
+app.api(path, { method, json, body })   // -> parsed answer, an ArrayBuffer when it is not JSON; throws Error with .code and .status (core/api.js)
 app.prefs.get(key); app.prefs.set(key, value);   // kept in the browser
 app.settings                     // the last answer of GET /api/settings
 app.changeSettings(part)         // PATCH, then app.settings is new
 app.engines                      // the last answer of GET /api/engines for app.lang
+app.languages                    // the answer of GET /api/languages
 app.lang                         // language of the current document, "en" without one
 app.on(event, fn); app.emit(event, detail);   // "document" (another is shown), "documents", "settings", "engines", "dictation", "reading", "changed"
 
@@ -215,6 +218,9 @@ action({
   palette: true,                      // can run without arguments
   voice: { description: "...", parameters: { /* JSON schema */ } },  // optional: the assistant may use it
   when: (app) => true,                // optional: available now?
+  variants: [{ title, keys, args }],  // optional: more keys, each running it with arguments
+  confirm: (app, args) => "Close it?",   // optional: asked first when it comes from the voice; "" for no question
+  revert: (app, args) => () => {},    // optional: how the voice takes back what is no change of the text
   run: async (app, args) => "Removed 3 sentences",   // says what happened; throws a message for the user
 });
 ```

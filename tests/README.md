@@ -16,11 +16,18 @@ No test downloads anything or contacts the internet.
 
 | Where | What it covers |
 |---|---|
-| unit tests in `src/` | command rules, Word files, saving, judge and download handling |
-| `tests/api.rs` | the server's HTTP API against the real program |
-| `tests/ui/run.py` | the page in a browser; model, transcription and speech routes are faked |
-| `tests/e2e/run.py` | the real page and server, a fake microphone, a real speech model: quotes, new paragraph, comma, scratch that, Word round trip, deleting a model, the page's content policy |
+| unit tests in `src/` | spoken punctuation, every file format, saving, model choice, downloads, settings |
+| `tests/api.rs`, `files.rs`, `models.rs`, `cloud.rs` | the HTTP API of the real program; files on disk with a fake dialog; what other computers are offered; cloud services played by a local server |
+| `tests/assistant.rs` | the assistant's routes, and the real model when it is there |
+| `tests/ui/run.py` | the page in a browser with the real server; models and voice are faked |
+| `tests/ui/editor.py` | the editor alone; `editor.py speed` measures it and runs alone |
+| `tests/ui/voice.py` | every action by voice, dictation, reading, with the real editor and faked models. `--write-tools` rewrites `experiments/assistant/tools.json` from `ui/js/actions.js` |
+| `tests/e2e/run.py` | nothing faked but the microphone: dictation, a spoken instruction done and undone, a story sentence that only sounds like one, Word round trip, deleting a model, the content policy |
+| `tests/site/run.py` | the website: loads nothing from outside, works without JavaScript, suggests the same models as the program |
 | `tests/security.rs`, `tests/security/` | nothing can leave the computer (below) |
+
+Each browser suite takes names of tests and `i/n` for one of n parts. Tests that
+load a model share one lock, so they never run at the same time.
 
 ## Security tests
 
@@ -30,12 +37,12 @@ No test downloads anything or contacts the internet.
 | socket watcher (Linux) | the speech and command helpers are filtered; the program and its children were never seen holding a non-local internet socket during a full use | a socket that lived for less than a sampling pause (about a millisecond or more) |
 | only loopback (Linux) | everything still works with no network at all | that nothing tries: a failed attempt would be ignored |
 | strace (Linux) | every `connect`, `sendto`, `sendmsg` of the whole process tree stays local, also failed attempts | paths the full use does not take |
-| source checks | the one outside address is the model download, started only by the Download button's route; the page loads nothing external; no unreviewed dependency | what the libraries do inside (the three runtime tests look at that) |
+| source checks | connections are made in `src/net.rs` only, and only with a permit; the page loads nothing external; no unreviewed dependency | what the libraries do inside (the three runtime tests look at that) |
 | content policy (here and e2e) | the browser refuses a fetch and an image to outside | leaving by navigating the page somewhere else |
 
 The server itself is not cut off from the network (it has to download models);
-it is only watched. The command model part of the full use runs only when a
-model in `src/command_models.rs` is in the models folder.
+it is only watched. The assistant part of the full use runs only when an
+assistant of the catalog is in the models folder.
 
 On a Mac the watcher, loopback and strace tests do not exist; the Mac build
 checks the probes and the running program's sockets with `lsof`
