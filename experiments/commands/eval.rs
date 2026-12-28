@@ -4,9 +4,12 @@
 //!     data/eval replay experiments/commands/speech_outputs.tsv [JUDGE MODEL] > out.txt
 //!     python3 experiments/commands/score.py out.txt
 //!     data/eval judge cases.tsv [path/to/vocalink-judge MODEL.gguf]
+//!     data/eval text cases_fresh.tsv [path/to/vocalink-judge MODEL.gguf]
 //!
 //! `replay` prints what the rules (and the judge) make of real speech model output. `judge`
-//! scores the decisions on doubtful phrases; without a judge, the rules alone.
+//! scores the decisions on doubtful phrases; without a judge, the rules alone. `text` compares
+//! whole passages with the text wanted. The judge always answers the same question the same
+//! way, so a question that comes back is answered from memory.
 
 #[allow(dead_code)]
 #[path = "../../src/commands.rs"]
@@ -31,10 +34,34 @@ fn quote(s: &str) -> String {
     out
 }
 
+/// Answers of an earlier run, from the file EVAL_CACHE names. Use a new file for
+/// every judge build and model, and none for speed measurements.
+fn remembered() -> std::collections::HashMap<String, bool> {
+    let text = std::env::var("EVAL_CACHE")
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok());
+    let lines = text.iter().flat_map(|t| t.lines());
+    lines
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(answer, request)| (format!("{request}\n"), answer == "true"))
+        .collect()
+}
+
+fn remember(request: &str, answer: bool) {
+    let Ok(path) = std::env::var("EVAL_CACHE") else {
+        return;
+    };
+    let file = std::fs::File::options().create(true).append(true).open(path);
+    // One write per line, so that several runs can share the file.
+    file.and_then(|mut f| f.write_all(format!("{answer}\t{request}").as_bytes()))
+        .expect("cannot write EVAL_CACHE");
+}
+
 struct Judge {
     child: Child,
     answers: BufReader<std::process::ChildStdout>,
     loading: Duration,
+    known: std::collections::HashMap<String, bool>,
 }
 
 impl Judge {
@@ -54,6 +81,7 @@ impl Judge {
             child,
             answers,
             loading: start.elapsed(),
+            known: remembered(),
         }
     }
 
@@ -66,12 +94,18 @@ impl Judge {
             quote(d.after),
             quote(d.meaning)
         );
+        if let Some(&answer) = self.known.get(&request) {
+            return answer;
+        }
         let input = self.child.stdin.as_mut().unwrap();
         input.write_all(request.as_bytes()).unwrap();
         let mut line = String::new();
         self.answers.read_line(&mut line).unwrap();
         assert!(line.contains("\"command\""), "judge said: {line}");
-        line.contains("true")
+        let answer = line.contains("true");
+        remember(&request, answer);
+        self.known.insert(request, answer);
+        answer
     }
 
     /// Peak resident memory in MB (Linux).
@@ -86,7 +120,7 @@ impl Judge {
     }
 }
 
-fn replay(file: &str, mut judge: Option<Judge>) {
+fn replay(file: &str, judge: &mut Option<Judge>) {
     let text = std::fs::read_to_string(file).unwrap();
     let mut seen = std::collections::BTreeMap::new();
     for line in text.lines().skip(1) {
@@ -114,8 +148,32 @@ fn replay(file: &str, mut judge: Option<Judge>) {
     }
 }
 
+/// Cases: story or dictated, lang, the passage, the text wanted.
+fn text(file: &str, judge: &mut Option<Judge>) {
+    let cases = std::fs::read_to_string(file).unwrap();
+    let mut by: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
+    for line in cases.lines().filter(|l| !l.starts_with('#')) {
+        let f: Vec<&str> = line.split('\t').collect();
+        let ask = &mut |d: &commands::Doubt| judge.as_mut().map(|j| j.ask(d));
+        let out = match commands::apply(f[2], f[1], false, ask) {
+            commands::Outcome::Text(t) => t.replace('\n', "⏎").replace('\u{2029}', "¶"),
+            commands::Outcome::Undo => "<undo>".into(),
+        };
+        let ok = out == f[3];
+        let e = by.entry(format!("{} {}", f[0], f[1])).or_default();
+        e.0 += u32::from(ok);
+        e.1 += 1;
+        if !ok {
+            println!("  wrong: {} {}  =>  {out}", f[0], f[2]);
+        }
+    }
+    for (group, (ok, n)) in by {
+        println!("{group}: {ok}/{n}");
+    }
+}
+
 /// Cases: lang, the passage with the phrase in [brackets], yes or no.
-fn judge(file: &str, mut judge: Option<Judge>) {
+fn judge(file: &str, judge: &mut Option<Judge>) {
     let text = std::fs::read_to_string(file).unwrap();
     let (mut right, mut total, mut asked) = (0, 0, 0);
     let mut by: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
@@ -132,7 +190,8 @@ fn judge(file: &str, mut judge: Option<Judge>) {
         let passage = marked.replace(['[', ']'], "");
         let mut decision = None;
         let out = commands::apply(&passage, lang, false, &mut |d| {
-            let target = d.before == passage[..open].trim_end() && d.phrase == phrase;
+            // `phrase` is a piece of the passage itself.
+            let target = d.phrase.as_ptr() as usize == passage.as_ptr() as usize + open;
             // Only the marked phrase is scored; others keep the rules' default.
             if !target {
                 return None;
@@ -183,30 +242,34 @@ fn judge(file: &str, mut judge: Option<Judge>) {
     for (group, (ok, n)) in by {
         println!("  {group}: {ok}/{n}");
     }
-    if let Some(mut j) = judge {
+    if let Some(j) = judge {
         println!(
             "asked {asked}, {:.2} s per question, load {:.1} s, peak memory {} MB",
             time.as_secs_f64() / f64::from(asked.max(1)),
             j.loading.as_secs_f64(),
             j.peak_mb()
         );
-        drop(j.child.stdin.take());
-        let _ = j.child.wait();
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["replay", file] => replay(file, None),
-        ["replay", file, program, model] => replay(file, Some(Judge::start(program, model))),
-        ["judge", file] => judge(file, None),
-        ["judge", file, program, model] => judge(file, Some(Judge::start(program, model))),
-        _ => panic!("usage: eval replay FILE [JUDGE MODEL] | eval judge CASES [JUDGE MODEL]"),
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (what, files, mut asked) = match args.as_slice() {
+        [what, files] => (*what, *files, None),
+        [what, files, program, model] => (*what, *files, Some(Judge::start(program, model))),
+        _ => panic!("usage: eval replay|judge|text FILE[,FILE] [JUDGE MODEL]"),
+    };
+    for file in files.split(',') {
+        match what {
+            "replay" => replay(file, &mut asked),
+            "judge" => judge(file, &mut asked),
+            "text" => text(file, &mut asked),
+            _ => panic!("no such command: {what}"),
+        }
+    }
+    if let Some(mut j) = asked {
+        drop(j.child.stdin.take());
+        let _ = j.child.wait();
     }
 }

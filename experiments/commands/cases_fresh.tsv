@@ -1,0 +1,103 @@
+# Fresh check set: written before any tuning, never used to choose a rule or prompt.
+# Kind, language, passage as heard, text wanted (⏎ line break, ¶ paragraph break). Run with `eval text`.
+story	en	The incubation period lasted nine days.	The incubation period lasted nine days.
+story	en	She had never known such a peaceful period.	She had never known such a peaceful period.
+story	en	By then her period was two weeks late.	By then her period was two weeks late.
+story	en	Doctors call it the recovery period.	Doctors call it the recovery period.
+story	en	He slept through chemistry and most of third period.	He slept through chemistry and most of third period.
+story	en	It rained during the whole exam period, and nobody complained.	It rained during the whole exam period, and nobody complained.
+story	en	Nobody remembers that period now, not even my aunt.	Nobody remembers that period now, not even my aunt.
+story	en	My brother collects period furniture.	My brother collects period furniture.
+story	en	The teacher drew a comma on the blackboard and sighed.	The teacher drew a comma on the blackboard and sighed.
+story	en	Between the comma and the period she had hidden a whole marriage.	Between the comma and the period she had hidden a whole marriage.
+story	en	Her letters never contained a single comma.	Her letters never contained a single comma.
+story	en	He explained when to use a semicolon and when a comma will do.	He explained when to use a semicolon and when a comma will do.
+story	en	The scan showed a shadow on the colon.	The scan showed a shadow on the colon.
+story	en	My grandfather died of colon cancer the same spring.	My grandfather died of colon cancer the same spring.
+story	en	We had to dash through the rain to the station.	We had to dash through the rain to the station.
+story	en	Add a dash of vinegar, then stir.	Add a dash of vinegar, then stir.
+story	en	The runners dash past our window every Sunday.	The runners dash past our window every Sunday.
+story	en	Waves dash against the rocks below the house.	Waves dash against the rocks below the house.
+story	en	Is there a hyphen in your last name?	Is there a hyphen in your last name?
+story	en	My editor says an ellipsis is a coward's full stop.	My editor says an ellipsis is a coward's full stop.
+story	en	The bus came to a full stop outside the bakery.	The bus came to a full stop outside the bakery.
+story	en	Life came to a full stop.	Life came to a full stop.
+story	en	She answered with a quote from Rilke.	She answered with a quote from Rilke.
+story	en	Don't quote me on that, please.	Don't quote me on that, please.
+story	en	He would quote his mother whenever he was losing.	He would quote his mother whenever he was losing.
+story	en	The plumber promised me a quote by Friday.	The plumber promised me a quote by Friday.
+story	en	The company opened a new line between Leeds and York.	The company opened a new line between Leeds and York.
+story	en	Marta invented a new line of perfumes.	Marta invented a new line of perfumes.
+story	en	She was always learning new line dances.	She was always learning new line dances.
+story	en	He began a new paragraph and then tore up the page.	He began a new paragraph and then tore up the page.
+story	en	There was a question mark painted on the garage door.	There was a question mark painted on the garage door.
+story	en	Every exclamation mark in his letter felt like a slap.	Every exclamation mark in his letter felt like a slap.
+story	en	The whole plan was one enormous question mark.	The whole plan was one enormous question mark.
+story	en	We had to close brackets on the shelf with a hammer.	We had to close brackets on the shelf with a hammer.
+story	en	In that period the comma was still called a virgule.	In that period the comma was still called a virgule.
+story	en	The period after the war was quiet, and then came the trial period.	The period after the war was quiet, and then came the trial period.
+story	en	Period costumes hung in the hall, and a dash of rouge lay on the table.	Period costumes hung in the hall, and a dash of rouge lay on the table.
+story	en	Our teacher made us say every comma and every period aloud.	Our teacher made us say every comma and every period aloud.
+story	en	It was a dry period. The river shrank to a thread.	It was a dry period. The river shrank to a thread.
+story	en	The end of the colonial period came quickly.	The end of the colonial period came quickly.
+story	tr	Bu nokta haritada görünmüyordu.	Bu nokta haritada görünmüyordu.
+story	tr	Otobüs son nokta diye bağırdı.	Otobüs son nokta diye bağırdı.
+story	tr	Hayatımın dönüm nokta sayısı çoktur.	Hayatımın dönüm nokta sayısı çoktur.
+story	tr	Tartışma en kritik nokta üzerinde kilitlendi.	Tartışma en kritik nokta üzerinde kilitlendi.
+story	tr	Öğretmen tahtaya kocaman bir virgül çizdi.	Öğretmen tahtaya kocaman bir virgül çizdi.
+story	tr	Bir virgül yüzünden bütün gece kavga ettik.	Bir virgül yüzünden bütün gece kavga ettik.
+story	tr	Gökyüzünde iki nokta parlıyordu.	Gökyüzünde iki nokta parlıyordu.
+story	tr	Yüzünde üç nokta gibi benler vardı.	Yüzünde üç nokta gibi benler vardı.
+story	tr	Aklımda büyük bir soru işareti kaldı.	Aklımda büyük bir soru işareti kaldı.
+story	tr	Deftere yeni satır başı yapmadan yazmış.	Deftere yeni satır başı yapmadan yazmış.
+story	tr	Ustam her yeni satır için ayrı kalem kullanırdı.	Ustam her yeni satır için ayrı kalem kullanırdı.
+story	tr	Yeni paragraf hep sayfanın ortasında başlardı.	Yeni paragraf hep sayfanın ortasında başlardı.
+story	tr	Kapının üstünde kırmızı bir ünlem işareti vardı.	Kapının üstünde kırmızı bir ünlem işareti vardı.
+story	tr	O nokta benim için çok önemliydi, anlamadılar.	O nokta benim için çok önemliydi, anlamadılar.
+story	tr	Virgül ile nokta arasındaki farkı ona ben öğrettim.	Virgül ile nokta arasındaki farkı ona ben öğrettim.
+story	tr	Kısa çizgi roman okumayı severdi.	Kısa çizgi roman okumayı severdi.
+dictated	en	The garden was silent period new line nobody had watered it period.	The garden was silent.⏎Nobody had watered it.
+dictated	en	My father never wrote back period new paragraph the winter passed slowly period.	My father never wrote back.¶The winter passed slowly.
+dictated	en	She closed the window comma turned off the lamp comma and waited period.	She closed the window, turned off the lamp, and waited.
+dictated	en	He wanted only one thing colon forgiveness period.	He wanted only one thing: forgiveness.
+dictated	en	I tried to call you dash you never answered period.	I tried to call you—you never answered.
+dictated	en	The dog barked semicolon the baby woke up period.	The dog barked; the baby woke up.
+dictated	en	Do you still love him question mark.	Do you still love him?
+dictated	en	Why did you come question mark she did not answer period.	Why did you come? She did not answer.
+dictated	en	Run exclamation mark new line she did not run period.	Run!⏎She did not run.
+dictated	en	We buried him in April period.	We buried him in April.
+dictated	en	Nobody spoke during dinner period	Nobody spoke during dinner.
+dictated	en	The train was late period my mother was furious period.	The train was late. My mother was furious.
+dictated	en	Two days later comma the phone rang period.	Two days later, the phone rang.
+dictated	en	If I had known comma I would have stayed comma but nobody told me period.	If I had known, I would have stayed, but nobody told me.
+dictated	en	I was so tired ellipsis.	I was so tired…
+dictated	en	Maybe one day dot dot dot new paragraph she put the letter away period.	Maybe one day…¶She put the letter away.
+dictated	en	Begin quote where have you been question mark end quote she asked period.	“Where have you been?” she asked.
+dictated	en	Begin quote I am leaving comma end quote he said period.	“I am leaving,” he said.
+dictated	en	My sister open parenthesis the younger one close parenthesis never married period.	My sister (the younger one) never married.
+dictated	en	It was over full stop new line I went home full stop.	It was over.⏎I went home.
+dictated	en	She bought bread, milk comma and eggs period.	She bought bread, milk, and eggs.
+dictated	en	He looked at the sea period New paragraph The next morning he was gone period.	He looked at the sea.¶The next morning he was gone.
+dictated	en	The child laughed, period. New line. The old man did not, period.	The child laughed.⏎The old man did not.
+dictated	en	Then I saw it colon a small red door period.	Then I saw it: a small red door.
+dictated	en	It was his half hyphen brother period.	It was his half-brother.
+dictated	en	The kitchen smelled of smoke comma onions comma and fear period new line I opened the door period.	The kitchen smelled of smoke, onions, and fear.⏎I opened the door.
+dictated	en	It was a difficult period comma but we survived period.	It was a difficult period, but we survived.
+dictated	en	The Victorian period was cruel to women period new line my grandmother knew it period.	The Victorian period was cruel to women.⏎My grandmother knew it.
+dictated	en	He made a dash for the door comma but it was locked period.	He made a dash for the door, but it was locked.
+dictated	en	She asked for a quote comma then hung up period.	She asked for a quote, then hung up.
+dictated	en	They sold a new line of hats period new paragraph nobody bought them period.	They sold a new line of hats.¶Nobody bought them.
+dictated	tr	Kapıyı açtım nokta yeni satır kimse yoktu nokta.	Kapıyı açtım.⏎Kimse yoktu.
+dictated	tr	Babam geri dönmedi nokta yeni paragraf kış uzun sürdü nokta.	Babam geri dönmedi.¶Kış uzun sürdü.
+dictated	tr	Pencereyi kapattı virgül lambayı söndürdü virgül bekledi nokta.	Pencereyi kapattı, lambayı söndürdü, bekledi.
+dictated	tr	Tek bir şey istiyordu iki nokta huzur nokta.	Tek bir şey istiyordu: huzur.
+dictated	tr	Köpek havladı noktalı virgül bebek uyandı nokta.	Köpek havladı; bebek uyandı.
+dictated	tr	Neden geldin soru işareti cevap vermedi nokta.	Neden geldin? Cevap vermedi.
+dictated	tr	Sabah olunca virgül annem aradı nokta.	Sabah olunca, annem aradı.
+dictated	tr	Çok yorgundum üç nokta.	Çok yorgundum…
+dictated	tr	Tren geç kaldı nokta annem çok kızdı nokta.	Tren geç kaldı. Annem çok kızdı.
+dictated	tr	Kaç ünlem işareti yeni satır kaçmadı nokta.	Kaç!⏎Kaçmadı.
+dictated	tr	Tırnak aç neredeydin soru işareti tırnak kapat diye sordu nokta.	“Neredeydin?” diye sordu.
+dictated	tr	Onu nisanda gömdük nokta.	Onu nisanda gömdük.
+dictated	tr	Bu nokta çok önemliydi virgül ama kimse anlamadı nokta.	Bu nokta çok önemliydi, ama kimse anlamadı.
+dictated	tr	Eğer bilseydim virgül kalırdım nokta.	Eğer bilseydim, kalırdım.

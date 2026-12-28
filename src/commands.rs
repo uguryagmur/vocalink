@@ -10,7 +10,11 @@
 //! "nokta") needs a pause on both sides. Everything else is doubtful: the model
 //! is asked, and without one the words stay.
 
-/// A phrase that could be a command or part of the story.
+use std::borrow::Cow;
+
+/// A phrase that could be a command or part of the story. In `before` and
+/// `after` the other commands of the passage are already typed as marks: a
+/// sentence full of them reads as nonsense when they are left as words.
 pub struct Doubt<'a> {
     pub lang: &'a str,
     pub before: &'a str,
@@ -390,8 +394,18 @@ fn find(tokens: &[Token], tr: bool, quote_open: bool) -> Vec<Found> {
     found
 }
 
-/// Whether to apply the command at `found[n]` when no model can tell, and
-/// whether there is anything to ask a model at all.
+#[derive(Clone, Copy)]
+enum Verdict {
+    Command,
+    Story,
+    /// For the model to tell; without one the words stay. `likely`: nothing
+    /// before or after the phrase makes it look like prose.
+    Doubt {
+        likely: bool,
+    },
+}
+
+/// What the rules make of the phrase at `found[n]`.
 fn verdict(
     tokens: &[Token],
     found: &[Found],
@@ -399,13 +413,13 @@ fn verdict(
     n: usize,
     tr: bool,
     quote_open: bool,
-) -> (bool, bool) {
+) -> Verdict {
     let f = &found[n];
     let (first, next) = (f.at, f.at + f.len);
     // "well-hyphen-known": the speech model already heard a compound.
     let compound = f.kind == Kind::Hyphen && tokens[first].hyphenated;
     if compound || f.len == tokens.len() && !(f.ordinary && matches!(f.kind, Kind::Open { .. })) {
-        return (true, false);
+        return Verdict::Command;
     }
     // Whether the token at `j` belongs to a command that is applied.
     let command = |j: usize| {
@@ -453,7 +467,10 @@ fn verdict(
         let closed = found[n + 1..]
             .iter()
             .any(|c| c.kind == Kind::Close { single } && c.at > next);
-        return (closed && !prose, !closed || prose);
+        return match closed && !prose {
+            true => Verdict::Command,
+            false => Verdict::Doubt { likely: false },
+        };
     }
     // The second half of "a quote unquote expert" goes the way of the first.
     let lone_quote = n.checked_sub(1).is_some_and(|m| {
@@ -461,11 +478,14 @@ fn verdict(
         matches!(q.kind, Kind::Open { begin: false, .. }) && q.at + q.len == first && !applied[m]
     });
     if lone_quote && f.kind == CLOSE {
-        return (false, false);
+        return Verdict::Story;
     }
     if f.misheard {
         let at_end = next == tokens.len() || paused(&tokens[next - 1]);
-        return (at_end, !at_end);
+        return match at_end {
+            true => Verdict::Command,
+            false => Verdict::Doubt { likely: false },
+        };
     }
     // Where the speech model marked a pause. The start and the end of the
     // passage are pauses too.
@@ -494,6 +514,10 @@ fn verdict(
             .zip(applied)
             .any(|(c, &yes)| yes && open(c.kind))
     };
+    let after_mark = found[..n]
+        .iter()
+        .zip(applied)
+        .any(|(c, &yes)| yes && c.at + c.len == first && matches!(c.kind, Kind::Mark(_)));
     let evidence = match f.kind {
         // "begin quote" and "tırnak aç" are hardly ever part of a story.
         Kind::Open { single, .. } => {
@@ -517,12 +541,17 @@ fn verdict(
         }
         // "Newline characters broke the file": words that run on are prose. A
         // capital after it shows that the speech model began a new sentence.
-        Kind::Break(_) => pause_after || tokens[next].core.starts_with(char::is_uppercase),
+        // "period new line": nothing but a break follows a mark she just dictated.
+        Kind::Break(_) => {
+            pause_after || after_mark || tokens[next].core.starts_with(char::is_uppercase)
+        }
         Kind::Mark(_) | Kind::Dash | Kind::Hyphen if f.ordinary => pause_before && pause_after,
         Kind::Mark(_) | Kind::Dash | Kind::Hyphen => pause_after,
     };
-    let sure = evidence && !prose;
-    (sure, !sure)
+    match evidence && !prose {
+        true => Verdict::Command,
+        false => Verdict::Doubt { likely: !prose },
+    }
 }
 
 struct Writer {
@@ -721,43 +750,9 @@ fn curl(text: String) -> String {
         .collect()
 }
 
-/// `quote_open` says whether a quotation is still open before this passage.
-/// `judge` answers whether a doubtful phrase was meant as a command, or `None`
-/// when no model can tell.
-pub fn apply(
-    text: &str,
-    lang: &str,
-    quote_open: bool,
-    judge: &mut dyn FnMut(&Doubt<'_>) -> Option<bool>,
-) -> Outcome {
-    let tr = lang == "tr";
-    let tokens = tokens(text, tr);
-    let said: Vec<&str> = tokens.iter().map(|t| t.key.as_str()).collect();
-    let undo = if tr { UNDO_TR } else { UNDO_EN };
-    if undo.contains(&said.join(" ").as_str()) {
-        return Outcome::Undo;
-    }
-
-    let found = find(&tokens, tr, quote_open);
-    let mut applied = Vec::with_capacity(found.len());
-    for (n, f) in found.iter().enumerate() {
-        let (default, doubtful) = verdict(&tokens, &found, &applied, n, tr, quote_open);
-        let yes = if doubtful {
-            let (start, end) = (tokens[f.at].start, tokens[f.at + f.len - 1].end);
-            judge(&Doubt {
-                lang,
-                before: text[..start].trim_end(),
-                phrase: &text[start..end],
-                after: text[end..].trim_start(),
-                meaning: f.kind.meaning(),
-            })
-            .unwrap_or(default)
-        } else {
-            default
-        };
-        applied.push(yes);
-    }
-
+/// Writes `tokens` with the commands in `found` that are `applied` typed as
+/// marks. `first` is the place of `tokens[0]` in the passage.
+fn write(tokens: &[Token], first: usize, found: &[Found], applied: &[bool], tr: bool) -> String {
     let mut w = Writer {
         out: String::new(),
         pending: String::new(),
@@ -769,7 +764,7 @@ pub fn apply(
     };
     let mut commands = found
         .iter()
-        .zip(&applied)
+        .zip(applied)
         .filter_map(|(f, &yes)| yes.then_some(f))
         .peekable();
     let mut i = 0;
@@ -777,16 +772,16 @@ pub fn apply(
     // would double ours.
     let mut after_quote = false;
     while i < tokens.len() {
-        if let Some(f) = commands.next_if(|f| f.at == i) {
-            let (first, last) = (&tokens[i], &tokens[i + f.len - 1]);
+        if let Some(f) = commands.next_if(|f| f.at == first + i) {
+            let (head, last) = (&tokens[i], &tokens[i + f.len - 1]);
             let quote = matches!(f.kind, Kind::Open { .. } | Kind::Close { .. });
             let mut trail = last.trail.to_string();
             if quote {
                 w.pending.retain(|c| !DOUBLE_QUOTES.contains(&c));
                 trail.retain(|c| !DOUBLE_QUOTES.contains(&c));
             }
-            w.breaks(first.gap);
-            let lead = first.lead.trim_matches(DOUBLE_QUOTES);
+            w.breaks(head.gap);
+            let lead = head.lead.trim_matches(DOUBLE_QUOTES);
             if !lead.is_empty() {
                 w.flush();
                 w.space();
@@ -805,7 +800,7 @@ pub fn apply(
         }
         let trimmed;
         if commands.peek().is_some_and(|f| {
-            f.at == i + 1 && matches!(f.kind, Kind::Open { .. } | Kind::Close { .. })
+            f.at == first + i + 1 && matches!(f.kind, Kind::Open { .. } | Kind::Close { .. })
         }) {
             trimmed = trail.replace(DOUBLE_QUOTES, "");
             trail = &trimmed;
@@ -815,9 +810,72 @@ pub fn apply(
         i += 1;
     }
     w.flush();
+    w.out
+}
+
+/// `quote_open` says whether a quotation is still open before this passage.
+/// `judge` answers whether a doubtful phrase was meant as a command, or `None`
+/// when no model can tell.
+pub fn apply(
+    text: &str,
+    lang: &str,
+    quote_open: bool,
+    judge: &mut dyn FnMut(&Doubt<'_>) -> Option<bool>,
+) -> Outcome {
+    let tr = lang == "tr";
+    let tokens = tokens(text, tr);
+    let said: Vec<&str> = tokens.iter().map(|t| t.key.as_str()).collect();
+    let undo = if tr { UNDO_TR } else { UNDO_EN };
+    if undo.contains(&said.join(" ").as_str()) {
+        return Outcome::Undo;
+    }
+
+    let found = find(&tokens, tr, quote_open);
+    // A first guess for the commands that come after the one being asked about.
+    let mut likely = Vec::with_capacity(found.len());
+    for n in 0..found.len() {
+        likely.push(match verdict(&tokens, &found, &likely, n, tr, quote_open) {
+            Verdict::Command => true,
+            Verdict::Story => false,
+            Verdict::Doubt { likely } => likely,
+        });
+    }
+    let mut applied = Vec::with_capacity(found.len());
+    for (n, f) in found.iter().enumerate() {
+        applied.push(
+            match verdict(&tokens, &found, &applied, n, tr, quote_open) {
+                Verdict::Command => true,
+                Verdict::Story => false,
+                Verdict::Doubt { .. } => {
+                    let (start, end) = (tokens[f.at].start, tokens[f.at + f.len - 1].end);
+                    let next = f.at + f.len;
+                    let mut before = Cow::from(text[..start].trim_end());
+                    if applied.contains(&true) {
+                        before = write(&tokens[..f.at], 0, &found[..n], &applied, tr).into();
+                    }
+                    let mut after = Cow::from(text[end..].trim_start());
+                    if likely[n + 1..].contains(&true) {
+                        let rest =
+                            write(&tokens[next..], next, &found[n + 1..], &likely[n + 1..], tr);
+                        after = format!("{} {rest}", tokens[next - 1].trail).into();
+                    }
+                    judge(&Doubt {
+                        lang,
+                        before: before.trim_end_matches([' ', '\t']),
+                        phrase: &text[start..end],
+                        after: after.trim_start_matches([' ', '\t']),
+                        meaning: f.kind.meaning(),
+                    })
+                    .unwrap_or(false)
+                }
+            },
+        );
+    }
+
+    let mut out = write(&tokens, 0, &found, &applied, tr);
     let end = tokens.last().map_or(0, |t| t.end + t.trail.len());
-    w.out.extend(breaks(&text[end..]));
-    Outcome::Text(curl(w.out))
+    out.extend(breaks(&text[end..]));
+    Outcome::Text(curl(out))
 }
 
 #[cfg(test)]
@@ -1179,6 +1237,36 @@ mod tests {
         assert_eq!(yes, Outcome::Text("the letter.".into()));
         let no = apply("we went comma out", "en", false, &mut |_| Some(false));
         assert_eq!(no, Outcome::Text("we went comma out".into()));
+    }
+
+    #[test]
+    fn the_model_sees_the_other_commands_as_marks() {
+        let mut seen = Vec::new();
+        let said = "The Victorian period was over period new line he sat down period.";
+        let out = apply(said, "en", false, &mut |d| {
+            seen.push(format!("{}|{}|{}", d.before, d.phrase, d.after));
+            Some(d.before != "The Victorian")
+        });
+        assert_eq!(
+            out,
+            Outcome::Text("The Victorian period was over.\nHe sat down.".into())
+        );
+        // The line break right after a dictated mark is not asked about.
+        assert_eq!(
+            seen,
+            [
+                "The Victorian|period|was over.\nHe sat down.",
+                "The Victorian period was over|period|\nHe sat down.",
+                "The Victorian period was over.\nHe sat down|period|.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_mark_leaves_the_line_break_in_doubt() {
+        let said = "the grace period new line managers wanted";
+        let out = apply(said, "en", false, &mut |_| Some(false));
+        assert_eq!(out, Outcome::Text(said.into()));
     }
 
     #[test]

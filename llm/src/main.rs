@@ -29,10 +29,14 @@ use std::{
     num::NonZeroU32,
 };
 
-const CONTEXT: u32 = 1024;
+const CONTEXT: u32 = 2048;
 /// How much of the text around the phrase the model sees, in characters.
 const BEFORE: usize = 160;
 const AFTER: usize = 100;
+
+/// How far "yes" must be ahead of "no": a story word that vanishes is worse than
+/// a command left as words. Chosen on the tuning sets.
+const CLEARLY: f32 = 0.35;
 
 #[derive(Deserialize)]
 struct Question {
@@ -66,6 +70,22 @@ const EXAMPLES_EN: &[(&str, &str, &str)] = &[
         "yes",
     ),
     ("They sell a [[new line]] of hats.", "new line", "no"),
+    (
+        "He locked the door [[period]] / Anna began to cry.",
+        "period",
+        "yes",
+    ),
+    (
+        "She typed a [[semicolon]] and deleted it.",
+        "semicolon",
+        "no",
+    ),
+    (
+        "We waited all night, but nobody came [[period]]",
+        "period",
+        "yes",
+    ),
+    ("The message ended in a [[dash]].", "dash", "no"),
 ];
 const EXAMPLES_TR: &[(&str, &str, &str)] = &[
     ("Yemekten sonra [[virgül]] yola çıktık.", "comma", "yes"),
@@ -80,6 +100,18 @@ const EXAMPLES_TR: &[(&str, &str, &str)] = &[
         "yes",
     ),
     ("Firma [[yeni satır]] açacak.", "new line", "no"),
+    (
+        "Kapıyı kilitledi [[nokta]] / Ayşe ağlamaya başladı.",
+        "period",
+        "yes",
+    ),
+    ("[[Nokta]] çok küçüktü.", "period", "no"),
+    (
+        "Bütün gece bekledik, ama kimse gelmedi [[nokta]]",
+        "period",
+        "yes",
+    ),
+    ("Duvara [[üç nokta]] çizildi.", "ellipsis", "no"),
 ];
 
 /// The markers around one turn, by model family.
@@ -159,6 +191,11 @@ fn plain(text: &str) -> String {
     text.replace("<|", "< |").replace("|>", "| >")
 }
 
+/// Line and paragraph breaks as `mark` shows them.
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\u{2029}'], " / ")
+}
+
 /// The fixed start of every prompt in one language, read by the model once.
 fn opening(t: &Template, tr: bool) -> String {
     let examples = if tr { EXAMPLES_TR } else { EXAMPLES_EN };
@@ -180,7 +217,7 @@ fn question(t: &Template, q: &Question) -> String {
     let skip = q.before.chars().count().saturating_sub(BEFORE);
     let before: String = q.before.chars().skip(skip).collect();
     let after: String = q.after.chars().take(AFTER).collect();
-    let text = ask_text(&before, &q.phrase, &after, &q.meaning);
+    let text = ask_text(&one_line(&before), &q.phrase, &one_line(&after), &q.meaning);
     turn(&mut out, t.user, &plain(&text));
     out.push_str(t.answer);
     out
@@ -241,7 +278,7 @@ impl Judge<'_> {
                 .map(|t| logits[t.0 as usize])
                 .fold(f32::NEG_INFINITY, f32::max)
         };
-        Ok(best(&self.yes) > best(&self.no))
+        Ok(best(&self.yes) > best(&self.no) + CLEARLY)
     }
 }
 

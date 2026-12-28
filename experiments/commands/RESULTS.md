@@ -94,15 +94,60 @@ removed (less is better), before -> after:
 The case files mostly write commands with no punctuation around them, so the
 rules alone now leave nearly all of those as words. Speed and memory are as above.
 
+## After showing the model the other commands as marks
+
+Three changes brought the recall back; the numbers of the section above are
+"before".
+
+1. **Context** (`src/commands.rs`). The model used to see the other commands of
+   the passage as raw words, and a sentence full of them reads as nonsense. Now
+   earlier decisions, and later commands that do not look like prose, are already
+   typed as marks in the text around the phrase.
+2. **A break after a mark** (`src/commands.rs`). "new line" or "new paragraph"
+   right after a mark that was accepted is applied without a question.
+3. **Prompt** (`llm/src/main.rs`). Four more examples per language (a full stop
+   before a line break, a long sentence ending in a full stop, two nouns), and
+   "yes" must beat "no" by 0.35, because a lost story word is worse than a
+   command left as words. The prompt grew, so the context is 2048 tokens.
+
+The prompt and the margin were chosen on `cases_tune.tsv` and
+`cases_tune_text.tsv` (35 whole passages). `cases_fresh.tsv` (45 dictated, 56
+story passages) was written before any change and not used to choose anything,
+but its "before" errors had been seen. A passage counts only if the whole text is
+exactly as wanted. One further prompt sentence was tried and dropped: 43/46 on
+the tuning set instead of 45/46.
+
+| Before -> after | rules alone | with 2B | with 4B |
+|---|---|---|---|
+| **Fresh: dictated passages right, 45** | 2 -> 2 | 7 (before not measured) | **15 -> 40** |
+| **Fresh: story passages untouched, 56** | 56 -> 56 | 56 (before not measured) | **50 -> 56** |
+| Real speech output: commands, 647 | 370 -> 370 | 371 -> 383 | **394 -> 441** |
+| ... heard right, 414 | 325 -> 325 | 326 -> 338 | 345 -> 392 |
+| Real speech output: prose, 167 | 126 -> 126 | 126 -> 126 | 126 -> 126 |
+| Tune: commands applied, 21 | 3 -> 3 | 12 -> 13 | 21 -> 20 |
+| Held-out: commands applied, 37 | 5 -> 5 | 23 -> 22 | 36 -> 35 |
+| Tune: story words removed, 25 | 0 -> 0 | 1 -> 1 | 2 -> 0 |
+| Held-out: story words removed, 46 | 0 -> 0 | 0 -> 0 | 2 -> 2 |
+| Review: story words removed, 16 | 0 -> 0 | 0 -> 0 | 1 -> 0 |
+
+Speed on a busy computer, 4 threads: 4B 1.14-1.19 s per question (about the same
+before the change), 2B 0.44-0.48 s. Peak memory: 4B 4.3 GB, 2B 2.0 GB. Starting
+takes longer (4B 28 s, before 19-20 s) because the fixed prompt is longer. A
+sentence with several commands needs several questions.
+
 ## What still fails
 
 - Without a model, a command with no pause around it stays a word: "we went
-  outside period", "Yağmur durunca virgül dışarı çıktık nokta", "the night was
-  long new paragraph the morning came".
-- With the 4B (the default), real speech output still loses commands that read
-  like prose ("the letter period", "came early period", "summer period new
-  paragraph") and Turkish mid-sentence "virgül" or "iki nokta".
-- The 4B turns "The store will open parentheses." into a bracket.
+  outside period", "Yağmur durunca virgül dışarı çıktık nokta". The 2B also
+  leaves most of these as words.
+- With the 4B, some dictated sentences still keep their command words: "There was
+  only one thing left colon the letter period", "Bekledi noktalı virgül o gelmedi
+  nokta", a sentence that has a story "period" and dictated ones, and "hyphen"
+  between two words. One refused command makes the next ones harder.
+- The 4B still turns two Turkish story phrases of the held-out set into marks:
+  "İki şehir arasında iki nokta işaretledim", "Raporda üç nokta dikkatimi çekti".
+- About a third of the real speech commands were misheard by the speech model;
+  most of the remaining errors are there.
 - A story sentence that stands as its own utterance, "No. Period.", reads as a
   command.
 - "open quotes" and "close quotes" both in one passage of story count as a pair.
@@ -114,3 +159,7 @@ rules alone now leave nearly all of those as words. Speed and memory are as abov
     data/eval judge experiments/commands/cases_review.tsv target/release/vocalink-judge MODEL.gguf
     data/eval replay experiments/commands/speech_outputs.tsv target/release/vocalink-judge MODEL.gguf > out.txt
     python3 experiments/commands/score.py out.txt
+    data/eval text experiments/commands/cases_fresh.tsv target/release/vocalink-judge MODEL.gguf
+
+Several files, separated by commas, share one start of the model. `EVAL_CACHE=FILE`
+keeps the answers for the next run; use a new file for each judge build and model.
