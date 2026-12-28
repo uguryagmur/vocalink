@@ -115,7 +115,12 @@ pub fn allow_read(path: &Path) -> Result<()> {
     };
     let name = wide(&path);
     let sid = container()?;
-    let cannot = |code: u32| anyhow!("cannot open {} to the helper ({code})", path.display());
+    let cannot = |step: &str, code: u32| {
+        anyhow!(
+            "cannot open {} to the helper ({step} {code})",
+            path.display()
+        )
+    };
     let (mut old, mut new): (*mut ACL, *mut ACL) = (null_mut(), null_mut());
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: `name` ends in zero; the system allocates `descriptor` (which
@@ -131,7 +136,7 @@ pub fn allow_read(path: &Path) -> Result<()> {
             null_mut(),
             &mut descriptor,
         );
-        ensure!(code == 0, cannot(code));
+        ensure!(code == 0, cannot("read", code));
         let mut access: EXPLICIT_ACCESS_W = std::mem::zeroed();
         access.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
         access.grfAccessMode = GRANT_ACCESS;
@@ -153,7 +158,7 @@ pub fn allow_read(path: &Path) -> Result<()> {
             LocalFree(new.cast());
         }
         LocalFree(descriptor);
-        ensure!(code == 0, cannot(code));
+        ensure!(code == 0, cannot("write", code));
     }
     Ok(())
 }

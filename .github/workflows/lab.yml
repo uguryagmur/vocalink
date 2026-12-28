@@ -1,0 +1,27 @@
+name: Lab
+on:
+  push:
+    branches: [wp/r2-apps]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the code
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Lab
+        run: |
+          cargo build -q --manifest-path windows/lab/Cargo.toml
+          lab=windows/lab/target/debug/lab.exe
+          state() { powershell -c 'Get-NetFirewallProfile | % { "$($_.Name)=$($_.Enabled)" }; (Get-Service mpssvc, BFE | % { "$($_.Name) $($_.Status)" }); whoami /groups | Select-String "Mandatory"'; }
+          echo "=== as the runner comes"; state; $lab outside; $lab
+          powershell -c "Set-NetFirewallProfile -All -Enabled True"
+          echo "=== firewall on"; state; $lab
