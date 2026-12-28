@@ -27,7 +27,7 @@ fn a_small_computer_is_offered_small_models() {
             assert!(model["memory"].as_u64().unwrap() <= budget, "{model}");
         }
     }
-    assert!(!ids(&engines["assistant"]).contains(&"qwen3.5-9b"));
+    assert!(!ids(&engines["assistant"]).contains(&"gemma-4-26b-a4b"));
     assert!(engines["hidden"].as_u64().unwrap() > 0);
 }
 

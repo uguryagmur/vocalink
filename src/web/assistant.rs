@@ -177,9 +177,16 @@ fn parts_of(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
             Ok(prompts::cloud_parts(&reply, utterance, heard.sure))
         }
     });
+    let answer = answer.and_then(|parts| {
+        let (parts, dropped) = prompts::check_parts(&parts, &heard.tools, heard.sure);
+        ensure!(
+            prompts::covers(&parts, utterance),
+            "it lost some of the words"
+        );
+        Ok((parts, dropped))
+    });
     match answer {
-        Ok(parts) => {
-            let (parts, dropped) = prompts::check_parts(&parts, &heard.tools, heard.sure);
+        Ok((parts, dropped)) => {
             let warning =
                 dropped.then(|| "the assistant asked for something that cannot be done".into());
             Ok((parts, warning))

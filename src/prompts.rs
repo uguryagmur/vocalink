@@ -145,7 +145,8 @@ const EXAMPLES: &[Example] = &[
 /// The second question about a sentence that the first took for an instruction:
 /// without the tools the model sees the story in it better, and both together
 /// are right far more often than either (experiments/assistant/RESULTS.md).
-pub const SECOND: &str = "An author dictates a book to a writing app. Nearly everything said is a line of \
+pub const SECOND: &str =
+    "An author dictates a book to a writing app. Nearly everything said is a line of \
 the book. Sometimes the author stops dictating and speaks to the app, to change \
 the text or the document. You see one thing that was said. Answer app if the \
 author speaks to the app. Answer book if it is a line of the book: somebody in the \
@@ -352,9 +353,9 @@ pub fn sentences(heard: &str) -> Vec<&str> {
             ended = true;
         } else if ended && !matches!(c, '"' | '”' | '’' | '»' | '“' | '」' | '』' | ')') {
             let before = &heard[start..at];
-            let wide = before.trim_end().ends_with(|c| {
-                WIDE.contains(&c) || matches!(c, '」' | '』')
-            });
+            let wide = before
+                .trim_end()
+                .ends_with(|c| WIDE.contains(&c) || matches!(c, '」' | '』'));
             if c.is_whitespace() {
                 continue;
             }
@@ -369,6 +370,19 @@ pub fn sentences(heard: &str) -> Vec<&str> {
     found.push(heard[start..].trim());
     found.retain(|s| !s.is_empty());
     found
+}
+
+/// Neighbouring sentences as one text again. Chinese and Japanese have no space
+/// between them, and none must get into the user's text.
+pub fn joined(sentences: &[&str]) -> String {
+    let mut out = String::new();
+    for sentence in sentences {
+        if !out.is_empty() && !out.ends_with(['。', '！', '？', '．', '」', '』']) {
+            out.push(' ');
+        }
+        out.push_str(sentence);
+    }
+    out
 }
 
 fn cut_start(text: &str, keep: usize) -> String {
@@ -417,10 +431,11 @@ pub fn decide_user(lang: &str, parts: &[&str], context: &Value) -> String {
 pub fn cloud_system(tools: &Value) -> String {
     let mut out = decide_system(tools);
     out.push_str(
-        "\nAnswer with one object. Its field \"parts\" covers all sentences in order: \
-\"last\" is the number of the last sentence of the part, \"for\" is text, app, or maybe \
-when you are not sure that the user talks to the app, and \"calls\" are the calls of a \
-part that is not text.\n\nExamples:\n",
+        "\nAsk two questions about each sentence: does it ask for one of these calls, and does \
+the author say it to the app, or is it a line of the book? Answer with one object. Its \
+field \"parts\" covers all sentences in order: \"end\" is the number of the last sentence \
+of the part; \"for\" is app when both questions say so, maybe when they disagree or you \
+are not sure, else text; \"run\" are the calls of a part that is not text.\n\nExamples:\n",
     );
     for (lang, parts) in shown(tools) {
         let words: Vec<&str> = parts.iter().map(|(words, _)| *words).collect();
@@ -431,7 +446,7 @@ part that is not text.\n\nExamples:\n",
                 last += sentences(words).len();
                 let kind = if *calls == NONE { "text" } else { "app" };
                 let calls: Value = serde_json::from_str(calls).unwrap_or_else(|_| json!([]));
-                json!({ "last": last, "for": kind, "calls": calls })
+                json!({ "end": last, "for": kind, "run": calls })
             })
             .collect();
         let words = words.join(" ");
@@ -448,7 +463,7 @@ pub fn cloud_parts(reply: &Value, utterance: &str, sure: bool) -> Value {
     if sure {
         let calls: Vec<Value> = list(&reply["parts"])
             .iter()
-            .flat_map(|part| list(&part["calls"]).to_vec())
+            .flat_map(|part| list(&part["run"]).to_vec())
             .collect();
         return json!([{ "heard": utterance, "calls": calls }]);
     }
@@ -456,20 +471,20 @@ pub fn cloud_parts(reply: &Value, utterance: &str, sure: bool) -> Value {
     let mut from = 0;
     let mut parts = Vec::new();
     for part in list(&reply["parts"]) {
-        let last = part["last"].as_u64().unwrap_or(0) as usize;
+        let last = part["end"].as_u64().unwrap_or(0) as usize;
         if last <= from || last > sentences.len() {
             continue;
         }
-        let words = sentences[from..last].join(" ");
+        let words = joined(&sentences[from..last]);
         parts.push(match part["for"].as_str() {
-            Some("app") => json!({ "heard": words, "calls": part["calls"] }),
-            Some("maybe") => json!({ "text": words, "maybe": part["calls"] }),
+            Some("app") => json!({ "heard": words, "calls": part["run"] }),
+            Some("maybe") => json!({ "text": words, "maybe": part["run"] }),
             _ => json!({ "text": words }),
         });
         from = last;
     }
     if from < sentences.len() {
-        parts.push(json!({ "text": sentences[from..].join(" ") }));
+        parts.push(json!({ "text": joined(&sentences[from..]) }));
     }
     Value::Array(parts)
 }
@@ -503,12 +518,23 @@ pub fn check_parts(parts: &Value, tools: &Value, sure: bool) -> (Vec<Value>, boo
             .last_mut()
             .filter(|p| p["text"].is_string() && p["maybe"].is_null())
         {
-            before["text"] = json!(format!("{} {words}", before["text"].as_str().unwrap_or("")));
+            before["text"] = json!(joined(&[before["text"].as_str().unwrap_or(""), words]));
         } else {
             out.push(json!({ "text": words }));
         }
     }
     (out, dropped)
+}
+
+/// Whether `parts` are what was heard, all of it and nothing else, apart from
+/// spaces.
+pub fn covers(parts: &[Value], heard: &str) -> bool {
+    let words: String = parts
+        .iter()
+        .filter_map(|p| p["heard"].as_str().or(p["text"].as_str()))
+        .collect();
+    let plain = |s: &str| s.split_whitespace().collect::<String>();
+    plain(&words) == plain(heard)
 }
 
 fn calls_shape(tools: &Value) -> Value {
@@ -566,18 +592,20 @@ pub fn calls_schema(tools: &Value) -> String {
     write_schema(&calls_shape(tools))
 }
 
-/// What a service answers with, see [`cloud_system`].
+/// What a service answers with, see [`cloud_system`]. Services write the fields
+/// in this order, which serde_json makes alphabetical: the names are chosen so that
+/// the decision comes before the calls.
 pub fn reply_schema(tools: &Value) -> Value {
     json!({
         "type": "object",
         "properties": { "parts": { "type": "array", "items": {
             "type": "object",
             "properties": {
-                "last": { "type": "integer" },
+                "end": { "type": "integer" },
                 "for": { "enum": ["text", "maybe", "app"] },
-                "calls": calls_shape(tools),
+                "run": calls_shape(tools),
             },
-            "required": ["last", "for", "calls"],
+            "required": ["end", "for", "run"],
             "additionalProperties": false,
         } } },
         "required": ["parts"],
@@ -723,7 +751,9 @@ mod tests {
             .into_iter()
             .find(|(question, _)| question.contains("boat"))
             .unwrap();
-        assert!(several.0.contains("\n1 \"The boat was gone.\"\n2 \"Shorten"));
+        assert!(several
+            .0
+            .contains("\n1 \"The boat was gone.\"\n2 \"Shorten"));
         assert!(several.1.starts_with("1\n[]\n2\n[{\"tool\":\"rewrite\""));
     }
 
@@ -782,9 +812,18 @@ mod tests {
                 "Stop! he cried. Then “Go.” Done",
                 vec!["Stop! he cried.", "Then “Go.”", "Done"],
             ),
-            ("delete. the last. sentence.", vec!["delete. the last. sentence."]),
-            ("Version 3.5 is out… Save?", vec!["Version 3.5 is out…", "Save?"]),
-            ("他关上了门。删除最后一句。", vec!["他关上了门。", "删除最后一句。"]),
+            (
+                "delete. the last. sentence.",
+                vec!["delete. the last. sentence."],
+            ),
+            (
+                "Version 3.5 is out… Save?",
+                vec!["Version 3.5 is out…", "Save?"],
+            ),
+            (
+                "他关上了门。删除最后一句。",
+                vec!["他关上了门。", "删除最后一句。"],
+            ),
             ("「行け。」彼は言った。", vec!["「行け。」", "彼は言った。"]),
             ("वह गया। इसे हटाओ।", vec!["वह गया।", "इसे हटाओ।"]),
             ("¿Quién? ¡Vete!", vec!["¿Quién?", "¡Vete!"]),
@@ -804,8 +843,8 @@ mod tests {
         let parts = json!([
             { "text": "A." },
             { "heard": "Do it.", "calls": [odd] },
-            { "heard": "Save.", "calls": [save], "lead": 3.0 },
-            { "text": "Save me.", "maybe": [save], "lead": 0.5 },
+            { "heard": "Save.", "calls": [save], "score": 3.0 },
+            { "text": "Save me.", "maybe": [save], "score": 0.5 },
             { "text": "B.", "maybe": [] },
         ]);
         let (kept, dropped) = check_parts(&parts, &tools(), false);
@@ -827,13 +866,27 @@ mod tests {
     }
 
     #[test]
+    fn sentences_are_joined_as_they_were_said() {
+        for heard in [
+            "He left. Save.",
+            "天は暗かった。雨が降った。",
+            "「行け。」彼は言った。",
+        ] {
+            assert_eq!(joined(&sentences(heard)), heard);
+        }
+        let parts = json!([{ "text": "暗かった。" }, { "heard": "消して。", "calls": [] }]);
+        let (kept, _) = check_parts(&parts, &tools(), false);
+        assert_eq!(kept, [json!({ "text": "暗かった。消して。" })]);
+    }
+
+    #[test]
     fn a_service_cannot_lose_a_sentence() {
         let save = json!({ "tool": "save", "args": {} });
         let reply = json!({ "parts": [
-            { "last": 1, "for": "text", "calls": [] },
-            { "last": 2, "for": "maybe", "calls": [save] },
-            { "last": 2, "for": "app", "calls": [save] },
-            { "last": 9, "for": "app", "calls": [save] },
+            { "end": 1, "for": "text", "run": [] },
+            { "end": 2, "for": "maybe", "run": [save] },
+            { "end": 2, "for": "app", "run": [save] },
+            { "end": 9, "for": "app", "run": [save] },
         ] });
         assert_eq!(
             cloud_parts(&reply, "One. Two. Three. Four.", false),
@@ -846,6 +899,9 @@ mod tests {
         let whole = cloud_parts(&json!({}), "One. Two.", false);
         assert_eq!(whole, json!([{ "text": "One. Two." }]));
         let system = cloud_system(&tools());
-        assert!(system.contains(r#"{"calls":[],"for":"text","last":1}"#), "{system}");
+        assert!(
+            system.contains(r#"{"end":1,"for":"text","run":[]}"#),
+            "{system}"
+        );
     }
 }

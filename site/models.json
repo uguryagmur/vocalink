@@ -332,59 +332,59 @@
    "bytes": 2185030624
   },
   {
-   "id": "qwen3.5-9b",
-   "name": "Qwen 3.5 9B",
+   "id": "gemma-4-e4b",
+   "name": "Gemma 4 E4B",
    "purpose": "assistant",
-   "memory": 9100000000,
+   "memory": 4100000000,
    "languages": null,
-   "note": "",
+   "note": "Reliable and quick: 89 % right in our test, and it never took the story for an instruction. About 2 seconds for an instruction, also without a graphics chip.",
    "needs_gpu": false,
-   "from_gb": 24,
-   "bytes": 5680522464
-  },
-  {
-   "id": "qwen4-35b-a3b",
-   "name": "Qwen4 35B (mixture of experts)",
-   "purpose": "assistant",
-   "memory": 26000000000,
-   "languages": null,
-   "note": "Not tried by us yet.",
-   "needs_gpu": true,
-   "from_gb": 48,
-   "bytes": 36239364384
+   "from_gb": 16,
+   "bytes": 4215695776
   },
   {
    "id": "gemma-4-26b-a4b",
    "name": "Gemma 4 26B (mixture of experts)",
    "purpose": "assistant",
-   "memory": 19900000000,
+   "memory": 18900000000,
    "languages": null,
-   "note": "",
+   "note": "Not better than Gemma 4 E4B at instructions in our first test, and slower. A larger model for rewriting text.",
    "needs_gpu": true,
    "from_gb": 32,
    "bytes": 14249047104
   },
   {
-   "id": "qwen3.5-4b",
-   "name": "Qwen 3.5 4B",
+   "id": "qwen4-35b-a3b",
+   "name": "Qwen4 35B (mixture of experts)",
    "purpose": "assistant",
-   "memory": 4800000000,
+   "memory": 26400000000,
    "languages": null,
-   "note": "",
-   "needs_gpu": false,
-   "from_gb": 16,
-   "bytes": 2740937888
+   "note": "The largest. We tried only a smaller version of it, because this one does not fit into our computer.",
+   "needs_gpu": true,
+   "from_gb": 48,
+   "bytes": 36616810784
   },
   {
-   "id": "qwen3.5-2b",
-   "name": "Qwen 3.5 2B (lighter)",
+   "id": "qwen3.5-9b",
+   "name": "Qwen 3.5 9B",
    "purpose": "assistant",
-   "memory": 2300000000,
+   "memory": 9100000000,
    "languages": null,
-   "note": "",
+   "note": "Very careful: it never took the story for an instruction in our first test. Two to three times slower than Gemma 4 E4B.",
+   "needs_gpu": false,
+   "from_gb": 24,
+   "bytes": 5680522464
+  },
+  {
+   "id": "gemma-4-e2b",
+   "name": "Gemma 4 E2B (light)",
+   "purpose": "assistant",
+   "memory": 2600000000,
+   "languages": null,
+   "note": "For computers with little memory: 79 % right in our test. It took the story for an instruction in 3 of 173 passages; Undo takes that back. About 1 second for an instruction.",
    "needs_gpu": false,
    "from_gb": 0,
-   "bytes": 1280835840
+   "bytes": 2620370976
   }
  ]
 }

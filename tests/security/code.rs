@@ -124,8 +124,7 @@ fn the_only_outside_addresses_are_reviewed_ones() {
         "https://api.anthropic.com/v1",
         "https://platform.claude.com/settings/keys",
     ];
-    let mut reviewed =
-        vec!["src/models/download.rs: https://{HOST}/{}/resolve/main/{}".to_string()];
+    let mut reviewed = vec!["src/models/mod.rs: https://{}/{}/resolve/{}/{}".to_string()];
     // An example in a question, and what is put before an address without it.
     reviewed.push("ui/js/actions/format.js: https://example.com,".into());
     reviewed.push("ui/js/editor/format.js: https://".into());

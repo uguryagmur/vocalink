@@ -120,9 +120,9 @@ fn script(answers: &[&str]) -> String {
 #[cfg(unix)]
 fn only_calls_that_fit_the_tools_reach_the_page() {
     let server = Server::start(&script(&[
-        r#"{"parts":[{"text":"He left."},{"heard":"Do it.","calls":[{"tool":"shell","args":{}}]},{"heard":"Save.","calls":[{"tool":"save","args":{}}],"lead":4}]}"#,
-        r#"{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}],"lead":4}]}"#,
-        r#"{"parts":[{"text":"Save me.","maybe":[{"tool":"save","args":{}}],"lead":1}]}"#,
+        r#"{"parts":[{"text":"He left."},{"heard":"Do it.","calls":[{"tool":"shell","args":{}}]},{"heard":"Save.","calls":[{"tool":"save","args":{}}],"score":4}]}"#,
+        r#"{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}],"score":4}]}"#,
+        r#"{"parts":[{"text":"Save me.","maybe":[{"tool":"save","args":{}}],"score":1}]}"#,
     ]));
     let save = json!([{ "tool": "save", "args": {} }]);
     let (status, reply) = server.heard("He left. Do it. Save.", MODEL);
@@ -149,6 +149,22 @@ fn only_calls_that_fit_the_tools_reach_the_page() {
     let (_, reply) = server.heard(&long, MODEL);
     assert_eq!(reply["parts"], json!([{ "text": long.trim() }]));
     assert_eq!(server.asked().lines().count(), 3);
+}
+
+#[test]
+#[cfg(unix)]
+fn an_answer_that_lost_words_is_not_used() {
+    let said = "He left. Save.";
+    for answer in [
+        r#"{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}]}]}"#,
+        r#"{"parts":[{"text":"He left. He left."},{"heard":"Save.","calls":[{"tool":"save","args":{}}]}]}"#,
+        r#"{"parts":[]}"#,
+    ] {
+        let server = Server::start(&script(&[answer]));
+        let (_, reply) = server.heard(said, MODEL);
+        assert_eq!(reply["parts"], json!([{ "text": said }]), "{answer}");
+        assert!(reply["warning"].is_string());
+    }
 }
 
 #[test]

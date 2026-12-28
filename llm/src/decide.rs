@@ -2,7 +2,10 @@
 //! calls they make. The scores of "no call" and "a call" say how sure the model
 //! is; a grammar made from the tools forces the calls into shape.
 
-use crate::{engine::Engine, prompts};
+use crate::{
+    engine::{Engine, CONTEXT},
+    prompts,
+};
 use anyhow::{anyhow, Result};
 use llama_cpp_2::{
     json_schema_to_grammar,
@@ -12,24 +15,50 @@ use llama_cpp_2::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// How far "a call follows" must be ahead of "the list is empty" for a sentence to be carried out, and
-/// to be offered: a story sentence that is carried out is the worst mistake.
+/// How far "a call follows" must be ahead of "the list is empty". A story
+/// sentence that is carried out is the worst mistake, one that is offered on a
+/// card costs a glance.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct Margins {
     /// Below this the first question alone settles that it is text.
     first: f32,
+    /// Above this, with both questions, it is offered.
     maybe: f32,
+    /// Above this it is carried out.
     sure: f32,
 }
 
-/// Models differ in how sure they are, so each kind has its own margins.
+const fn limits(first: f32, maybe: f32, sure: f32) -> Margins {
+    Margins { first, maybe, sure }
+}
+
+/// Models differ in how sure they are of themselves: architecture, up to how
+/// many billion parameters, margins. Chosen on the tuning cases, see
+/// experiments/assistant/RESULTS.md.
+const MARGINS: &[(&str, f64, Margins)] = &[
+    // Finds nearly all; doubtful stories get up to 1.9.
+    ("gemma4", 5.0, limits(-3.0, 0.0, 2.0)),
+    // Sure of itself: "Delete everything, she whispered." gets 4, instructions 5 and more.
+    ("gemma4", 9.0, limits(-3.0, 1.0, 4.5)),
+    // The same, with more room: stories up to 2.9, instructions from 7.5.
+    ("gemma4", 30.0, limits(-3.0, 1.0, 5.0)),
+    // Mixes both up between -0.5 and 0.5.
+    ("qwen35", 3.0, limits(-4.0, 0.5, 1.0)),
+    // Careful: hardly an instruction gets less than -1, but a story once got 0.6.
+    ("qwen35", 6.0, limits(-3.0, -1.0, 1.0)),
+    // More careful still: no story of the tuning cases got more than -1.4.
+    ("qwen35", 10.0, limits(-3.0, -1.0, 0.0)),
+];
+
+/// For a model nobody measured: it offers much and carries out little.
+const UNKNOWN: Margins = limits(-3.0, 0.0, 8.0);
+
 fn margins(architecture: &str, parameters: u64) -> Margins {
-    let _ = (architecture, parameters);
-    Margins {
-        first: -3.0,
-        maybe: 0.0,
-        sure: 1.0,
-    }
+    let billions = parameters as f64 / 1e9;
+    MARGINS
+        .iter()
+        .find(|(name, most, _)| *name == architecture && billions <= *most)
+        .map_or(UNKNOWN, |(.., margins)| *margins)
 }
 
 /// How much the second question counts beside the first.
@@ -52,7 +81,7 @@ pub struct Question {
     /// The user made clear that this is an instruction.
     #[serde(default)]
     sure: bool,
-    /// For measuring others than [`margins`].
+    /// For measuring with others than the table's.
     margins: Option<Margins>,
 }
 
@@ -140,6 +169,13 @@ impl Decide {
             places.push(tokens.len() - 1);
         }
         let start = engine.open(opening)?;
+        if start + tokens.len() > CONTEXT as usize && sentences.len() > 1 {
+            // A long passage is read in halves.
+            let (first, rest) = sentences.split_at(sentences.len() / 2);
+            let mut leads = self.leads(engine, opening, first, q)?;
+            leads.extend(self.leads(engine, opening, rest, q)?);
+            return Ok(leads);
+        }
         engine.read_at(&tokens, start, &places)?;
         Ok(places
             .iter()
@@ -209,43 +245,66 @@ impl Decide {
         }
         let limits = q.margins.unwrap_or(self.margins);
         let leads = self.leads(engine, &opening, &sentences, q)?;
-        let mut scores: Vec<f32> = Vec::new();
-        for (i, &lead) in leads.iter().enumerate() {
-            let follows = i > 0 && scores[i - 1] > limits.maybe && lead > CORRECTION;
-            scores.push(if lead < limits.first {
-                f32::NEG_INFINITY
-            } else if follows {
-                // "Delete the last sentence. No, the last two." is one wish.
-                let both = format!("{} {}", sentences[i - 1], sentences[i]);
-                lead + SECOND * self.second(engine, &both)?
-            } else {
-                lead + SECOND * self.second(engine, sentences[i])?
-            });
-        }
+        let scores = scores(&leads, limits, |from, to| {
+            self.second(engine, &sentences[from..=to].join(" "))
+        })?;
         let mut parts = Vec::new();
-        let mut from = 0;
-        while from < sentences.len() {
-            let is_call = |i: usize| scores[i] > limits.maybe;
-            let to = (from..sentences.len())
-                .take_while(|&i| is_call(i) == is_call(from))
-                .last()
-                .unwrap_or(from);
+        for (from, to, score) in runs(&scores, limits) {
+            let said = prompts::joined(&sentences[from..=to]);
+            let Some(score) = score else {
+                parts.push(json!({ "text": said }));
+                continue;
+            };
             let words = sentences[from..=to].join(" ");
-            let score = scores[from..=to].iter().copied().fold(f32::INFINITY, f32::min);
-            parts.push(if !is_call(from) {
-                json!({ "text": words })
+            let before = sentences[..from].join(" ");
+            let calls = self.calls(engine, &opening, &words, &before, q)?;
+            parts.push(if score > limits.sure {
+                json!({ "heard": said, "calls": calls, "score": score })
             } else {
-                let calls = self.calls(engine, &opening, &words, &sentences[..from].join(" "), q)?;
-                if score > limits.sure {
-                    json!({ "heard": words, "calls": calls, "score": score })
-                } else {
-                    json!({ "text": words, "maybe": calls, "score": score })
-                }
+                json!({ "text": said, "maybe": calls, "score": score })
             });
-            from = to + 1;
         }
         Ok(json!({ "parts": parts, "leads": leads, "scores": scores }))
     }
+}
+
+/// Both questions together, for each sentence. `second(from, to)` asks the second
+/// one about these sentences: at most once for each, and not at all for what the
+/// first took for text, so that plain dictation costs one reading.
+fn scores(
+    leads: &[f32],
+    limits: Margins,
+    mut second: impl FnMut(usize, usize) -> Result<f32>,
+) -> Result<Vec<f32>> {
+    let mut scores: Vec<f32> = Vec::with_capacity(leads.len());
+    for (i, &lead) in leads.iter().enumerate() {
+        // "Delete the last sentence. No, the last two." is one wish.
+        let follows = i > 0 && scores[i - 1] > limits.maybe && lead > CORRECTION;
+        scores.push(if lead < limits.first {
+            f32::NEG_INFINITY
+        } else {
+            lead + SECOND * second(if follows { i - 1 } else { i }, i)?
+        });
+    }
+    Ok(scores)
+}
+
+/// Neighbouring sentences of the same kind, as (first, last, score): no score for
+/// text, else the lowest, because what is carried out is all of them.
+fn runs(scores: &[f32], limits: Margins) -> Vec<(usize, usize, Option<f32>)> {
+    let mut runs: Vec<(usize, usize, Option<f32>)> = Vec::new();
+    for (i, &score) in scores.iter().enumerate() {
+        let score = (score > limits.maybe).then_some(score);
+        match (runs.last_mut(), score) {
+            (Some((_, to, None)), None) => *to = i,
+            (Some((_, to, Some(lowest))), Some(score)) => {
+                *to = i;
+                *lowest = lowest.min(score);
+            }
+            _ => runs.push((i, i, score)),
+        }
+    }
+    runs
 }
 
 /// The fixed starts of the two questions.
@@ -259,4 +318,59 @@ fn second_opening(engine: &Engine) -> String {
     engine
         .template
         .opening(prompts::SECOND, &prompts::second_examples())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::bail;
+
+    const LIMITS: Margins = limits(-3.0, 0.0, 2.0);
+
+    #[test]
+    fn the_second_question_is_asked_at_most_once_for_a_sentence() {
+        let mut asked = Vec::new();
+        let leads = [-9.0, 4.0, 3.0, -4.0, 0.5];
+        let found = scores(&leads, LIMITS, |from, to| {
+            asked.push((from, to));
+            Ok(2.0)
+        });
+        let story = f32::NEG_INFINITY;
+        assert_eq!(found.unwrap(), [story, 5.0, 4.0, story, 1.5]);
+        // The third goes on with the second, so both are looked at together.
+        assert_eq!(asked, [(1, 1), (1, 2), (4, 4)]);
+        // Plain dictation, however long: never.
+        let plain = scores(&[-9.0; 80], LIMITS, |_, _| bail!("asked"));
+        assert_eq!(plain.unwrap().len(), 80);
+    }
+
+    #[test]
+    fn every_sentence_is_in_exactly_one_part() {
+        for scores in [
+            vec![-9.0, -1.0, 5.0, 1.0, -9.0],
+            vec![5.0],
+            vec![0.0, 0.0],
+            vec![1.0, -9.0, 1.0, -9.0],
+        ] {
+            let runs = runs(&scores, LIMITS);
+            let covered: Vec<usize> = runs.iter().flat_map(|(a, b, _)| *a..=*b).collect();
+            assert_eq!(covered, (0..scores.len()).collect::<Vec<_>>());
+        }
+        // One doubtful sentence makes the whole run doubtful.
+        let found = runs(&[-9.0, 5.0, 1.0], LIMITS);
+        assert_eq!(found, [(0, 0, None), (1, 2, Some(1.0))]);
+    }
+
+    #[test]
+    fn each_model_has_its_margins() {
+        for (_, _, m) in MARGINS {
+            assert!(m.first <= m.maybe && m.maybe <= m.sure, "{m:?}");
+        }
+        assert_ne!(
+            margins("gemma4", 4_600_000_000),
+            margins("gemma4", 7_500_000_000)
+        );
+        assert_eq!(margins("gemma4", 90_000_000_000), UNKNOWN);
+        assert_eq!(margins("other", 1), UNKNOWN);
+    }
 }

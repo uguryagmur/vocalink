@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Measures `decide` and `write` of vocalink-assistant.
 
-    run.py decide MODEL.gguf tuning.tsv ... [--save OUT.jsonl] [--every 3] [--margins FIRST,MAYBE,SURE] [--show]
+    run.py decide MODEL.gguf tuning.tsv ... [--save OUT.jsonl] [--every 3] [--sample 110] [--margins FIRST,MAYBE,SURE] [--show]
     run.py show OUT.jsonl ... [--margins FIRST,MAYBE,SURE] [--show] [--by kind|lang]
     run.py sweep OUT.jsonl
     run.py compare A.jsonl B.jsonl
+    run.py table OUT.jsonl ...
     run.py write MODEL.gguf write_cases.tsv
 
 Run whatever loads a model under `flock /tmp/vocalink-heavy.lock nice -n 15`. A
@@ -27,6 +28,7 @@ import collections
 import json
 import math
 import pathlib
+import random
 import shlex
 import statistics
 import subprocess
@@ -220,15 +222,31 @@ def load(files):
 
 
 def sweep(rows):
-    """The lowest margins with no story carried out, and what others would do."""
-    for sure in (-1, 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8):
-        for maybe in (-3, -2, -1, 0, 1, 2, 3):
-            if maybe > sure or sure - maybe > 4:
+    """What other margins would do, for rows measured with low ones."""
+    for maybe in (-1, 0, 1, 2):
+        for sure in (-1, 0, 1, 2, 3, 4, 4.5, 5, 6, 8):
+            if sure < maybe:
                 continue
-            verdicts = [judge(r, r["parts"], (sure, maybe)) for r in rows]
+            verdicts = [judge(r, r["parts"], (None, maybe, sure)) for r in rows]
             count = collections.Counter(o for v in verdicts for o in v[2])
-            print(f"sure {sure:4} maybe {maybe:3}: story done {sum(v[0] for v in verdicts):2} offered {sum(v[1] for v in verdicts):3} | "
+            print(f"maybe {maybe:3} sure {sure:4}: story done {sum(v[0] for v in verdicts):2} offered {sum(v[1] for v in verdicts):3} | "
                   + ", ".join(f"{k} {count[k]}" for k in ("done right", "offered right", "done wrong", "offered wrong", "written")))
+
+
+def table(files):
+    """The rows of RESULTS.md."""
+    print("| Run | Wholly right | Story carried out | Story offered | Instructions done right | offered right | done wrong | written | Seconds (median, mean) |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for file in files:
+        rows = load([file])
+        found = [judge(r, r["parts"]) for r in rows]
+        story = sum("-" in r["want"].split(" | ") for r in rows)
+        outcomes = [o for v in found for o in v[2]]
+        count, n = collections.Counter(outcomes), len(outcomes)
+        good, seconds = sum(right(v) for v in found), [r["seconds"] for r in rows]
+        print(f"| {pathlib.Path(file).stem} | {good}/{len(rows)} = {interval(good, len(rows))} | {sum(v[0] for v in found)}/{story} | {sum(v[1] for v in found)} "
+              f"| {interval(count['done right'], n)} | {count['offered right']} | {count['done wrong']} | {count['written']} "
+              f"| {statistics.median(seconds):.1f}, {statistics.mean(seconds):.1f} |")
 
 
 def compare(a, b):
@@ -293,10 +311,18 @@ class Helper:
         reply = json.loads(self.child.stdout.readline())
         return reply, time.monotonic() - start
 
+    def forget(self):
+        """From now on count which memory is touched: a mapped model file that was only read while loading is not needed."""
+        pathlib.Path(f"/proc/{self.child.pid}/clear_refs").write_text("1")
+
+    def working(self):
+        rollup = pathlib.Path(f"/proc/{self.child.pid}/smaps_rollup").read_text()
+        return next(int(l.split()[1]) * 1024 / 1e9 for l in rollup.splitlines() if l.startswith("Referenced:"))
+
     def peak(self):
         status = pathlib.Path(f"/proc/{self.child.pid}/status").read_text()
         number = lambda key: next(int(l.split()[1]) * 1024 / 1e9 for l in status.splitlines() if l.startswith(key))
-        return f"peak memory {number('VmHWM:'):.1f} GB, now {number('RssAnon:'):.1f} GB of its own"
+        return f"peak memory {number('VmHWM:'):.1f} GB, now {number('RssAnon:'):.1f} GB of its own, {self.working():.1f} GB used while answering"
 
     def close(self):
         self.child.stdin.close()
@@ -307,16 +333,32 @@ def decide(args):
     tools = json.loads((HERE / "tools.json").read_text(encoding="utf-8"))
     helper = Helper(args.model, args.kv, args.helper)
     _, first = helper.ask({"op": "prepare", "tools": tools})
-    seconds, rows = [], []
-    out = open(args.save, "w", encoding="utf-8") if args.save else None
-    for case in list(grouped(args.files))[:: args.every]:
+    helper.forget()
+    # What a stopped run has saved is not measured again.
+    rows = load([args.save]) if args.save and pathlib.Path(args.save).is_file() else []
+    out = open(args.save, "a", encoding="utf-8") if args.save else None
+    done, began = {(r["lang"], r["heard"]) for r in rows}, time.monotonic()
+    chosen = list(grouped(args.files))[:: args.every]
+    if args.sample:
+        # The same cases for every model, in the order of the file.
+        chosen = [chosen[i] for i in sorted(random.Random(1).sample(range(len(chosen)), args.sample))]
+    for case in chosen:
+        if (case["lang"], case["heard"]) in done:
+            continue
+        if args.seconds and time.monotonic() - began > args.seconds:
+            print(f"stopped after {len(rows)} of {len(chosen)} cases; the same command goes on")
+            break
         request = {"op": "decide", "lang": case["lang"], "utterance": case["heard"].replace(" | ", " "),
                    "tools": tools, "context": {"before": case["before"]}}
         if args.margins:
             request["margins"] = dict(zip(("first", "maybe", "sure"), args.margins))
         reply, took = helper.ask(request)
         assert "error" not in reply, (case, reply)
-        seconds.append(took)
+        if "parts" not in reply:
+            # The helper of version 0.2 took a passage as a whole.
+            words, lead = request["utterance"], reply["lead"]
+            part = {"heard": words, "calls": reply["calls"], "score": lead} if reply["calls"] else {"text": words}
+            reply = {"parts": [part], "leads": [lead], "scores": [lead]}
         rows.append({**case, "parts": reply["parts"], "leads": reply["leads"], "scores": reply["scores"], "seconds": round(took, 2)})
         if out:
             out.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
@@ -324,12 +366,14 @@ def decide(args):
     peak = helper.peak()
     helper.close()
     report(rows, show=args.show, by=args.by)
+    seconds = [r["seconds"] for r in rows]
     print(f"start {helper.start:.1f} s, reading the tools {first:.1f} s, then {statistics.median(seconds):.2f} s median, "
           f"{statistics.mean(seconds):.2f} s mean, {sorted(seconds)[int(len(seconds) * 0.95)]:.1f} s for the slowest 5 %, {peak}")
 
 
 def write(args):
     helper = Helper(args.model, args.kv, args.helper)
+    helper.forget()
     for lang, instruction, text in (c[:3] for c in cases(args.files)):
         reply, took = helper.ask(
             {
@@ -349,13 +393,15 @@ def write(args):
 def main():
     numbers = lambda text: [float(n) for n in text.split(",")]
     parser = argparse.ArgumentParser()
-    parser.add_argument("what", choices=["decide", "show", "sweep", "compare", "write"])
+    parser.add_argument("what", choices=["decide", "show", "sweep", "compare", "table", "write"])
     parser.add_argument("files", nargs="+", help="for decide and write the model comes first")
     parser.add_argument("--helper", default=str(HELPER))
     parser.add_argument("--kv", default="f16", choices=["f16", "q8"])
     parser.add_argument("--margins", type=numbers)
     parser.add_argument("--every", type=int, default=1, help="only every so many-th case")
-    parser.add_argument("--save")
+    parser.add_argument("--sample", type=int, help="only so many cases, drawn at random")
+    parser.add_argument("--seconds", type=int, help="stop after so long")
+    parser.add_argument("--save", help="keep the answers here, and go on with what is there")
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--by", choices=["kind", "lang"])
     args = parser.parse_args()
@@ -366,6 +412,8 @@ def main():
         report(load(args.files), args.margins, args.show, args.by)
     elif args.what == "sweep":
         sweep(load(args.files))
+    elif args.what == "table":
+        table(args.files)
     else:
         compare(*args.files)
 

@@ -41,8 +41,6 @@ enum Request {
     Prepare { tools: serde_json::Value },
     Decide(decide::Question),
     Write(write::Question),
-    // TEMPORARY
-    Score { opening: String, text: String, yes: Vec<String>, no: Vec<String> },
     Fill(fill::Question),
 }
 
@@ -82,14 +80,6 @@ fn serve(path: &str, q8: bool) -> Result<()> {
                         json!({ "prepared": true })
                     }
                     Request::Decide(q) => decide.answer(&mut engine, &q)?,
-                    Request::Score { opening, text, yes, no } => {
-                        let at = if opening.is_empty() { engine.context.clear_kv_cache(); 0 } else { engine.open(&opening)? };
-                        let tokens = engine.tokens(&text, opening.is_empty());
-                        engine.read(&tokens, at)?;
-                        let pick = |w: &Vec<String>| engine.single(&w.iter().map(String::as_str).collect::<Vec<_>>());
-                        let (yes, no) = (pick(&yes)?, pick(&no)?);
-                        json!({ "lead": engine.score(tokens.len() - 1, &yes) - engine.score(tokens.len() - 1, &no) })
-                    }
                     Request::Write(q) => json!({ "text": write::answer(&mut engine, &q)? }),
                     Request::Fill(q) => json!({ "value": fill::answer(&mut engine, &q)? }),
                 })

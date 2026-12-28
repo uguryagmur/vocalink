@@ -1,4 +1,5 @@
-# HELD OUT: written before the prompt. Never used to choose anything.
+# TUNING since version 0.3, with tuning.tsv and cases_tune.tsv: these cases have been looked at often.
+# heldout.tsv is the set that nothing was chosen with.
 # lang <TAB> heard <TAB> wanted ("-" = dictation). Notation: see run.py.
 en	Get rid of the last two paragraphs.	delete target=paragraph:last/final:2
 en	Erase the next sentence.	delete target=sentence:next

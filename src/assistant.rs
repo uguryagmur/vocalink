@@ -226,7 +226,7 @@ mod tests {
             r#"echo '{"ready":true}'
             while read -r line; do
                 case $line in
-                *'"op":"decide"'*) echo '{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}],"lead":3}]}' ;;
+                *'"op":"decide"'*) echo '{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}],"score":3}]}' ;;
                 *'"op":"write"'*'"text":"long"'*) echo '{"error":"the passage is too long"}' ;;
                 *'"op":"write"'*) echo '{"text":"New."}' ;;
                 esac
