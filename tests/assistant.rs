@@ -83,7 +83,11 @@ impl Server {
     }
 
     fn heard(&self, utterance: &str, model: &str) -> (u16, Value) {
-        let body = json!({ "utterance": utterance, "lang": "en", "model": model,
+        self.ask(utterance, model, false)
+    }
+
+    fn ask(&self, utterance: &str, model: &str, sure: bool) -> (u16, Value) {
+        let body = json!({ "utterance": utterance, "lang": "en", "model": model, "sure": sure,
             "tools": tools(), "context": { "before": "b".repeat(5000), "secret": "x" } });
         self.post("/api/assistant", &body)
     }
@@ -110,34 +114,51 @@ fn script(answers: &[&str]) -> String {
 #[cfg(unix)]
 fn only_calls_that_fit_the_tools_reach_the_page() {
     let server = Server::start(&script(&[
-        r#"{"calls":[{"tool":"shell","args":{}},{"tool":"save","args":{}}]}"#,
-        r#"{"calls":[]}"#,
+        r#"{"parts":[{"text":"He left."},{"heard":"Do it.","calls":[{"tool":"shell","args":{}}]},{"heard":"Save.","calls":[{"tool":"save","args":{}}],"lead":4}]}"#,
+        r#"{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}],"lead":4}]}"#,
+        r#"{"parts":[{"text":"Save me.","maybe":[{"tool":"save","args":{}}],"lead":1}]}"#,
     ]));
-    let (status, reply) = server.heard("Save.", MODEL);
+    let save = json!([{ "tool": "save", "args": {} }]);
+    let (status, reply) = server.heard("He left. Do it. Save.", MODEL);
     assert_eq!(status, 200, "{reply}");
-    assert_eq!(reply["calls"], json!([{ "tool": "save", "args": {} }]));
+    let parts = json!([{ "text": "He left. Do it." }, { "heard": "Save.", "calls": save }]);
+    assert_eq!(reply["parts"], parts);
     assert!(reply["warning"].is_string(), "{reply}");
-    let (_, reply) = server.heard("He saved her.", MODEL);
-    assert_eq!(reply, json!({ "calls": [], "warning": null }));
+    // Story and instruction together: older callers must not drop the story.
+    assert_eq!(reply["calls"], json!([]));
+    let (_, reply) = server.heard("Save.", MODEL);
+    assert_eq!(reply["calls"], save);
+    let (_, reply) = server.heard("Save me.", MODEL);
+    let parts = json!([{ "text": "Save me.", "maybe": save }]);
+    assert_eq!(
+        reply,
+        json!({ "parts": parts, "calls": [], "warning": null })
+    );
     // Only the contract's fields, cut to size, go to the program.
     let asked = server.asked();
     assert!(asked.contains(&"b".repeat(600)) && !asked.contains(&"b".repeat(601)));
     assert!(!asked.contains("secret"), "{asked}");
     // A long passage is dictation without asking.
-    let (_, reply) = server.heard(&"word ".repeat(500), MODEL);
-    assert_eq!(reply["calls"], json!([]));
-    assert_eq!(server.asked().lines().count(), 2);
+    let long = "word ".repeat(500);
+    let (_, reply) = server.heard(&long, MODEL);
+    assert_eq!(reply["parts"], json!([{ "text": long.trim() }]));
+    assert_eq!(server.asked().lines().count(), 3);
 }
 
 #[test]
 #[cfg(unix)]
 fn a_dead_helper_leaves_the_words_to_be_written() {
     let server = Server::start("echo '{\"ready\":true}'\nexit 0\n");
-    let (status, reply) = server.heard("Delete the last sentence.", MODEL);
+    let said = "Delete the last sentence.";
+    let (status, reply) = server.heard(said, MODEL);
     assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["parts"], json!([{ "text": said }]));
     assert_eq!(reply["calls"], json!([]));
     let warning = reply["warning"].as_str().unwrap();
     assert!(warning.contains("did not work"), "{warning}");
+    // With the instruction key it is not written, only not understood.
+    let (_, reply) = server.ask(said, MODEL, true);
+    assert_eq!(reply["parts"], json!([{ "heard": said, "calls": [] }]));
 }
 
 #[test]
@@ -196,16 +217,16 @@ fn a_real_model_tells_an_instruction_from_the_story() {
     let assistant = Assistant::new(Some(program));
     let decide = |utterance| {
         assistant
-            .decide(&model, "en", utterance, &tools(), &json!({}))
+            .decide(&model, "en", utterance, false, &tools(), &json!({}))
             .unwrap()
     };
-    let calls = decide("Remove the last three sentences.");
-    assert_eq!(calls[0]["tool"], "delete", "{calls}");
-    assert_eq!(calls[0]["args"]["target"]["count"], 3, "{calls}");
-    assert_eq!(
-        decide("Remove the last three sentences, said the editor."),
-        json!([])
-    );
+    let parts = decide("The rain had stopped. Remove the last three sentences.");
+    assert_eq!(parts[0], json!({ "text": "The rain had stopped." }));
+    let call = &parts[1]["calls"][0];
+    assert_eq!(call["tool"], "delete", "{parts}");
+    assert_eq!(call["args"]["target"]["count"], 3, "{parts}");
+    let story = decide("Remove the last three sentences, said the editor.");
+    assert!(story[0]["calls"].is_null(), "{story}");
     let text = assistant
         .write(
             &model,

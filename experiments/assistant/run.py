@@ -1,32 +1,51 @@
 #!/usr/bin/env python3
 """Measures `decide` and `write` of vocalink-assistant.
 
-    run.py decide MODEL.gguf cases_tune.tsv [--kv q8] [--margin M] [--sweep] [--show]
+    run.py decide MODEL.gguf tuning.tsv ... [--save OUT.jsonl] [--every 3] [--margins SURE,MAYBE] [--show]
+    run.py show OUT.jsonl ... [--margins SURE,MAYBE] [--show] [--by kind|lang]
+    run.py sweep OUT.jsonl
+    run.py compare A.jsonl B.jsonl
     run.py write MODEL.gguf write_cases.tsv
 
-Run whatever loads a model under `flock /tmp/vocalink-heavy.lock`.
+Run whatever loads a model under `flock /tmp/vocalink-heavy.lock nice -n 15`. A
+watchdog stops the model before it takes the memory other programs need.
 
 tools.json is made from ui/js/actions.js (`tests/ui/voice.py --write-tools`), and
 which passages the page sends to the model at all (ui/js/voice/intent.js) is
 checked against these cases by `tests/ui/voice.py filter`.
 
 A case is: language, what was heard, what is wanted, optionally the text before
-the cursor. "-" is dictation. Otherwise calls separated by ";", each a tool name
-with `key=value` arguments, "||" between answers that are equally right. A
-target is unit:which[:count[:containing]], "/" separates allowed values, "*" is
-anything not empty.
+the cursor. " | " separates story and instructions said in one breath, in both.
+"-" is story. Otherwise calls separated by ";", each a tool name with `key=value`
+arguments, "||" between answers that are equally right. A target is
+unit:which[:count[:containing]], "/" separates allowed values, "*" is anything not
+empty, "*?" may also be missing. "# @name" starts a group of cases.
 """
 
 import argparse
+import collections
 import json
+import math
 import pathlib
 import shlex
 import statistics
 import subprocess
+import sys
+import threading
 import time
 
 HERE = pathlib.Path(__file__).parent
 HELPER = HERE.parent.parent / "target/release/vocalink-assistant"
+
+# Half of the cases without a text of their own get this one: in the app there
+# nearly always is some.
+BEFORE = {
+    "en": "The road bent twice before it reached the sea. Nobody had lived in the house since the fire.",
+    "tr": "Yol denize varmadan önce iki kez kıvrılıyordu. Yangından beri evde kimse yaşamamıştı.",
+    "de": "Die Straße machte zwei Bögen, bevor sie das Meer erreichte. Seit dem Brand wohnte niemand mehr im Haus.",
+    "es": "El camino daba dos curvas antes de llegar al mar. Nadie había vivido en la casa desde el incendio.",
+    "fr": "La route tournait deux fois avant d'atteindre la mer. Personne n'avait habité la maison depuis l'incendie.",
+}
 
 
 def cases(files):
@@ -35,6 +54,22 @@ def cases(files):
             if line and not line.startswith("#"):
                 fields = line.split("\t")
                 yield fields + [""] * (4 - len(fields))
+
+
+def grouped(files):
+    """The cases with the name of their group."""
+    number = 0
+    for file in files:
+        group = pathlib.Path(file).stem
+        for line in pathlib.Path(file).read_text(encoding="utf-8").splitlines():
+            if line.startswith("# @"):
+                group = line[3:].strip()
+            elif line and not line.startswith("#"):
+                lang, heard, expected, before = (line.split("\t") + [""])[:4]
+                if not before and number % 2:
+                    before = BEFORE.get(lang, "")
+                number += 1
+                yield {"group": group, "lang": lang, "heard": heard, "want": expected, "before": before}
 
 
 def wanted(text):
@@ -82,6 +117,8 @@ def same_target(want, got):
 
 def same_args(want, got):
     for key, value in want.items():
+        if value.endswith("*?") or value == "*:*?":
+            continue
         check = same_target if key == "target" else same
         if key not in got or not check(value, got[key]):
             return False
@@ -134,82 +171,198 @@ class Helper:
         self.child.wait()
 
 
-def table(results):
-    """results: [(language, is instruction, decision, tools, args)]"""
-    groups = {}
-    for lang, instruction, *right in results:
-        for key in (lang, "all"):
-            groups.setdefault((key, instruction), []).append(right)
-    print("lang  instructions: decision tool args | story: kept as text")
-    for lang in sorted({k for k, _ in groups}, key=lambda k: (k == "all", k)):
-        yes = groups.get((lang, True), [])
-        no = groups.get((lang, False), [])
-        sums = [sum(r[i] for r in yes) for i in range(3)]
-        print(
-            f"{lang:4}  {sums[0]:3} {sums[1]:3} {sums[2]:3} /{len(yes):3}"
-            f"  | {sum(r[0] for r in no):3}/{len(no):3}"
+def squeeze(text):
+    return "".join(text.split())
+
+
+def judge(case, parts, margins=None):
+    """What became of the case: (story words carried out, story words offered as
+    an instruction, [what became of each instruction])."""
+    spans, at = [], 0
+    for part in parts:
+        calls = part.get("calls") or part.get("maybe") or []
+        kind = "text" if not calls else "done" if "calls" in part else "offered"
+        if margins and calls:
+            sure, maybe = margins
+            kind = "done" if part["lead"] > sure else "offered" if part["lead"] > maybe else "text"
+        end = at + len(squeeze(part.get("heard") or part.get("text") or ""))
+        spans.append((at, end, kind, calls))
+        at = end
+    said, wants = case["heard"].split(" | "), case["want"].split(" | ")
+    assert len(said) == len(wants), case
+    assert at == sum(len(squeeze(s)) for s in said), (case, parts)
+    done = offered = False
+    outcomes, start = [], 0
+    for words, want in zip(said, wants):
+        end = start + len(squeeze(words))
+        touching = [s for s in spans if s[0] < end and s[1] > start and s[2] != "text"]
+        if want == "-":
+            done |= any(s[2] == "done" for s in touching)
+            offered |= any(s[2] == "offered" for s in touching)
+        elif not touching:
+            outcomes.append("written")
+        else:
+            calls = [c for s in touching for c in s[3]]
+            right = score(want, calls)[2]
+            kind = "done" if all(s[2] == "done" for s in touching) else "offered"
+            outcomes.append(kind + (" right" if right else " wrong"))
+        start = end
+    return done, offered, outcomes
+
+
+def interval(k, n):
+    """95 % interval of a share (Wilson)."""
+    if not n:
+        return "-"
+    z, p = 1.96, k / n
+    middle, half = p + z * z / (2 * n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    low, high = (middle - half) / (1 + z * z / n), (middle + half) / (1 + z * z / n)
+    return f"{100 * p:.0f} % ({100 * low:.0f}-{100 * high:.0f})"
+
+
+def right(verdict):
+    done, offered, outcomes = verdict
+    return not done and not offered and all(o == "done right" for o in outcomes)
+
+
+def report(rows, margins=None, show=False, by=None):
+    groups = collections.defaultdict(list)
+    for row in rows:
+        verdict = judge(row, row["parts"], margins)
+        groups["all"].append((row, verdict))
+        if by:
+            groups[row["group" if by == "kind" else by]].append((row, verdict))
+        if show and not right(verdict):
+            name = "STORY CARRIED OUT" if verdict[0] else "story offered" if verdict[1] else ", ".join(verdict[2])
+            print(f"  {name}: {row['lang']} {row['heard']}  =>  {json.dumps(row['parts'], ensure_ascii=False)}")
+    for name in sorted(groups, key=lambda n: (n == "all", n)):
+        found = groups[name]
+        story = [v for r, v in found if "-" in r["want"].split(" | ")]
+        outcomes = [o for _, v in found for o in v[2]]
+        count = collections.Counter(outcomes)
+        n, good = len(outcomes), sum(right(v) for _, v in found)
+        print(f"{name:18} wholly right {good}/{len(found)} = {interval(good, len(found))} | story passages {len(story)}: "
+              f"CARRIED OUT {sum(v[0] for v in story)}, offered {sum(v[1] for v in story)} | instructions {n}: "
+              f"done right {count['done right']} = {interval(count['done right'], n)}, offered right {count['offered right']}, "
+              f"done wrong {count['done wrong']}, offered wrong {count['offered wrong']}, written {count['written']}")
+
+
+def load(files):
+    return [json.loads(line) for f in files for line in pathlib.Path(f).read_text(encoding="utf-8").splitlines()]
+
+
+def sweep(rows):
+    """The lowest margins with no story carried out, and what others would do."""
+    for sure in (-1, 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8):
+        for maybe in (-3, -2, -1, 0, 1, 2, 3):
+            if maybe > sure or sure - maybe > 4:
+                continue
+            verdicts = [judge(r, r["parts"], (sure, maybe)) for r in rows]
+            count = collections.Counter(o for v in verdicts for o in v[2])
+            print(f"sure {sure:4} maybe {maybe:3}: story done {sum(v[0] for v in verdicts):2} offered {sum(v[1] for v in verdicts):3} | "
+                  + ", ".join(f"{k} {count[k]}" for k in ("done right", "offered right", "done wrong", "offered wrong", "written")))
+
+
+def compare(a, b):
+    """Whether two models differ on the same cases (sign test)."""
+    a, b = ({(r["lang"], r["heard"]): right(judge(r, r["parts"])) for r in load([f])} for f in (a, b))
+    both = a.keys() & b.keys()
+    only_a = sum(a[k] and not b[k] for k in both)
+    only_b = sum(b[k] and not a[k] for k in both)
+    n = only_a + only_b
+    p = min(1, 2 * sum(math.comb(n, i) for i in range(min(only_a, only_b) + 1)) / 2**n)
+    print(f"{len(both)} cases; only the first right {only_a}, only the second {only_b}, p = {p:.3f}")
+
+
+# What must stay free for everybody else, and the most a model may take for itself.
+FREE, OWN = 3e9, 18e9
+
+
+def memory(pid):
+    """(memory only this process has, memory free for all), in bytes."""
+    number = lambda path, key: next(int(l.split()[1]) * 1024 for l in open(path) if l.startswith(key))
+    return number(f"/proc/{pid}/status", "RssAnon:"), number("/proc/meminfo", "MemAvailable:")
+
+
+def watch(child, own=OWN, free=FREE, every=0.5):
+    """Kills `child` when memory gets short, or when that cannot be told."""
+    def loop():
+        while child.poll() is None:
+            try:
+                mine, left = memory(child.pid)
+                why = f"it holds {mine / 1e9:.1f} GB" if mine > own else f"only {left / 1e9:.1f} GB are free" if left < free else ""
+            except (OSError, StopIteration, ValueError, IndexError) as e:
+                why = f"memory cannot be read ({e!r})"
+            if why and child.poll() is None:
+                child.kill()
+                print(f"WATCHDOG stopped the model: {why}", file=sys.stderr)
+                return
+            time.sleep(every)
+    thread = threading.Thread(target=loop, daemon=True)
+    thread.start()
+    return thread
+
+
+class Helper:
+    def __init__(self, model, kv, program):
+        start = time.monotonic()
+        self.child = subprocess.Popen(
+            ["ionice", "-c3", program, model, "--kv", kv],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
         )
+        watch(self.child)
+        hello = json.loads(self.child.stdout.readline())
+        assert hello.get("ready"), hello
+        self.start = time.monotonic() - start
+
+    def ask(self, request):
+        start = time.monotonic()
+        self.child.stdin.write(json.dumps(request, ensure_ascii=False) + "\n")
+        self.child.stdin.flush()
+        reply = json.loads(self.child.stdout.readline())
+        return reply, time.monotonic() - start
+
+    def peak(self):
+        status = pathlib.Path(f"/proc/{self.child.pid}/status").read_text()
+        number = lambda key: next(int(l.split()[1]) * 1024 / 1e9 for l in status.splitlines() if l.startswith(key))
+        return f"peak memory {number('VmHWM:'):.1f} GB, now {number('RssAnon:'):.1f} GB of its own"
+
+    def close(self):
+        self.child.stdin.close()
+        self.child.wait()
 
 
 def decide(args):
     tools = json.loads((HERE / "tools.json").read_text(encoding="utf-8"))
     helper = Helper(args.model, args.kv, args.helper)
+    _, first = helper.ask({"op": "prepare", "tools": tools})
     seconds, rows = [], []
-    for lang, heard, expected, before in cases(args.files):
-        request = {
-            "op": "decide",
-            "lang": lang,
-            "utterance": heard,
-            "tools": tools,
-            "context": {"before": before},
-        }
-        if args.sweep:
-            request["margin"] = -1000
-        elif args.margin is not None:
-            request["margin"] = args.margin
+    out = open(args.save, "w", encoding="utf-8") if args.save else None
+    for case in list(grouped(args.files))[:: args.every]:
+        request = {"op": "decide", "lang": case["lang"], "utterance": case["heard"].replace(" | ", " "),
+                   "tools": tools, "context": {"before": case["before"]}}
+        if args.margins:
+            request["margins"] = dict(zip(("sure", "maybe"), args.margins))
         reply, took = helper.ask(request)
+        assert "error" not in reply, (case, reply)
+        # A helper from before `parts` takes the passage as a whole.
+        if "parts" not in reply:
+            calls = reply["calls"]
+            reply["parts"] = [{"heard": request["utterance"], "calls": calls, "lead": reply["lead"]} if calls
+                              else {"text": request["utterance"]}]
         seconds.append(took)
-        rows.append((lang, heard, expected, reply["calls"], reply["lead"]))
-    peak = helper.peak_mb()
+        rows.append({**case, "parts": reply["parts"], "leads": reply.get("leads"), "seconds": round(took, 2)})
+        if out:
+            out.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
+            out.flush()
+    peak = helper.peak()
     helper.close()
-
-    margins = [None]
-    if args.sweep:
-        margins = [-4, -2, -1, 0, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 8]
-    for margin in margins:
-        results, wrong = [], []
-        for lang, heard, expected, calls, lead in rows:
-            if margin is not None and lead <= margin:
-                calls = []
-            right = score(expected, calls)
-            results.append((lang, expected != "-", *right))
-            if not (right[0] and right[2]):
-                made = json.dumps(calls, ensure_ascii=False)
-                kind = "STORY CARRIED OUT" if expected == "-" else "wrong"
-                wrong.append(f"  {kind}: {lang} {heard}  =>  {made}  lead {lead:.1f}")
-        taken = sum(1 for r in results if not r[1] and not r[2])
-        missed = sum(1 for r in results if r[1] and not r[2])
-        right = sum(1 for r in results if r[4] and r[2])
-        if args.sweep:
-            print(f"margin {margin}: story carried out {taken}, instructions missed "
-                  f"{missed}, wholly right {right}/{len(results)}")
-            continue
-        if args.show:
-            print("\n".join(wrong))
-        table(results)
-        print(f"wholly right {right}/{len(results)}, STORY CARRIED OUT {taken}, "
-              f"instructions written as text {missed}")
-    if args.sweep and args.show:
-        for lang, heard, expected, calls, lead in rows:
-            if expected == "-" or not score(expected, calls)[2]:
-                print(f"  {lead:5.1f} {'story' if expected == '-' else 'WRONG'} {lang} "
-                      f"{heard}  =>  {json.dumps(calls, ensure_ascii=False)}")
-    rest = seconds[1:] or seconds
-    print(
-        f"start {helper.start:.1f} s, first passage {seconds[0]:.1f} s, then "
-        f"{statistics.median(rest):.2f} s median, {statistics.mean(rest):.2f} s mean, "
-        f"peak memory {peak} MB"
-    )
+    report(rows, show=args.show, by=args.by)
+    print(f"start {helper.start:.1f} s, reading the tools {first:.1f} s, then {statistics.median(seconds):.2f} s median, "
+          f"{statistics.mean(seconds):.2f} s mean, {sorted(seconds)[int(len(seconds) * 0.95)]:.1f} s for the slowest 5 %, {peak}")
 
 
 def write(args):
@@ -224,23 +377,34 @@ def write(args):
                 "context": {},
             }
         )
+        assert "error" not in reply, reply
         print(f"## {lang} {instruction}  ({took:.1f} s)\n   {text}\n-> {reply['text']}")
-    print(f"peak memory {helper.peak_mb()} MB")
+    print(f"{helper.peak()}")
     helper.close()
 
 
 def main():
+    numbers = lambda text: [float(n) for n in text.split(",")]
     parser = argparse.ArgumentParser()
-    parser.add_argument("what", choices=["decide", "write"])
-    parser.add_argument("model")
-    parser.add_argument("files", nargs="+")
+    parser.add_argument("what", choices=["decide", "show", "sweep", "compare", "write"])
+    parser.add_argument("files", nargs="+", help="for decide and write the model comes first")
     parser.add_argument("--helper", default=str(HELPER))
     parser.add_argument("--kv", default="f16", choices=["f16", "q8"])
-    parser.add_argument("--margin", type=float)
-    parser.add_argument("--sweep", action="store_true")
+    parser.add_argument("--margins", type=numbers)
+    parser.add_argument("--every", type=int, default=1, help="only every so many-th case")
+    parser.add_argument("--save")
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--by", choices=["kind", "lang"])
     args = parser.parse_args()
-    {"decide": decide, "write": write}[args.what](args)
+    if args.what in ("decide", "write"):
+        args.model, *args.files = args.files
+        {"decide": decide, "write": write}[args.what](args)
+    elif args.what == "show":
+        report(load(args.files), args.margins, args.show, args.by)
+    elif args.what == "sweep":
+        sweep(load(args.files))
+    else:
+        compare(*args.files)
 
 
 if __name__ == "__main__":

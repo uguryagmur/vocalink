@@ -43,6 +43,9 @@ struct Heard {
     tools: Value,
     #[serde(default)]
     context: Value,
+    /// The wake word or the instruction key: nothing of it is dictation.
+    #[serde(default)]
+    sure: bool,
     /// The user was asked about this one use of the network and said yes.
     #[serde(default)]
     once: bool,
@@ -135,35 +138,51 @@ fn check_tools(tools: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The calls, and what to tell the user when something went wrong. No calls
-/// means that the words are dictation.
-fn calls_for(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
+/// Everything as dictation; with the instruction key, as an instruction nobody
+/// understood.
+fn as_said(utterance: &str, sure: bool) -> Vec<Value> {
+    if utterance.is_empty() {
+        Vec::new()
+    } else if sure {
+        vec![json!({ "heard": utterance, "calls": [] })]
+    } else {
+        vec![json!({ "text": utterance })]
+    }
+}
+
+/// The parts of what was heard, and what to tell the user when something went
+/// wrong.
+fn parts_of(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
     check_tools(&heard.tools)?;
     let lang = language(&heard.lang)?;
     let utterance = heard.utterance.trim();
     if utterance.is_empty() || utterance.chars().count() > UTTERANCE {
-        return Ok((Vec::new(), None));
+        return Ok((as_said(utterance, heard.sure), None));
     }
     let context = context(&heard.context);
     let answer = model(app, &heard.model).and_then(|model| match model {
-        Model::Local(path) => app
-            .assistant
-            .decide(&path, lang, utterance, &heard.tools, &context),
+        Model::Local(path) => {
+            app.assistant
+                .decide(&path, lang, utterance, heard.sure, &heard.tools, &context)
+        }
         Model::Cloud => {
             let system = prompts::cloud_system(&heard.tools);
-            let user = prompts::decide_user(lang, utterance, &context);
+            let sentences = prompts::sentences(utterance);
+            let mut user = prompts::decide_user(lang, &sentences, &context);
+            if heard.sure {
+                user.push_str(prompts::SURE);
+            }
             let schema = prompts::reply_schema(&heard.tools);
-            let mut reply = ask_cloud(app, heard.once, &system, &user, &schema)?;
-            Ok(reply["calls"].take())
+            let reply = ask_cloud(app, heard.once, &system, &user, &schema)?;
+            Ok(prompts::cloud_parts(&reply, utterance, heard.sure))
         }
     });
     match answer {
-        Ok(calls) => {
-            let kept = prompts::valid_calls(&calls, &heard.tools);
-            let dropped = calls.as_array().is_none_or(|c| c.len() > kept.len());
+        Ok(parts) => {
+            let (parts, dropped) = prompts::check_parts(&parts, &heard.tools, heard.sure);
             let warning =
                 dropped.then(|| "the assistant asked for something that cannot be done".into());
-            Ok((kept, warning))
+            Ok((parts, warning))
         }
         // The page has to ask about the network. Anything else must not lose
         // the words: they are written, with the reason.
@@ -171,7 +190,7 @@ fn calls_for(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
         Err(e) => {
             eprintln!("assistant: {e:#}");
             Ok((
-                Vec::new(),
+                as_said(utterance, heard.sure),
                 Some(format!("the assistant did not work: {e:#}")),
             ))
         }
@@ -240,8 +259,16 @@ async fn prepare(State(app): Shared, Json(q): Json<Prepare>) -> Reply<Json<Value
 }
 
 async fn decide(State(app): Shared, Json(heard): Json<Heard>) -> Reply<Json<Value>> {
-    let (calls, warning) = tokio::task::spawn_blocking(move || calls_for(&app, &heard)).await??;
-    Ok(Json(json!({ "calls": calls, "warning": warning })))
+    let (parts, warning) = tokio::task::spawn_blocking(move || parts_of(&app, &heard)).await??;
+    // For a passage that is nothing but one instruction, as callers that do not
+    // know `parts` expect it.
+    let calls = match &parts[..] {
+        [one] if one["calls"].is_array() => one["calls"].clone(),
+        _ => json!([]),
+    };
+    Ok(Json(
+        json!({ "parts": parts, "calls": calls, "warning": warning }),
+    ))
 }
 
 async fn write(State(app): Shared, Json(task): Json<Task>) -> Reply<Json<Value>> {

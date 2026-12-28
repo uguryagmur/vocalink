@@ -37,6 +37,8 @@ enum Request {
     Prepare { tools: serde_json::Value },
     Decide(decide::Question),
     Write(write::Question),
+    // TEMPORARY
+    Score { opening: String, text: String, yes: Vec<String>, no: Vec<String> },
 }
 
 fn say(value: serde_json::Value) -> Result<()> {
@@ -50,8 +52,7 @@ fn serve(path: &str, q8: bool) -> Result<()> {
     if !std::path::Path::new(path).is_file() {
         bail!("no model file at {path}");
     }
-    let mut backend = LlamaBackend::init()?;
-    backend.void_logs();
+    let backend = LlamaBackend::builder().with_void_logging(true).init()?;
     let model = LlamaModel::load_from_file(
         &backend,
         path,
@@ -76,6 +77,14 @@ fn serve(path: &str, q8: bool) -> Result<()> {
                         json!({ "prepared": true })
                     }
                     Request::Decide(q) => decide.answer(&mut engine, &q)?,
+                    Request::Score { opening, text, yes, no } => {
+                        let at = if opening.is_empty() { engine.context.clear_kv_cache(); 0 } else { engine.open(&opening)? };
+                        let tokens = engine.tokens(&text, opening.is_empty());
+                        engine.read(&tokens, at)?;
+                        let pick = |w: &Vec<String>| engine.single(&w.iter().map(String::as_str).collect::<Vec<_>>());
+                        let (yes, no) = (pick(&yes)?, pick(&no)?);
+                        json!({ "lead": engine.score(tokens.len() - 1, &yes) - engine.score(tokens.len() - 1, &no) })
+                    }
                     Request::Write(q) => json!({ "text": write::answer(&mut engine, &q)? }),
                 })
             });

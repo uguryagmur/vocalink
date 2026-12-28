@@ -30,6 +30,18 @@ pub fn template(architecture: &str, own: &str) -> Result<Template> {
             assistant: ["<|im_start|>assistant\n<think></think>", "<|im_end|>\n"],
             ..chatml("<|im_start|>assistant\n<think></think>")
         },
+        "lfm2" => chatml("<|im_start|>assistant\n"),
+        "lfm3" => Template {
+            assistant: ["<|im_start|>assistant\n<think></think>", "<|im_end|>\n"],
+            ..chatml("<|im_start|>assistant\n<think></think>")
+        },
+        "mistral3" => Template {
+            preamble: "",
+            system: ["[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]"],
+            user: ["[INST]", "[/INST]"],
+            assistant: ["", "</s>"],
+            answer: "",
+        },
         "granite" => chatml("<|im_start|>assistant\n<think></think>"),
         "gemma4" => Template {
             preamble: "",

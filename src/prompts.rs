@@ -28,73 +28,118 @@ document right now. Answer with the calls.
 Stories are full of words that sound like instructions. They are dictation: anything \
 with \"he said\", \"she whispered\" or another speaker; sentences about I, he, she, we or \
 they doing or wanting something; things that happened; questions and orders between \
-people, about their own world (doors, beds, lives, faces). An instruction is short, \
-addressed to the app, and about the writing itself. When in doubt, answer [].
+people, about their own world (doors, beds, lives, faces); steps of recipes, manuals and \
+contracts. An instruction is short, addressed to the app, and about the writing itself. \
+When in doubt, answer [].
 In an instruction, ignore small talk such as \"okay now\" or \"please\". When the user \
 corrects themselves, follow the last wish. Two wishes are two calls. The speech \
-recogniser adds punctuation and sometimes mishears a word: read through that.";
+recogniser adds punctuation and sometimes mishears a word: read through that. When \
+several numbered sentences were heard, answer for each of them after its number.";
 
-/// (language, heard, the calls). An example is shown only when the page's tools
-/// can express its calls.
-const EXAMPLES: &[(&str, &str, &str)] = &[
+/// (language, for each sentence the words and its calls). An example is shown
+/// only when the page's tools can express its calls.
+type Example = (&'static str, &'static [(&'static str, &'static str)]);
+const EXAMPLES: &[Example] = &[
     (
         "en",
-        "Cut the previous two sentences.",
-        r#"[{"tool":"delete","args":{"target":{"unit":"sentence","which":"last","count":2}}}]"#,
+        &[(
+            "Cut the previous two sentences.",
+            r#"[{"tool":"delete","args":{"target":{"unit":"sentence","which":"last","count":2}}}]"#,
+        )],
     ),
     (
         "en",
-        "Cut the previous two sentences, the old man told his barber.",
-        "[]",
+        &[(
+            "Cut the previous two sentences, the old man told his barber.",
+            "[]",
+        )],
     ),
     (
         "en",
-        "um, could you make the first paragraph bold please",
-        r#"[{"tool":"format","args":{"target":{"unit":"paragraph","which":"first"},"mark":"bold"}}]"#,
+        &[(
+            "um, could you make the first paragraph bold please",
+            r#"[{"tool":"format","args":{"target":{"unit":"paragraph","which":"first"},"mark":"bold"}}]"#,
+        )],
     ),
-    ("en", "She begged him to stop reading.", "[]"),
+    ("en", &[("She begged him to stop reading.", "[]")]),
     (
         "en",
-        "Erase the last five words. Actually, three.",
-        r#"[{"tool":"delete","args":{"target":{"unit":"word","which":"last","count":3}}}]"#,
+        &[(
+            "Erase the last five words. Actually, three.",
+            r#"[{"tool":"delete","args":{"target":{"unit":"word","which":"last","count":3}}}]"#,
+        )],
     ),
     (
         "en",
-        "Make that paragraph sound friendlier.",
-        r#"[{"tool":"rewrite","args":{"target":{"unit":"paragraph","which":"current"},"instruction":"make it sound friendlier"}}]"#,
+        &[(
+            "Make that paragraph sound friendlier.",
+            r#"[{"tool":"rewrite","args":{"target":{"unit":"paragraph","which":"current"},"instruction":"make it sound friendlier"}}]"#,
+        )],
     ),
-    ("en", "Who are you? he asked.", "[]"),
+    ("en", &[("Who are you? he asked.", "[]")]),
     (
         "tr",
-        "İlk cümleyi sil.",
-        r#"[{"tool":"delete","args":{"target":{"unit":"sentence","which":"first"}}}]"#,
+        &[(
+            "İlk cümleyi sil.",
+            r#"[{"tool":"delete","args":{"target":{"unit":"sentence","which":"first"}}}]"#,
+        )],
     ),
-    ("tr", "Işığı söndür, dedi babası.", "[]"),
+    ("tr", &[("Işığı söndür, dedi babası.", "[]")]),
     (
         "de",
-        "Schreib einen kurzen Absatz über die Berge.",
-        r#"[{"tool":"compose","args":{"instruction":"einen kurzen Absatz über die Berge"}}]"#,
+        &[(
+            "Schreib einen kurzen Absatz über die Berge.",
+            r#"[{"tool":"compose","args":{"instruction":"einen kurzen Absatz über die Berge"}}]"#,
+        )],
     ),
     (
         "en",
-        "Remove the last paragraph and save.",
-        r#"[{"tool":"delete","args":{"target":{"unit":"paragraph","which":"last"}}},{"tool":"save","args":{}}]"#,
+        &[(
+            "Remove the last paragraph and save.",
+            r#"[{"tool":"delete","args":{"target":{"unit":"paragraph","which":"last"}}},{"tool":"save","args":{}}]"#,
+        )],
     ),
-    ("es", "Olvídalo todo, le pidió ella.", "[]"),
+    ("es", &[("Olvídalo todo, le pidió ella.", "[]")]),
     (
         "en",
-        "Shorten the third sentence.",
-        r#"[{"tool":"rewrite","args":{"target":{"unit":"sentence","which":3},"instruction":"shorten it"}}]"#,
+        &[
+            ("The boat was gone.", "[]"),
+            (
+                "Shorten the third sentence.",
+                r#"[{"tool":"rewrite","args":{"target":{"unit":"sentence","which":3},"instruction":"shorten it"}}]"#,
+            ),
+        ],
     ),
-    ("en", "Open the window, it is far too hot in here.", "[]"),
-    ("en", "I could never delete those years.", "[]"),
-    ("en", "Sit down and listen to me.", "[]"),
     (
         "en",
-        "He read the first line and put the letter away.",
-        "[]",
+        &[("Open the window, it is far too hot in here.", "[]")],
     ),
-    ("tr", "Ona kapıyı kapatmasını söyledim.", "[]"),
+    ("en", &[("I could never delete those years.", "[]")]),
+    (
+        "en",
+        &[
+            ("Erase it.", "[]"),
+            ("Erase every trace of him from this house.", "[]"),
+            ("Sit down and listen to me.", "[]"),
+        ],
+    ),
+    (
+        "en",
+        &[("He read the first line and put the letter away.", "[]")],
+    ),
+    (
+        "tr",
+        &[
+            ("Geri al.", r#"[{"tool":"undo","args":{}}]"#),
+            ("Sabah olmuştu.", "[]"),
+        ],
+    ),
+    ("tr", &[("Ona kapıyı kapatmasını söyledim.", "[]")]),
+    (
+        "en",
+        &[("Clause nine is removed and a new one is added.", "[]")],
+    ),
+    ("en", &[("Wash the rice, remove the lid and stir.", "[]")]),
 ];
 
 const WRITE: &str = "You write and change text in a writing app, exactly as the user \
@@ -212,17 +257,77 @@ pub fn decide_system(tools: &Value) -> String {
     )
 }
 
-/// The examples the tools allow, as (question, answer).
-pub fn examples(tools: &Value) -> Vec<(String, &'static str)> {
+/// Added to the question when the user made clear that it is an instruction.
+pub const SURE: &str = "\nThe user talks to the app: every sentence is for the app.";
+
+/// The answer for a sentence that is dictation.
+pub const NONE: &str = "[]";
+
+/// What stands before the answer for sentence `i` (from 0) of `count`: its
+/// number, when there are several.
+pub fn number(i: usize, count: usize) -> String {
+    match (i, count) {
+        (_, 1) => String::new(),
+        (0, _) => "1\n".to_string(),
+        _ => format!("\n{}\n", i + 1),
+    }
+}
+
+/// The examples whose calls the tools allow.
+fn shown(tools: &Value) -> impl Iterator<Item = &'static Example> + '_ {
+    let known = |calls: &str| {
+        serde_json::from_str::<Value>(calls)
+            .is_ok_and(|c| valid_calls(&c, tools).len() == list(&c).len())
+    };
     EXAMPLES
         .iter()
-        .filter(|(_, _, answer)| {
-            serde_json::from_str::<Value>(answer).is_ok_and(|calls| {
-                valid_calls(&calls, tools).len() == calls.as_array().map_or(0, Vec::len)
-            })
+        .filter(move |(_, parts)| parts.iter().all(|(_, calls)| known(calls)))
+}
+
+/// Those examples, as (question, answer).
+pub fn examples(tools: &Value) -> Vec<(String, String)> {
+    shown(tools)
+        .map(|(lang, parts)| {
+            let words: Vec<&str> = parts.iter().map(|(words, _)| *words).collect();
+            let answer: String = parts
+                .iter()
+                .enumerate()
+                .map(|(i, (_, calls))| number(i, parts.len()) + calls)
+                .collect();
+            (decide_user(lang, &words, &Value::Null), answer)
         })
-        .map(|&(lang, heard, answer)| (decide_user(lang, heard, &Value::Null), answer))
         .collect()
+}
+
+/// Cuts what was heard into sentences, which together are all of it except the
+/// spaces between them.
+pub fn sentences(heard: &str) -> Vec<&str> {
+    const WIDE: [char; 4] = ['。', '！', '？', '．'];
+    let mut found = Vec::new();
+    let mut start = 0;
+    let mut ended = false;
+    for (at, c) in heard.char_indices() {
+        if WIDE.contains(&c) || matches!(c, '.' | '!' | '?' | '…' | '؟' | '।') {
+            ended = true;
+        } else if ended && !matches!(c, '"' | '”' | '’' | '»' | '“' | '」' | '』' | ')') {
+            let before = &heard[start..at];
+            let wide = before.trim_end().ends_with(|c| {
+                WIDE.contains(&c) || matches!(c, '」' | '』')
+            });
+            if c.is_whitespace() {
+                continue;
+            }
+            ended = false;
+            // "Stop! he cried." and "delete. the last." are one; so is 3.5.
+            if (wide || before.ends_with(char::is_whitespace)) && !c.is_lowercase() {
+                found.push(before.trim());
+                start = at;
+            }
+        }
+    }
+    found.push(heard[start..].trim());
+    found.retain(|s| !s.is_empty());
+    found
 }
 
 fn cut_start(text: &str, keep: usize) -> String {
@@ -250,11 +355,19 @@ fn surroundings(context: &Value) -> String {
     out
 }
 
-pub fn decide_user(lang: &str, utterance: &str, context: &Value) -> String {
+/// Asks about `parts` one by one; usually each is a sentence.
+pub fn decide_user(lang: &str, parts: &[&str], context: &Value) -> String {
+    let heard = match parts {
+        [one] => format!(" {}", json!(one)),
+        _ => parts
+            .iter()
+            .enumerate()
+            .map(|(i, s)| format!("\n{} {}", i + 1, json!(s)))
+            .collect(),
+    };
     format!(
-        "{}Heard ({lang}): {}\nFor the app, or part of the text?",
+        "{}Heard ({lang}):{heard}\nFor the app, or part of the text?",
         surroundings(context),
-        json!(utterance)
     )
 }
 
@@ -262,11 +375,99 @@ pub fn decide_user(lang: &str, utterance: &str, context: &Value) -> String {
 /// the answer is the object of [`reply_schema`].
 pub fn cloud_system(tools: &Value) -> String {
     let mut out = decide_system(tools);
-    out.push_str("\nGive the list as the field \"calls\" of one object.\n\nExamples:\n");
-    for (question, answer) in examples(tools) {
-        out.push_str(&format!("{question} -> {{\"calls\": {answer}}}\n"));
+    out.push_str(
+        "\nAnswer with one object. Its field \"parts\" covers all sentences in order: \
+\"last\" is the number of the last sentence of the part, \"for\" is text, app, or maybe \
+when you are not sure that the user talks to the app, and \"calls\" are the calls of a \
+part that is not text.\n\nExamples:\n",
+    );
+    for (lang, parts) in shown(tools) {
+        let words: Vec<&str> = parts.iter().map(|(words, _)| *words).collect();
+        let mut last = 0;
+        let parts: Vec<Value> = parts
+            .iter()
+            .map(|(words, calls)| {
+                last += sentences(words).len();
+                let kind = if *calls == NONE { "text" } else { "app" };
+                let calls: Value = serde_json::from_str(calls).unwrap_or_else(|_| json!([]));
+                json!({ "last": last, "for": kind, "calls": calls })
+            })
+            .collect();
+        let words = words.join(" ");
+        let question = decide_user(lang, &sentences(&words), &Value::Null);
+        out.push_str(&format!("{question}\n-> {}\n", json!({ "parts": parts })));
     }
     out
+}
+
+/// The parts of [`check_parts`] from the answer of a service. A sentence it
+/// left out, or said nothing usable about, is text. `sure`: all of it is one
+/// instruction.
+pub fn cloud_parts(reply: &Value, utterance: &str, sure: bool) -> Value {
+    if sure {
+        let calls: Vec<Value> = list(&reply["parts"])
+            .iter()
+            .flat_map(|part| list(&part["calls"]).to_vec())
+            .collect();
+        return json!([{ "heard": utterance, "calls": calls }]);
+    }
+    let sentences = sentences(utterance);
+    let mut from = 0;
+    let mut parts = Vec::new();
+    for part in list(&reply["parts"]) {
+        let last = part["last"].as_u64().unwrap_or(0) as usize;
+        if last <= from || last > sentences.len() {
+            continue;
+        }
+        let words = sentences[from..last].join(" ");
+        parts.push(match part["for"].as_str() {
+            Some("app") => json!({ "heard": words, "calls": part["calls"] }),
+            Some("maybe") => json!({ "text": words, "maybe": part["calls"] }),
+            _ => json!({ "text": words }),
+        });
+        from = last;
+    }
+    if from < sentences.len() {
+        parts.push(json!({ "text": sentences[from..].join(" ") }));
+    }
+    Value::Array(parts)
+}
+
+/// What the page gets: `parts` with only calls that fit the tools, where a part
+/// without any is text and neighbouring text is one part. `sure`: there is no
+/// text, because the user said that this is an instruction. Also whether a call
+/// was dropped.
+pub fn check_parts(parts: &Value, tools: &Value, sure: bool) -> (Vec<Value>, bool) {
+    let mut out: Vec<Value> = Vec::new();
+    let mut dropped = false;
+    for part in list(parts) {
+        let doubt = part["calls"].is_null();
+        let words = part["heard"].as_str().or(part["text"].as_str());
+        let words = words.unwrap_or_default();
+        let asked = &part[if doubt { "maybe" } else { "calls" }];
+        let calls = valid_calls(asked, tools);
+        // Half of what was asked for is not what was asked for.
+        let whole = calls.len() == list(asked).len();
+        dropped |= !whole;
+        if sure {
+            let calls = if whole { calls } else { Vec::new() };
+            out.push(json!({ "heard": words, "calls": calls }));
+        } else if whole && !calls.is_empty() {
+            out.push(if doubt {
+                json!({ "text": words, "maybe": calls })
+            } else {
+                json!({ "heard": words, "calls": calls })
+            });
+        } else if let Some(before) = out
+            .last_mut()
+            .filter(|p| p["text"].is_string() && p["maybe"].is_null())
+        {
+            before["text"] = json!(format!("{} {words}", before["text"].as_str().unwrap_or("")));
+        } else {
+            out.push(json!({ "text": words }));
+        }
+    }
+    (out, dropped)
 }
 
 fn calls_shape(tools: &Value) -> Value {
@@ -324,12 +525,21 @@ pub fn calls_schema(tools: &Value) -> String {
     write_schema(&calls_shape(tools))
 }
 
-/// The same for a service that wants an object: `{"calls": [...]}`.
+/// What a service answers with, see [`cloud_system`].
 pub fn reply_schema(tools: &Value) -> Value {
     json!({
         "type": "object",
-        "properties": { "calls": calls_shape(tools) },
-        "required": ["calls"],
+        "properties": { "parts": { "type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "last": { "type": "integer" },
+                "for": { "enum": ["text", "maybe", "app"] },
+                "calls": calls_shape(tools),
+            },
+            "required": ["last", "for", "calls"],
+            "additionalProperties": false,
+        } } },
+        "required": ["parts"],
         "additionalProperties": false,
     })
 }
@@ -458,15 +668,22 @@ mod tests {
         assert_eq!(system.matches("target = {unit: word|").count(), 1);
         assert!(system.contains("count?: number"), "{system}");
         assert!(
-            system.contains("format(target, mark: bold|italic|underline|plain): Make text bold")
+            system.contains("format(target, mark: bold|italic|underline|strikethrough|subscript|superscript|plain): Make text bold")
         );
     }
 
     #[test]
     fn examples_use_only_the_tools_there_are() {
         assert_eq!(examples(&tools()).len(), EXAMPLES.len());
-        let only_stories = EXAMPLES.iter().filter(|e| e.2 == "[]").count();
+        let story = |e: &&Example| e.1.iter().all(|(_, calls)| *calls == NONE);
+        let only_stories = EXAMPLES.iter().filter(story).count();
         assert_eq!(examples(&json!([])).len(), only_stories);
+        let several = examples(&tools())
+            .into_iter()
+            .find(|(question, _)| question.contains("boat"))
+            .unwrap();
+        assert!(several.0.contains("\n1 \"The boat was gone.\"\n2 \"Shorten"));
+        assert!(several.1.starts_with("1\n[]\n2\n[{\"tool\":\"rewrite\""));
     }
 
     #[test]
@@ -509,10 +726,85 @@ mod tests {
     fn the_model_sees_the_text_next_to_the_cursor() {
         let context =
             json!({ "before": "x".repeat(900) + "END", "after": "", "selection": "a\"b" });
-        let user = decide_user("en", "Delete it.", &context);
+        let user = decide_user("en", &["Delete it."], &context);
         assert!(user.len() < 400, "{user}");
         assert!(user.contains("xEND\"\nSelected: \"a\\\"b\"\nHeard (en): \"Delete it.\"\n"));
         assert!(!user.contains("After"));
         assert!(write_user("en", "a poem", "", &Value::Null).contains("new text"));
+    }
+
+    #[test]
+    fn a_passage_is_cut_into_sentences_without_losing_anything() {
+        for (heard, wanted) in [
+            ("He left. Delete that.", vec!["He left.", "Delete that."]),
+            (
+                "Stop! he cried. Then “Go.” Done",
+                vec!["Stop! he cried.", "Then “Go.”", "Done"],
+            ),
+            ("delete. the last. sentence.", vec!["delete. the last. sentence."]),
+            ("Version 3.5 is out… Save?", vec!["Version 3.5 is out…", "Save?"]),
+            ("他关上了门。删除最后一句。", vec!["他关上了门。", "删除最后一句。"]),
+            ("「行け。」彼は言った。", vec!["「行け。」", "彼は言った。"]),
+            ("वह गया। इसे हटाओ।", vec!["वह गया।", "इसे हटाओ।"]),
+            ("¿Quién? ¡Vete!", vec!["¿Quién?", "¡Vete!"]),
+            ("no end", vec!["no end"]),
+            ("  ", vec![]),
+        ] {
+            assert_eq!(sentences(heard), wanted);
+            let plain = |s: &str| s.split_whitespace().collect::<String>();
+            assert_eq!(plain(&sentences(heard).concat()), plain(heard));
+        }
+    }
+
+    #[test]
+    fn the_page_gets_only_parts_it_can_use() {
+        let save = json!({ "tool": "save", "args": {} });
+        let odd = json!({ "tool": "shell", "args": {} });
+        let parts = json!([
+            { "text": "A." },
+            { "heard": "Do it.", "calls": [odd] },
+            { "heard": "Save.", "calls": [save], "lead": 3.0 },
+            { "text": "Save me.", "maybe": [save], "lead": 0.5 },
+            { "text": "B.", "maybe": [] },
+        ]);
+        let (kept, dropped) = check_parts(&parts, &tools(), false);
+        assert!(dropped);
+        assert_eq!(
+            Value::Array(kept),
+            json!([
+                { "text": "A. Do it." },
+                { "heard": "Save.", "calls": [save] },
+                { "text": "Save me.", "maybe": [save] },
+                { "text": "B." },
+            ])
+        );
+        // The user said that it is an instruction: nothing of it is text.
+        let odd = json!([{ "heard": "Hm.", "calls": [odd] }]);
+        let (kept, dropped) = check_parts(&odd, &tools(), true);
+        assert!(dropped);
+        assert_eq!(kept, [json!({ "heard": "Hm.", "calls": [] })]);
+    }
+
+    #[test]
+    fn a_service_cannot_lose_a_sentence() {
+        let save = json!({ "tool": "save", "args": {} });
+        let reply = json!({ "parts": [
+            { "last": 1, "for": "text", "calls": [] },
+            { "last": 2, "for": "maybe", "calls": [save] },
+            { "last": 2, "for": "app", "calls": [save] },
+            { "last": 9, "for": "app", "calls": [save] },
+        ] });
+        assert_eq!(
+            cloud_parts(&reply, "One. Two. Three. Four.", false),
+            json!([
+                { "text": "One." },
+                { "text": "Two.", "maybe": [save] },
+                { "text": "Three. Four." },
+            ])
+        );
+        let whole = cloud_parts(&json!({}), "One. Two.", false);
+        assert_eq!(whole, json!([{ "text": "One. Two." }]));
+        let system = cloud_system(&tools());
+        assert!(system.contains(r#"{"calls":[],"for":"text","last":1}"#), "{system}");
     }
 }

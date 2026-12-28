@@ -175,6 +175,7 @@ impl Judge {
         let at = engine.open(&opening(&engine.template, q.lang == "tr"))?;
         let tokens = engine.tokens(&question(&engine.template, q), false);
         let batch = engine.read(&tokens, at)?;
-        Ok(engine.score(&batch, &self.yes) > engine.score(&batch, &self.no) + CLEARLY)
+        let last = batch.n_tokens() as usize - 1;
+        Ok(engine.score(last, &self.yes) > engine.score(last, &self.no) + CLEARLY)
     }
 }
