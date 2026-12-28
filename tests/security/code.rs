@@ -1,0 +1,231 @@
+//! Reads the source: the only address outside this computer is the model
+//! download, and only her pressing Download starts it.
+
+use std::path::{Path, PathBuf};
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The files under `dir` whose names end in `extension`, with their text.
+fn sources(dir: &str, extension: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut folders: Vec<PathBuf> = vec![root().join(dir)];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.to_string_lossy().ends_with(extension) {
+                let name = path.strip_prefix(root()).unwrap().to_string_lossy();
+                found.push((
+                    name.replace('\\', "/"),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+    }
+    assert!(!found.is_empty(), "nothing in {dir}");
+    found
+}
+
+/// Without the unit tests at the end of a file.
+fn shipped(text: &str) -> &str {
+    let end = ["#[cfg(test)]", "#[cfg(all(test"]
+        .iter()
+        .filter_map(|m| text.find(m))
+        .min();
+    &text[..end.unwrap_or(text.len())]
+}
+
+#[test]
+fn the_only_outside_address_is_the_model_download() {
+    let mut files = sources("src", ".rs");
+    files.extend(sources("llm/src", ".rs"));
+    files.extend(sources("ui", ".js"));
+    files.extend(sources("ui", ".html"));
+    files.extend(sources("ui", ".css"));
+    files.extend(sources("mac", ".swift"));
+    files.extend(sources("mac", ".sh"));
+    let mut downloads = Vec::new();
+    for (name, text) in &files {
+        for (at, _) in text.match_indices("://") {
+            let start = text[..at]
+                .rfind(|c: char| !c.is_ascii_alphabetic())
+                .map_or(0, |i| i + 1);
+            let url: String = text[start..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !"\"'`<>)\\".contains(*c))
+                .collect();
+            let local = url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1");
+            // The names of Word's XML formats; never opened.
+            let format = url.starts_with("http://schemas.openxmlformats.org/")
+                || url.starts_with("http://schemas.microsoft.com/")
+                || url.starts_with("http://www.w3.org/");
+            // The page of Rust's installer, printed as advice to the builder.
+            let advice = name == "mac/build-app.sh" && url.starts_with("https://rustup.rs");
+            if !local && !format && !advice {
+                downloads.push(format!("{name}: {url}"));
+            }
+        }
+    }
+    assert_eq!(
+        downloads,
+        ["src/models.rs: https://huggingface.co/{}/resolve/main/{}"]
+    );
+}
+
+#[test]
+fn nothing_else_uses_the_network() {
+    let mut files = sources("src", ".rs");
+    files.extend(sources("llm/src", ".rs"));
+    for (name, text) in &files {
+        let code = shipped(text);
+        for word in [
+            "ureq",
+            "reqwest",
+            "hyper::",
+            "TcpStream",
+            "UdpSocket",
+            "TcpListener",
+            "to_socket_addrs",
+            "libc::socket",
+            "libc::connect",
+            "\"curl\"",
+            "\"wget\"",
+        ] {
+            let allowed: &[&str] = match word {
+                "ureq" => &["src/models.rs"],
+                "TcpStream" => &["src/main.rs", "src/sandbox.rs"],
+                "UdpSocket" => &["src/sandbox.rs"],
+                "TcpListener" => &["src/main.rs"],
+                _ => &[],
+            };
+            assert!(
+                !code.contains(word) || allowed.contains(&name.as_str()),
+                "{name} uses {word}"
+            );
+        }
+        // The server connects to and listens on this computer only.
+        if name == "src/main.rs" {
+            for call in ["TcpStream::connect", "TcpListener::bind"] {
+                for (at, _) in code.match_indices(call) {
+                    let rest = &code[at + call.len()..];
+                    assert!(rest.starts_with("((\"127.0.0.1\""), "{call} in {name}");
+                }
+            }
+        }
+    }
+}
+
+/// A new dependency could bring its own network code: look at it, then list it.
+#[test]
+fn no_unreviewed_dependency() {
+    let known = [
+        "anyhow",
+        "axum",
+        "tokio",
+        "serde",
+        "serde_json",
+        "hound",
+        "zip",
+        "roxmltree",
+        "similar",
+        "ureq",
+        "transcribe-cpp",
+        "wry",
+        "tao",
+        "muda",
+        "libc",
+        "seccompiler",
+        "llama-cpp-2",
+    ];
+    for manifest in ["Cargo.toml", "llm/Cargo.toml"] {
+        let text = std::fs::read_to_string(root().join(manifest)).unwrap();
+        let mut dependencies = false;
+        for line in text.lines() {
+            if line.starts_with('[') {
+                dependencies = line.ends_with("dependencies]");
+                assert!(
+                    !line.contains("dependencies."),
+                    "{manifest}: unreviewed table {line}"
+                );
+            } else if dependencies && !line.starts_with('#') {
+                if let Some((name, _)) = line.split_once('=') {
+                    let name = name.trim();
+                    assert!(known.contains(&name), "{manifest}: new dependency {name}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_download_route_starts_a_download() {
+    let mut calls = Vec::new();
+    for (name, text) in &sources("src", ".rs") {
+        let code = shipped(text);
+        calls.extend(
+            code.match_indices(".download(")
+                .map(|(at, _)| (name.clone(), code[..at].to_string())),
+        );
+        if name == "src/models.rs" {
+            // Its definition and the one call inside `download`.
+            assert_eq!(code.matches("fetch(").count(), 2);
+        }
+    }
+    assert_eq!(calls.len(), 1, "one caller of download()");
+    let (name, before) = &calls[0];
+    assert_eq!(name, "src/web.rs");
+    let function = &before[before.rfind("async fn ").unwrap()..];
+    assert!(function.starts_with("async fn download_model("));
+    let web = std::fs::read_to_string(root().join("src/web.rs")).unwrap();
+    assert_eq!(web.matches("download_model").count(), 2);
+    assert!(web.contains("post(download_model)"));
+}
+
+#[test]
+fn the_page_loads_nothing_from_outside() {
+    let mut files = sources("ui", ".js");
+    files.extend(sources("ui", ".html"));
+    files.extend(sources("ui", ".css"));
+    for (name, text) in &files {
+        for word in [
+            "XMLHttpRequest",
+            "WebSocket",
+            "EventSource",
+            "sendBeacon",
+            "RTCPeerConnection",
+            "window.open",
+            "location.href",
+            "location.assign",
+            "location.replace",
+            "importScripts",
+            "@import",
+            "\"//",
+            "'//",
+            "`//",
+            "url(//",
+        ] {
+            assert!(!text.contains(word), "{name} contains {word}");
+        }
+        for attribute in ["src=\"", "href=\""] {
+            for (at, _) in text.match_indices(attribute) {
+                let value = &text[at + attribute.len()..];
+                assert!(value.starts_with('/'), "{name}: {attribute}{value:.40}");
+            }
+        }
+        // The page asks the server in one place, and only by path.
+        let fetches = usize::from(name == "ui/app.js");
+        assert_eq!(text.matches("fetch(").count(), fetches, "{name}");
+        for (at, _) in text.match_indices("api(") {
+            let argument = &text[at + 4..];
+            assert!(
+                text[..at].ends_with("function ")
+                    || argument.starts_with("\"/api/")
+                    || argument.starts_with("`/api/"),
+                "{name}: api({argument:.40}"
+            );
+        }
+    }
+}
