@@ -9,11 +9,13 @@
 use crate::doc::{page_twips, Block, Doc, Run, Settings};
 use anyhow::{Context, Result};
 use roxmltree::Node;
+use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt::Write as _,
     io::{Cursor, Read, Write},
     ops::Range,
+    time::{Duration, Instant},
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
@@ -398,8 +400,7 @@ struct Atom {
     piece: Piece,
     format: Run,
     props: Props,
-    /// Opening tag of the hyperlink this sits in.
-    link: Option<String>,
+    wraps: Wraps,
 }
 
 struct Para {
@@ -411,6 +412,8 @@ struct Para {
     props: Props,
     atoms: Vec<Atom>,
     block: Block,
+    /// Formatting the paragraph's style gives all its text.
+    base: Run,
 }
 
 struct Top {
@@ -419,6 +422,7 @@ struct Top {
 }
 
 struct Parsed {
+    body_xml: String,
     settings: Settings,
     paras: Vec<Para>,
     tops: Vec<Top>,
@@ -441,36 +445,64 @@ struct Reader<'x> {
 }
 
 impl Reader<'_> {
-    fn atoms(&mut self, node: Node, base: &Run, link: Option<&str>, out: &mut Vec<Atom>) {
+    /// The start tag of an element, as written in the file.
+    fn open_tag(&self, node: Node) -> String {
+        let text = &self.xml[node.range()];
+        text[..text.find('>').map_or(0, |i| i + 1)].to_string()
+    }
+
+    fn atoms(&mut self, node: Node, base: &Run, wraps: &Wraps, out: &mut Vec<Atom>) {
         for c in node.children().filter(Node::is_element) {
             let opaque = |xml: Range<usize>| Atom {
                 piece: Piece::Opaque { xml, in_run: false },
                 format: Run::default(),
                 props: Props::new(),
-                link: link.map(String::from),
+                wraps: wraps.clone(),
+            };
+            let wrapped = |open: String, close: &'static str| {
+                let mut wraps = wraps.clone();
+                wraps.push((open, close));
+                wraps
             };
             match c.tag_name().name() {
-                "r" => self.run(c, base, link, out),
-                "pPr" | "proofErr" => {}
+                "r" => self.run(c, base, wraps, out),
+                "pPr" | "proofErr" | "sdtPr" | "sdtEndPr" | "smartTagPr" => {}
                 "hyperlink" => {
-                    let open = &self.xml[c.range()];
-                    let open = &open[..open.find('>').map_or(0, |i| i + 1)];
-                    let open = open.to_string();
-                    self.atoms(c, base, Some(&open), out);
+                    let inner = wrapped(self.open_tag(c), "</w:hyperlink>");
+                    self.atoms(c, base, &inner, out);
                 }
+                "ins" => {
+                    self.kept.insert("tracked changes");
+                    let inner = wrapped(self.open_tag(c), "</w:ins>");
+                    self.atoms(c, base, &inner, out);
+                }
+                "fldSimple" => {
+                    self.kept.insert("automatic fields");
+                    let inner = wrapped(self.open_tag(c), "</w:fldSimple>");
+                    self.atoms(c, base, &inner, out);
+                }
+                "sdt" => match child(c, "sdtContent") {
+                    Some(content) => {
+                        let mut open = self.xml[c.range().start..content.range().start].to_string();
+                        open.push_str(&self.open_tag(content));
+                        let inner = wrapped(open, "</w:sdtContent></w:sdt>");
+                        self.atoms(content, base, &inner, out);
+                    }
+                    None => out.push(opaque(c.range())),
+                },
                 "del" | "moveFrom" => {
                     self.kept.insert("tracked changes");
                     out.push(opaque(c.range()));
                 }
                 "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd"
                 | "oMath" | "oMathPara" => out.push(opaque(c.range())),
-                // Inserted text, content controls, simple fields and the like.
-                _ => self.atoms(c, base, link, out),
+                // Moved text, smart tags and the like.
+                _ => self.atoms(c, base, wraps, out),
             }
         }
     }
 
-    fn run(&mut self, r: Node, base: &Run, link: Option<&str>, out: &mut Vec<Atom>) {
+    fn run(&mut self, r: Node, base: &Run, wraps: &Wraps, out: &mut Vec<Atom>) {
         let props = child(r, "rPr");
         let mut start = base.clone();
         if let Some(look) = props
@@ -500,7 +532,7 @@ impl Reader<'_> {
                 piece,
                 format: format.clone(),
                 props: props.clone(),
-                link: link.map(String::from),
+                wraps: wraps.clone(),
             })
         };
         for part in r.children().filter(Node::is_element) {
@@ -565,7 +597,7 @@ impl Reader<'_> {
                     };
                 }
                 let mut atoms = Vec::new();
-                self.atoms(node, &base, None, &mut atoms);
+                self.atoms(node, &base, &Vec::new(), &mut atoms);
                 let mut runs: Vec<Run> = Vec::new();
                 for atom in &atoms {
                     let Piece::Char(c) = atom.piece else {
@@ -579,8 +611,8 @@ impl Reader<'_> {
                         }),
                     }
                 }
-                let src = Some(self.paras.len() as u32);
                 self.paras.push(Para {
+                    base,
                     xml: node.range(),
                     top,
                     cell,
@@ -590,7 +622,6 @@ impl Reader<'_> {
                         style: style.into(),
                         align,
                         runs,
-                        src,
                     },
                 });
             }
@@ -699,6 +730,7 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
     let end = body.range().start + outer.rfind("</").context("the Word file has no text")?;
 
     Ok(Parsed {
+        body_xml: body_xml.to_string(),
         settings,
         paras: reader.paras,
         tops,
@@ -734,26 +766,31 @@ pub fn read(bytes: &[u8], title: &str) -> Result<(Doc, Vec<String>)> {
 }
 
 // ------------------------------------------------------- saving on the original
+//
+// The original paragraphs and the edited ones are compared as one stream of
+// characters and paragraph ends, so it does not matter how the text got where
+// it is: typing, splitting, merging, restyling or pasting. Characters that
+// survive keep their original formatting, and things the editor cannot show
+// (footnote marks, fields, bookmarks, pictures) stay where they were.
 
-/// A paragraph's text as the editor would give it back, for comparison.
-fn chars(block: &Block, s: &Settings) -> Vec<(char, Format)> {
-    let mut out = Vec::new();
-    for run in &block.runs {
-        let mut format = run.clone();
-        // The editor drops formatting that only repeats the document's own.
-        if format.font.as_deref() == Some(s.font.as_str()) {
-            format.font = None;
-        }
-        if block.style == "p" && format.size == Some(s.size) {
-            format.size = None;
-        }
-        let format = key(&format);
-        out.extend(run.text.chars().map(|c| (plain(c), format.clone())));
+/// A character as the editor shows it, or the end of a paragraph.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Token {
+    Char(char, Format),
+    End,
+}
+
+/// Formatting as the editor reports it: what only repeats the document's own
+/// font or size is left out.
+fn shown(run: &Run, style: &str, s: &Settings) -> Format {
+    let mut format = run.clone();
+    if format.font.as_deref() == Some(s.font.as_str()) {
+        format.font = None;
     }
-    while out.last().is_some_and(|(c, _)| *c == '\n') {
-        out.pop();
+    if style == "p" && format.size == Some(s.size) {
+        format.size = None;
     }
-    out
+    key(&format)
 }
 
 fn plain(c: char) -> char {
@@ -764,19 +801,173 @@ fn plain(c: char) -> char {
     }
 }
 
-fn unchanged(block: &Block, para: &Para, s: &Settings) -> bool {
-    block.style == para.block.style
-        && block.align == para.block.align
-        && chars(block, s) == chars(&para.block, s)
+#[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct Shape {
+    style: String,
+    align: Option<String>,
+    text: Vec<(char, Format)>,
 }
 
-/// Paragraph properties: the original ones, with style and alignment brought up
-/// to date. `copy` is for a paragraph added after `para`, as Enter does in Word.
-fn paragraph_props(para: &Para, block: &Block, copy: bool, style: Option<&str>) -> String {
-    let mut props = para.props.clone();
-    if copy {
-        props.retain(|(n, _)| !matches!(n.as_str(), "sectPr" | "pageBreakBefore" | "pPrChange"));
+fn shape(block: &Block, s: &Settings) -> Shape {
+    let mut text = Vec::new();
+    for run in &block.runs {
+        let format = shown(run, &block.style, s);
+        text.extend(run.text.chars().map(|c| (plain(c), format.clone())));
     }
+    Shape {
+        style: block.style.clone(),
+        align: block.align.clone(),
+        text,
+    }
+}
+
+/// A tag that surrounds runs (hyperlink, content control, field, insertion).
+type Wraps = Vec<(String, &'static str)>;
+
+/// One character or kept element on its way into the new file.
+#[derive(Clone)]
+struct Out {
+    wraps: Wraps,
+    props: Props,
+    content: Result<char, Range<usize>>,
+    in_run: bool,
+}
+
+impl Out {
+    fn of(atom: &Atom) -> Out {
+        let (content, in_run) = match &atom.piece {
+            Piece::Char(c) => (Ok(*c), true),
+            Piece::Opaque { xml, in_run } => (Err(xml.clone()), *in_run),
+        };
+        Out {
+            wraps: atom.wraps.clone(),
+            props: atom.props.clone(),
+            content,
+            in_run,
+        }
+    }
+}
+
+struct OutPara {
+    /// The original paragraph it replaces or follows; `None` goes into the body
+    /// before the element at `before`.
+    home: Option<usize>,
+    before: usize,
+    /// Set while it is exactly the original, which is then copied as it is.
+    verbatim: bool,
+    props: Props,
+    pieces: Vec<Out>,
+}
+
+fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<String>) -> String {
+    let mut out = String::new();
+    let mut open: Wraps = Vec::new();
+    // Closing tags of the wrappers that were actually written.
+    let mut closers: Vec<Option<&'static str>> = Vec::new();
+    let mut text = String::new();
+    let mut text_props = String::new();
+    let flush = |out: &mut String, text: &mut String, props: &str| {
+        if !text.is_empty() {
+            out.push_str("<w:r>");
+            out.push_str(props);
+            text_xml(out, text);
+            out.push_str("</w:r>");
+            text.clear();
+        }
+    };
+    for piece in pieces {
+        let props = props_xml("rPr", piece.props.clone(), RPR);
+        let changes = piece.wraps != open;
+        if changes || props != text_props || piece.content.is_err() {
+            flush(&mut out, &mut text, &text_props);
+        }
+        if changes {
+            let same = open
+                .iter()
+                .zip(&piece.wraps)
+                .take_while(|(a, b)| a == b)
+                .count();
+            for close in closers.drain(same..).rev().flatten() {
+                out.push_str(close);
+            }
+            for (tag, close) in piece.wraps.iter().skip(same) {
+                // Content controls, fields and insertions carry ids or results
+                // that may appear only once; a link may be repeated.
+                let write = *close == "</w:hyperlink>" || used.insert(tag.clone());
+                if write {
+                    out.push_str(tag);
+                }
+                closers.push(write.then_some(*close));
+            }
+            open = piece.wraps.clone();
+        }
+        text_props = props;
+        match &piece.content {
+            Ok(c) => text.push(*c),
+            Err(range) if piece.in_run => {
+                let _ = write!(out, "<w:r>{text_props}{}</w:r>", &xml[range.clone()]);
+            }
+            Err(range) => out.push_str(&xml[range.clone()]),
+        }
+    }
+    flush(&mut out, &mut text, &text_props);
+    for close in closers.into_iter().rev().flatten() {
+        out.push_str(close);
+    }
+    out
+}
+
+/// Properties that hide or move text; newly typed text must not pick them up.
+const UNSEEN: &[&str] = &[
+    "vanish",
+    "specVanish",
+    "webHidden",
+    "strike",
+    "dstrike",
+    "vertAlign",
+    "rPrChange",
+];
+/// Properties the editor controls itself.
+const EDITABLE: &[&str] = &[
+    "rStyle", "rFonts", "b", "bCs", "i", "iCs", "u", "sz", "szCs",
+];
+
+/// Formatting for text the file did not have in this form: that of `near`
+/// (colour, language…) with the editor's own settings on top. `inside` means
+/// the text sits within one formatted stretch, which it then joins.
+fn new_props(
+    near: Option<&Atom>,
+    inside: bool,
+    run: &Run,
+    style: &str,
+    base: &Run,
+    s: &Settings,
+) -> Props {
+    let mut props = near.map(|a| a.props.clone()).unwrap_or_default();
+    if !inside {
+        props.retain(|(n, _)| !UNSEEN.contains(&n.as_str()));
+    }
+    let format = shown(run, style, s);
+    if near.is_none_or(|a| shown(&a.format, style, s) != format) {
+        props.retain(|(n, _)| !EDITABLE.contains(&n.as_str()));
+        props.extend(own_run_props(run));
+        // Switch off what the paragraph's style would otherwise switch on.
+        for (on, wanted, name, off) in [
+            (base.b, run.b, "b", r#"<w:b w:val="0"/>"#),
+            (base.i, run.i, "i", r#"<w:i w:val="0"/>"#),
+            (base.u, run.u, "u", r#"<w:u w:val="none"/>"#),
+        ] {
+            if on && !wanted {
+                props.push((name.into(), off.into()));
+            }
+        }
+    }
+    props
+}
+
+/// Paragraph properties of `para`, brought up to date with `block`.
+fn paragraph_props(para: &Para, block: &Block, style: Option<&str>) -> Props {
+    let mut props = para.props.clone();
     if block.style != para.block.style {
         props.retain(|(n, _)| !matches!(n.as_str(), "pStyle" | "outlineLvl" | "numPr"));
         if let Some(id) = style {
@@ -791,174 +982,21 @@ fn paragraph_props(para: &Para, block: &Block, copy: bool, style: Option<&str>) 
         let v = jc(block.align.as_deref()).unwrap_or("left");
         props.push(("jc".into(), format!(r#"<w:jc w:val="{v}"/>"#)));
     }
-    props_xml("pPr", props, PPR)
-}
-
-/// Formatting for newly typed text: that of `near` (colour, language…) with the
-/// editor's own settings on top.
-fn new_props(near: Option<&Atom>, format: &Run) -> Props {
-    let mut props = near.map(|a| a.props.clone()).unwrap_or_default();
-    props.retain(|(n, _)| {
-        !matches!(
-            n.as_str(),
-            "rStyle"
-                | "rFonts"
-                | "b"
-                | "bCs"
-                | "i"
-                | "iCs"
-                | "u"
-                | "sz"
-                | "szCs"
-                | "strike"
-                | "dstrike"
-                | "vertAlign"
-                | "vanish"
-                | "rPrChange"
-        )
-    });
-    props.extend(own_run_props(format));
     props
 }
 
-/// A character or kept element on its way back into the file.
-struct Out {
-    link: Option<String>,
-    props: String,
-    content: Result<char, Range<usize>>,
-    in_run: bool,
-}
-
-/// The paragraph's runs after editing. Whatever lies before and after the
-/// changed stretch stays exactly as formatted, footnote marks included.
-fn edited_runs(para: &Para, block: &Block, xml: &str, s: &Settings) -> String {
-    let old: Vec<usize> = (0..para.atoms.len())
-        .filter(|&i| matches!(para.atoms[i].piece, Piece::Char(_)))
-        .collect();
-    let old_chars = chars(&para.block, s);
-    let new_chars = chars(block, s);
-    let new_runs: Vec<(char, &Run)> = block
-        .runs
-        .iter()
-        .flat_map(|r| r.text.chars().map(move |c| (c, r)))
-        .collect();
-    let n = new_chars.len().min(old_chars.len());
-    let prefix = (0..n).take_while(|&i| old_chars[i] == new_chars[i]).count();
-    let suffix = (0..n - prefix)
-        .take_while(|&i| old_chars[old_chars.len() - 1 - i] == new_chars[new_chars.len() - 1 - i])
-        .count();
-    let from = old.get(prefix).copied().unwrap_or(para.atoms.len());
-    let to = old
-        .get(old_chars.len() - suffix)
-        .copied()
-        .unwrap_or(para.atoms.len())
-        .max(from);
-
-    let before = old.iter().take(prefix).next_back().map(|&i| &para.atoms[i]);
-    let after = old.get(old_chars.len() - suffix).map(|&i| &para.atoms[i]);
-    let link = match (before, after) {
-        (Some(a), Some(b)) if a.link == b.link => a.link.clone(),
-        _ => None,
-    };
-
-    let keep = |out: &mut Vec<Out>, atom: &Atom| {
-        let (content, in_run) = match &atom.piece {
-            Piece::Char(c) => (Ok(*c), true),
-            Piece::Opaque { xml, in_run } => (Err(xml.clone()), *in_run),
-        };
-        out.push(Out {
-            link: atom.link.clone(),
-            props: props_xml("rPr", atom.props.clone(), RPR),
-            content,
-            in_run,
-        });
-    };
-    let mut kept = Vec::new();
-    para.atoms[..from].iter().for_each(|a| keep(&mut kept, a));
-    for &(c, run) in &new_runs[prefix..new_chars.len() - suffix] {
-        let format = &chars(
-            &Block {
-                runs: vec![Run {
-                    text: "x".into(),
-                    ..run.clone()
-                }],
-                ..block.clone()
-            },
-            s,
-        )[0]
-        .1;
-        let same = |a: &&Atom| {
-            matches!(a.piece, Piece::Char(_)) && {
-                let mut f = a.format.clone();
-                f.font = f.font.filter(|x| *x != s.font);
-                f.size = f.size.filter(|x| block.style != "p" || *x != s.size);
-                key(&f) == *format
-            }
-        };
-        let props = match [before, after].into_iter().flatten().find(|a| same(a)) {
-            Some(a) => a.props.clone(),
-            None => new_props(before.or(after), run),
-        };
-        kept.push(Out {
-            link: link.clone(),
-            props: props_xml("rPr", props, RPR),
-            content: Ok(c),
-            in_run: true,
-        });
+fn fresh_props(block: &Block, style: Option<&str>) -> Props {
+    let mut props = Props::new();
+    if let Some(id) = style {
+        props.push((
+            "pStyle".into(),
+            format!(r#"<w:pStyle w:val="{}"/>"#, esc(id)),
+        ));
     }
-    // Marks inside the rewritten stretch move to its end rather than vanish.
-    para.atoms[from..to]
-        .iter()
-        .filter(|a| matches!(a.piece, Piece::Opaque { .. }))
-        .for_each(|a| keep(&mut kept, a));
-    para.atoms[to..].iter().for_each(|a| keep(&mut kept, a));
-    let mut out = String::new();
-    let mut open_link = None;
-    let mut text = String::new();
-    let mut text_props = String::new();
-    let flush = |out: &mut String, text: &mut String, props: &str| {
-        if !text.is_empty() {
-            out.push_str("<w:r>");
-            out.push_str(props);
-            text_xml(out, text);
-            out.push_str("</w:r>");
-            text.clear();
-        }
-    };
-    for Out {
-        link,
-        props,
-        content,
-        in_run,
-    } in kept
-    {
-        let link_changes = link != open_link;
-        if link_changes || props != text_props || content.is_err() {
-            flush(&mut out, &mut text, &text_props);
-        }
-        if link_changes {
-            if open_link.is_some() {
-                out.push_str("</w:hyperlink>");
-            }
-            if let Some(tag) = &link {
-                out.push_str(tag);
-            }
-            open_link = link;
-        }
-        text_props = props;
-        match content {
-            Ok(c) => text.push(c),
-            Err(range) if in_run => {
-                let _ = write!(out, "<w:r>{text_props}{}</w:r>", &xml[range]);
-            }
-            Err(range) => out.push_str(&xml[range]),
-        }
+    if let Some(v) = jc(block.align.as_deref()) {
+        props.push(("jc".into(), format!(r#"<w:jc w:val="{v}"/>"#)));
     }
-    flush(&mut out, &mut text, &text_props);
-    if open_link.is_some() {
-        out.push_str("</w:hyperlink>");
-    }
-    out
+    props
 }
 
 struct Body {
@@ -967,150 +1005,474 @@ struct Body {
     notes: BTreeSet<&'static str>,
 }
 
-fn rebuild(doc: &Doc, parsed: &Parsed, xml: &str) -> Body {
-    let s = &parsed.settings;
-    let blocks = &doc.blocks;
+struct Builder<'a> {
+    parsed: &'a Parsed,
+    blocks: &'a [Block],
+    out: Vec<OutPara>,
+    /// Pieces of the paragraph being put together.
+    pieces: Vec<Out>,
+    /// A section break whose paragraph is gone, waiting for a new home.
+    section: Option<(String, String)>,
+    /// The original paragraph whose first part has just been split off.
+    split: Option<usize>,
+    notes: BTreeSet<&'static str>,
+}
 
-    // Each original paragraph belongs to one block. The browser copies the
-    // mark when a paragraph is split, so pick the closest of the claimants.
-    let mut owner: HashMap<u32, usize> = HashMap::new();
-    let score = |b: &Block| {
-        let para = &parsed.paras[b.src.unwrap_or(0) as usize];
-        (
-            unchanged(b, para, s),
-            b.runs.iter().map(|r| r.text.len()).sum::<usize>(),
-        )
-    };
-    for (i, block) in blocks.iter().enumerate() {
-        let Some(src) = block.src.filter(|&n| (n as usize) < parsed.paras.len()) else {
-            continue;
+impl Builder<'_> {
+    fn style(&self, block: &Block) -> Option<String> {
+        let kind = style_id(&block.style)?;
+        let own = self.parsed.style_ids.get(block.style.as_str());
+        Some(own.cloned().unwrap_or_else(|| kind.to_string()))
+    }
+
+    fn in_table(&self, para: usize) -> bool {
+        !self.parsed.tops[self.parsed.paras[para].top].paragraph
+    }
+
+    fn push(&mut self, mut para: OutPara) {
+        if let Some(section) = self.section.take() {
+            // The break closes a section, so it goes on the last paragraph
+            // written before the one that lost it.
+            match self.out.last_mut() {
+                Some(last) if last.props.iter().all(|(n, _)| n != "sectPr") => {
+                    last.props.push(section);
+                    last.verbatim = false;
+                }
+                _ => {
+                    para.props.push(section);
+                    para.verbatim = false;
+                }
+            }
+        }
+        self.out.push(para);
+    }
+
+    /// Ends block `b`. `old` is the original paragraph whose end it keeps, if
+    /// any; otherwise `at` is where in the original this new end appears.
+    fn end_paragraph(&mut self, b: usize, old: Option<usize>, at: usize, mid: bool) {
+        let parsed = self.parsed;
+        let block = &self.blocks[b];
+        let style = self.style(block);
+        let pieces = std::mem::take(&mut self.pieces);
+        if let Some(n) = old {
+            let para = &parsed.paras[n];
+            let s = &parsed.settings;
+            let same = shape(block, s) == shape(&para.block, s)
+                && pieces.len() == para.atoms.len()
+                && pieces.iter().zip(&para.atoms).all(|(p, a)| {
+                    let a = Out::of(a);
+                    p.content == a.content && p.props == a.props
+                });
+            let mut props = paragraph_props(para, block, style.as_deref());
+            // The second half of a split does not start a new page again.
+            if self.split.take() == Some(n) {
+                props.retain(|(name, _)| name != "pageBreakBefore");
+            }
+            self.push(OutPara {
+                home: Some(n),
+                before: para.top,
+                verbatim: same,
+                props,
+                pieces,
+            });
+            return;
+        }
+        let paras = &parsed.paras;
+        // Splitting a paragraph: both halves look like it, and a section break
+        // stays with the last one.
+        if mid && at < paras.len() {
+            let mut props = paragraph_props(&paras[at], block, style.as_deref());
+            props.retain(|(n, _)| !matches!(n.as_str(), "sectPr" | "pPrChange"));
+            if self.split.replace(at) == Some(at) {
+                props.retain(|(n, _)| n != "pageBreakBefore");
+            }
+            self.push(OutPara {
+                home: Some(at),
+                before: paras[at].top,
+                verbatim: false,
+                props,
+                pieces,
+            });
+            return;
+        }
+        // A new paragraph between two: it carries on like the one before it,
+        // as Enter does in Word.
+        let prev = at.checked_sub(1).map(|i| (i, &paras[i]));
+        let next = paras.get(at);
+        let like = |p: &Para| p.block.style == block.style;
+        let model = prev
+            .filter(|(_, p)| like(p))
+            .map(|(i, p)| (p, Some(i)))
+            .or_else(|| next.filter(|p| like(p)).map(|p| (p, None)));
+        let props = match model {
+            Some((para, _)) => {
+                let mut props = paragraph_props(para, block, style.as_deref());
+                props.retain(|(n, _)| {
+                    !matches!(n.as_str(), "sectPr" | "pageBreakBefore" | "pPrChange")
+                });
+                props
+            }
+            None => fresh_props(block, style.as_deref()),
         };
-        match owner.get(&src) {
-            Some(&j) if score(&blocks[j]) >= score(block) => {}
-            _ => {
-                owner.insert(src, i);
+        // It belongs inside a table only when it is between two cells of one,
+        // or right after a paragraph of one with more to come.
+        let inside = prev.and_then(|(i, p)| {
+            let same_table = self.in_table(i) && next.is_some_and(|n| n.top == p.top);
+            same_table.then_some(i)
+        });
+        let before = next.map_or(parsed.tops.len(), |p| p.top);
+        let home = inside.or_else(|| prev.map(|(i, _)| i).filter(|&i| !self.in_table(i)));
+        self.push(OutPara {
+            home,
+            before,
+            verbatim: false,
+            props,
+            pieces,
+        });
+    }
+
+    /// Compares a changed stretch of the original (`paras`) with the blocks
+    /// that replace it.
+    fn stretch(&mut self, paras: Range<usize>, blocks: Range<usize>) {
+        let parsed = self.parsed;
+        let s = &parsed.settings;
+        // The old stream, remembering where each token came from.
+        let mut old = Vec::new();
+        let mut from = Vec::new();
+        // Kept elements, each before the old token at its position.
+        let mut marks: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut mark_atoms: Vec<&Atom> = Vec::new();
+        for n in paras.clone() {
+            let para = &parsed.paras[n];
+            for (i, atom) in para.atoms.iter().enumerate() {
+                match atom.piece {
+                    Piece::Char(c) => {
+                        old.push(Token::Char(
+                            plain(c),
+                            shown(&atom.format, &para.block.style, s),
+                        ));
+                        from.push((n, i));
+                        marks.push(Vec::new());
+                    }
+                    Piece::Opaque { .. } => {
+                        marks
+                            .last_mut()
+                            .expect("never empty")
+                            .push(mark_atoms.len());
+                        mark_atoms.push(atom);
+                    }
+                }
+            }
+            old.push(Token::End);
+            from.push((n, para.atoms.len()));
+            marks.push(Vec::new());
+        }
+        let mut new = Vec::new();
+        let mut to = Vec::new();
+        for b in blocks {
+            let block = &self.blocks[b];
+            for run in &block.runs {
+                let format = shown(run, &block.style, s);
+                for c in run.text.chars() {
+                    new.push(Token::Char(plain(c), format.clone()));
+                    to.push((b, Some((run, c))));
+                }
+            }
+            new.push(Token::End);
+            to.push((b, None));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let ops = capture_diff_slices_deadline(Algorithm::Myers, &old, &new, Some(deadline));
+        let mut deleted = vec![false; old.len()];
+        for op in &ops {
+            if op.tag() != DiffTag::Equal {
+                op.old_range().for_each(|i| deleted[i] = true);
+            }
+        }
+
+        // Elements before old token `i` go out when the stream reaches it.
+        let mut placed = 0;
+        let mut place = |builder: &mut Self, upto: usize| {
+            while placed <= upto && placed < marks.len() {
+                let gone = |i: usize| i < deleted.len() && deleted[i];
+                for &m in &marks[placed] {
+                    let atom = mark_atoms[m];
+                    if let Piece::Opaque { xml, .. } = &atom.piece {
+                        let visible = ["footnoteReference", "endnoteReference", "drawing", "pict"];
+                        let text = &parsed.body_xml[xml.clone()];
+                        if visible.iter().any(|k| text.contains(k))
+                            && gone(placed)
+                            && (placed == 0 || gone(placed - 1))
+                        {
+                            builder.notes.insert(
+                                "a footnote or picture stayed although the text around it was removed",
+                            );
+                        }
+                    }
+                    builder.pieces.push(Out::of(atom));
+                }
+                placed += 1;
+            }
+        };
+        let atom_at = |i: usize| {
+            let (n, a) = from[i];
+            parsed.paras[n].atoms.get(a)
+        };
+        // Whether the paragraph being built already holds original characters.
+        let mut started = false;
+
+        for op in ops {
+            let (o, n) = (op.old_range(), op.new_range());
+            if op.tag() == DiffTag::Equal {
+                for (i, j) in o.zip(n) {
+                    place(self, i);
+                    match old[i] {
+                        Token::Char(..) => {
+                            let atom = atom_at(i).expect("a character has an atom");
+                            let mut piece = Out::of(atom);
+                            // Keep the file's own character (a non-breaking space).
+                            piece.content = match atom.piece {
+                                Piece::Char(c) => Ok(c),
+                                Piece::Opaque { .. } => piece.content,
+                            };
+                            self.pieces.push(piece);
+                            started = true;
+                        }
+                        Token::End => {
+                            let para = from[i].0;
+                            self.end_paragraph(to[j].0, Some(para), para, false);
+                            started = false;
+                        }
+                    }
+                }
+                continue;
+            }
+            // Removed text: its section break must survive.
+            if !o.is_empty() {
+                place(self, o.end - 1);
+            }
+            for i in o.clone() {
+                if old[i] == Token::End {
+                    let section = parsed.paras[from[i].0]
+                        .props
+                        .iter()
+                        .find(|(name, _)| name == "sectPr");
+                    if let Some(section) = section {
+                        self.section = Some(section.clone());
+                    }
+                }
+            }
+            if n.is_empty() {
+                continue;
+            }
+            // Inserted text goes after whatever was kept at this position,
+            // except whole paragraphs put in front of one: what that one
+            // starts with stays with it.
+            let at = o.end;
+            let before_paragraph = o.is_empty()
+                && new[n.end - 1] == Token::End
+                && (at == 0 || old[at - 1] == Token::End);
+            if !before_paragraph {
+                place(self, at.min(old.len()));
+            } else if at > 0 {
+                place(self, at - 1);
+            }
+            let para = from.get(at).map_or(paras.end, |f| f.0);
+            for j in n {
+                let (b, ch) = to[j];
+                let Some((run, c)) = ch else {
+                    // In the middle of an original paragraph this is a split.
+                    let mid = started
+                        || (at < old.len() && at > 0 && matches!(old[at - 1], Token::Char(..)));
+                    self.end_paragraph(b, None, para, mid);
+                    started = false;
+                    continue;
+                };
+                let block = &self.blocks[b];
+                // The neighbours in the original paragraph at this position.
+                let before = (at > 0 && matches!(old[at - 1], Token::Char(..)))
+                    .then(|| atom_at(at - 1))
+                    .flatten();
+                let after = (at < old.len() && matches!(old[at], Token::Char(..)))
+                    .then(|| atom_at(at))
+                    .flatten();
+                // The same letter as before, only formatted differently: build
+                // on the formatting it had.
+                let twin = (o.start..o.end)
+                    .nth(j - op.new_range().start)
+                    .filter(|&i| matches!(old[i], Token::Char(x, _) if x == plain(c)))
+                    .and_then(atom_at);
+                let inside = twin.is_some()
+                    || matches!((before, after), (Some(a), Some(z)) if a.props == z.props);
+                let wraps = match (twin, before, after) {
+                    (Some(t), ..) => t.wraps.clone(),
+                    (_, Some(a), Some(z)) if a.wraps == z.wraps => a.wraps.clone(),
+                    _ => Vec::new(),
+                };
+                // A new paragraph takes after the text around it.
+                let letter = |a: &&Atom| matches!(a.piece, Piece::Char(_));
+                let near = twin.or(before).or(after).or_else(|| {
+                    let (earlier, later) = parsed.paras.split_at(para.min(parsed.paras.len()));
+                    let last = earlier.iter().rev().take(3);
+                    last.flat_map(|p| p.atoms.iter().rev())
+                        .find(letter)
+                        .or_else(|| later.iter().take(3).flat_map(|p| &p.atoms).find(letter))
+                });
+                let base = parsed
+                    .paras
+                    .get(para.min(parsed.paras.len().saturating_sub(1)))
+                    .filter(|p| p.block.style == block.style)
+                    .map(|p| p.base.clone())
+                    .unwrap_or_default();
+                self.pieces.push(Out {
+                    wraps,
+                    props: new_props(near, inside, run, &block.style, &base, s),
+                    content: Ok(c),
+                    in_run: true,
+                });
+            }
+        }
+        place(self, old.len());
+        // Kept elements after the last paragraph end join the previous one.
+        if !self.pieces.is_empty() {
+            let left = std::mem::take(&mut self.pieces);
+            match self.out.last_mut() {
+                Some(last) => {
+                    last.pieces.extend(left);
+                    last.verbatim = false;
+                }
+                None => self.pieces = left,
             }
         }
     }
-    let owned: Vec<Option<usize>> = blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| {
-            b.src
-                .filter(|n| owner.get(n) == Some(&i))
-                .map(|n| n as usize)
-        })
-        .collect();
+}
 
-    let style = |b: &Block| {
-        let kind = style_id(&b.style)?;
-        Some(
-            parsed
-                .style_ids
-                .get(b.style.as_str())
-                .cloned()
-                .unwrap_or_else(|| kind.to_string()),
+fn rebuild(doc: &Doc, parsed: &Parsed) -> Body {
+    let s = &parsed.settings;
+    let xml = parsed.body_xml.as_str();
+    let mut b = Builder {
+        parsed,
+        blocks: &doc.blocks,
+        out: Vec::new(),
+        pieces: Vec::new(),
+        section: None,
+        split: None,
+        notes: BTreeSet::new(),
+    };
+
+    // First match whole unchanged paragraphs, then look inside what is left.
+    let old: Vec<Shape> = parsed.paras.iter().map(|p| shape(&p.block, s)).collect();
+    let new: Vec<Shape> = doc.blocks.iter().map(|x| shape(x, s)).collect();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &old, &new, Some(deadline));
+    let mut pending: Option<(Range<usize>, Range<usize>)> = None;
+    for op in ops {
+        let (o, n) = (op.old_range(), op.new_range());
+        if op.tag() != DiffTag::Equal {
+            let p = pending.get_or_insert((o.start..o.start, n.start..n.start));
+            p.0.end = o.end;
+            p.1.end = n.end;
+            continue;
+        }
+        if let Some((o, n)) = pending.take() {
+            b.stretch(o, n);
+        }
+        for (i, j) in o.zip(n) {
+            // Anything left over from before goes in front.
+            b.pieces.extend(parsed.paras[i].atoms.iter().map(Out::of));
+            b.end_paragraph(j, Some(i), i, false);
+        }
+    }
+    if let Some((o, n)) = pending.take() {
+        b.stretch(o, n);
+    }
+    // A section break left over after the last paragraph, or kept elements
+    // with no paragraph at all.
+    if b.section.is_some() || !b.pieces.is_empty() {
+        let pieces = std::mem::take(&mut b.pieces);
+        b.push(OutPara {
+            home: None,
+            before: parsed.tops.len(),
+            verbatim: false,
+            props: Props::new(),
+            pieces,
+        });
+    }
+
+    let mut used = BTreeSet::new();
+    let mut write = |p: &OutPara| {
+        if p.verbatim {
+            return xml[parsed.paras[p.home.expect("original")].xml.clone()].to_string();
+        }
+        format!(
+            "<w:p>{}{}</w:p>",
+            props_xml("pPr", p.props.clone(), PPR),
+            runs_xml(&p.pieces, xml, &mut used)
         )
     };
-    // The paragraph XML for block `i`; `prev` is the last original one seen.
-    let paragraph = |i: usize, prev: &mut Option<usize>| -> String {
-        let block = &blocks[i];
-        match owned[i] {
-            Some(n) => {
-                *prev = Some(n);
-                let para = &parsed.paras[n];
-                if unchanged(block, para, s) {
-                    xml[para.xml.clone()].to_string()
-                } else {
-                    format!(
-                        "<w:p>{}{}</w:p>",
-                        paragraph_props(para, block, false, style(block).as_deref()),
-                        edited_runs(para, block, xml, s)
-                    )
-                }
-            }
-            None => match prev.map(|n| &parsed.paras[n]) {
-                // A new paragraph carries on like the one before it.
-                Some(para) if para.block.style == block.style => {
-                    let props = paragraph_props(para, block, true, style(block).as_deref());
-                    let near = para
-                        .atoms
-                        .iter()
-                        .rev()
-                        .find(|a| matches!(a.piece, Piece::Char(_)));
-                    let mut out = format!("<w:p>{props}");
-                    for run in &block.runs {
-                        out.push_str("<w:r>");
-                        out.push_str(&props_xml("rPr", new_props(near, run), RPR));
-                        text_xml(&mut out, &run.text);
-                        out.push_str("</w:r>");
-                    }
-                    out + "</w:p>"
-                }
-                _ => plain_paragraph(block, style(block).as_deref()),
-            },
-        }
-    };
 
-    let top_of = |i: usize| owned[i].map(|n| parsed.paras[n].top);
-    let mut out = String::new();
-    let mut notes = BTreeSet::new();
-    let mut prev = None;
     // Body elements without paragraphs keep their place.
     let empty: Vec<usize> = (0..parsed.tops.len())
         .filter(|&t| parsed.paras.iter().all(|p| p.top != t))
         .collect();
     let mut next_empty = 0;
-    let mut written_tables = BTreeSet::new();
-    let mut i = 0;
-    while i < blocks.len() {
-        let table = top_of(i).filter(|&t| !parsed.tops[t].paragraph);
-        if let Some(t) = top_of(i) {
-            while next_empty < empty.len() && empty[next_empty] < t {
-                out.push_str(&xml[parsed.tops[empty[next_empty]].xml.clone()]);
-                next_empty += 1;
-            }
+    let mut out = String::new();
+    let mut keep_empty = |out: &mut String, upto: usize| {
+        while next_empty < empty.len() && empty[next_empty] < upto {
+            out.push_str(&xml[parsed.tops[empty[next_empty]].xml.clone()]);
+            next_empty += 1;
         }
-        let Some(t) = table else {
-            out.push_str(&paragraph(i, &mut prev));
+    };
+    let container = |p: &OutPara| {
+        let top = parsed.paras[p.home?].top;
+        (!parsed.tops[top].paragraph).then_some(top)
+    };
+    let mut done = BTreeSet::new();
+    let mut i = 0;
+    while i < b.out.len() {
+        let para = &b.out[i];
+        let Some(t) = container(para) else {
+            keep_empty(
+                &mut out,
+                para.home.map_or(para.before, |n| parsed.paras[n].top),
+            );
+            out.push_str(&write(para));
             i += 1;
             continue;
         };
-        // Everything up to the last block that came from this table.
-        let mut end = i + 1;
-        for j in i + 1..blocks.len() {
-            match top_of(j) {
-                Some(other) if other == t => end = j + 1,
-                Some(_) => break,
-                None => {}
-            }
-        }
-        let sources: Vec<usize> = (i..end).filter_map(|j| owned[j]).collect();
-        if sources.windows(2).any(|w| w[0] > w[1]) || !written_tables.insert(t) {
-            notes.insert("a table was rearranged, so it is now ordinary paragraphs");
-            (i..end).for_each(|j| out.push_str(&paragraph(j, &mut prev)));
+        keep_empty(&mut out, t);
+        let end = i + b.out[i..]
+            .iter()
+            .take_while(|p| container(p) == Some(t))
+            .count();
+        if !done.insert(t) {
+            b.out[i..end].iter().for_each(|p| out.push_str(&write(p)));
+            b.notes.insert("part of a table is now ordinary paragraphs");
             i = end;
             continue;
         }
         // Put each paragraph, and any added after it, where it was.
         let mut replace: HashMap<usize, String> = HashMap::new();
-        let mut current = sources[0];
-        for (j, own) in owned.iter().enumerate().take(end).skip(i) {
-            current = own.unwrap_or(current);
-            let p = paragraph(j, &mut prev);
-            replace.entry(current).or_default().push_str(&p);
+        for p in &b.out[i..end] {
+            let text = write(p);
+            replace
+                .entry(p.home.expect("in a table"))
+                .or_default()
+                .push_str(&text);
         }
         let range = parsed.tops[t].xml.clone();
         let mut at = range.start;
+        let mut table = String::new();
         let mut cells_done = BTreeSet::new();
         for (n, para) in parsed.paras.iter().enumerate() {
             // Text boxes nest paragraphs; only the outer one is replaced.
             if para.top != t || para.xml.start < at {
                 continue;
             }
-            out.push_str(&xml[at..para.xml.start]);
+            table.push_str(&xml[at..para.xml.start]);
             match replace.get(&n) {
-                Some(new) => out.push_str(new),
+                Some(new) => table.push_str(new),
                 None => {
                     let survivor = parsed
                         .paras
@@ -1119,37 +1481,19 @@ fn rebuild(doc: &Doc, parsed: &Parsed, xml: &str) -> Body {
                         .any(|(m, q)| q.cell == para.cell && replace.contains_key(&m));
                     if let Some(cell) = para.cell {
                         if !survivor && cells_done.insert(cell) {
-                            out.push_str("<w:p/>");
+                            table.push_str("<w:p/>");
                         }
                     }
                 }
             }
             at = para.xml.end;
         }
-        out.push_str(&xml[at..range.end]);
+        table.push_str(&xml[at..range.end]);
+        // Word insists that a cell ends with a paragraph.
+        out.push_str(&table.replace("</w:tbl></w:tc>", "</w:tbl><w:p/></w:tc>"));
         i = end;
     }
-    for &t in &empty[next_empty..] {
-        out.push_str(&xml[parsed.tops[t].xml.clone()]);
-    }
-
-    let lost_marks = parsed.paras.iter().enumerate().any(|(n, p)| {
-        !owner.contains_key(&(n as u32))
-            && p.atoms.iter().any(|a| match &a.piece {
-                Piece::Opaque { xml: r, in_run } => {
-                    *in_run && {
-                        let e = &xml[r.clone()];
-                        ["footnoteReference", "endnoteReference", "drawing", "pict"]
-                            .iter()
-                            .any(|k| e.contains(k))
-                    }
-                }
-                Piece::Char(_) => false,
-            })
-    });
-    if lost_marks {
-        notes.insert("a footnote or picture left with a paragraph you removed or merged");
-    }
+    keep_empty(&mut out, parsed.tops.len());
 
     if let Some(section) = &parsed.section {
         let mut sect = xml[section.clone()].to_string();
@@ -1164,7 +1508,10 @@ fn rebuild(doc: &Doc, parsed: &Parsed, xml: &str) -> Body {
         }
         out.push_str(&sect);
     }
-    Body { xml: out, notes }
+    Body {
+        xml: out,
+        notes: b.notes,
+    }
 }
 
 /// The original styles, plus any heading style it lacks and a changed font or
@@ -1213,6 +1560,49 @@ fn updated_styles(original: &str, doc: &Doc, parsed: &Parsed) -> Option<String> 
     Some(out)
 }
 
+/// A style sheet for a file that came without one, so that headings stay
+/// headings, along with the two entries that declare it.
+fn added_styles(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    doc: &Doc,
+    main: &str,
+    styles_name: &str,
+) -> Result<HashMap<String, String>> {
+    let (folder, file) = main.rsplit_once('/').unwrap_or(("", main));
+    let rels_name = format!("{folder}/_rels/{file}.rels")
+        .trim_start_matches('/')
+        .to_string();
+    let insert = |xml: &str, end: &str, entry: &str| -> Result<String> {
+        let at = xml.rfind(end).context("unreadable package")?;
+        Ok(format!("{}{entry}{}", &xml[..at], &xml[at..]))
+    };
+    let rels = read_part(zip, &rels_name).unwrap_or_else(|_| {
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>"#.to_string()
+    });
+    let types = read_part(zip, "[Content_Types].xml")?;
+    Ok(HashMap::from([
+        (styles_name.to_string(), styles_xml(&doc.settings)),
+        (
+            rels_name,
+            insert(
+                &rels,
+                "</Relationships>",
+                r#"<Relationship Id="rIdVocalInkStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
+            )?,
+        ),
+        (
+            "[Content_Types].xml".to_string(),
+            insert(
+                &types,
+                "</Types>",
+                &format!(
+                    r#"<Override PartName="/{styles_name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#
+                ),
+            )?,
+        ),
+    ]))
+}
+
 fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     let mut zip = ZipArchive::new(Cursor::new(original))?;
     let (main, styles_name) = parts(&mut zip);
@@ -1225,7 +1615,7 @@ fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
         == Some("w");
     anyhow::ensure!(prefix_ok, "unusual namespace prefix");
 
-    let body = rebuild(doc, &parsed, &body_xml);
+    let body = rebuild(doc, &parsed);
     let document = format!(
         "{}{}{}",
         &body_xml[..parsed.body.start],
@@ -1234,16 +1624,24 @@ fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     );
     roxmltree::Document::parse(&document).context("the rebuilt file would be damaged")?;
     let new_styles = updated_styles(&styles, doc, &parsed);
+    let headings = doc.blocks.iter().any(|b| style_id(&b.style).is_some());
+    let missing = headings && zip.index_for_name(&styles_name).is_none();
+    let mut added = if missing {
+        added_styles(&mut zip, doc, &main, &styles_name)?
+    } else {
+        HashMap::new()
+    };
 
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..zip.len() {
         let file = zip.by_index_raw(i)?;
+        let changed = added.remove(file.name());
         let replacement = if file.name() == main {
             Some(&document)
         } else if file.name() == styles_name {
             new_styles.as_ref()
         } else {
-            None
+            changed.as_ref()
         };
         match replacement {
             Some(data) => {
@@ -1252,6 +1650,11 @@ fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
             }
             None => out.raw_copy_file(file)?,
         }
+    }
+    // Parts the original did not have at all.
+    for (name, data) in added {
+        out.start_file(name, SimpleFileOptions::default())?;
+        out.write_all(data.as_bytes())?;
     }
     Ok((
         out.finish()?.into_inner(),
@@ -1287,7 +1690,6 @@ mod tests {
             style: style.into(),
             align: None,
             runs,
-            src: None,
         }
     }
 
@@ -1326,8 +1728,7 @@ mod tests {
             ..Doc::default()
         };
         let (bytes, notes) = write(&doc, None).unwrap();
-        let (mut back, kept) = read(&bytes, "t").unwrap();
-        back.blocks.iter_mut().for_each(|b| b.src = None);
+        let (back, kept) = read(&bytes, "t").unwrap();
         assert_eq!(back.blocks, doc.blocks);
         assert_eq!(back.settings, doc.settings);
         assert!(notes.is_empty() && kept.is_empty(), "{kept:?}");
@@ -1423,6 +1824,176 @@ mod tests {
         assert_eq!(xml.matches(r#"w:firstLine="720""#).count(), 3, "{xml}");
         assert!(xml.find("The end.") < xml.find("And after."));
         assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    /// Paragraphs of the saved file as (properties and runs), after checking
+    /// that it is well formed and that every cell ends with a paragraph.
+    fn save(doc: &Doc, file: &[u8]) -> (String, Vec<String>) {
+        let (saved, notes) = write(doc, Some(file)).unwrap();
+        let xml = part(&saved, "word/document.xml");
+        roxmltree::Document::parse(&xml).unwrap();
+        assert!(!xml.contains("</w:tbl></w:tc>"), "{xml}");
+        (xml, notes)
+    }
+
+    fn paragraph_with<'a>(xml: &'a str, text: &str) -> &'a str {
+        xml.split("</w:p>")
+            .find(|p| p.contains(text))
+            .unwrap_or_else(|| panic!("{text}: {xml}"))
+    }
+
+    fn text_of(block: &Block) -> String {
+        block.runs.iter().map(|r| r.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_fix_followed_by_a_longer_new_paragraph() {
+        let file = word_file();
+        let (mut doc, _) = read(&file, "t").unwrap();
+        doc.blocks[1].runs = vec![run(&text_of(&doc.blocks[1]).replace("The ", "Teh "))];
+        let long = "A much longer paragraph than the one before it, typed after pressing Enter.";
+        doc.blocks.insert(2, block("p", vec![run(long)]));
+        let (xml, _) = save(&doc, &file);
+        let old = paragraph_with(&xml, "red fox");
+        for kept in ["footnoteReference", "FF0000", "superscript", "firstLine"] {
+            assert!(old.contains(kept), "{kept}: {old}");
+        }
+        assert!(!paragraph_with(&xml, "much longer").contains("footnoteReference"));
+    }
+
+    #[test]
+    fn two_edits_in_one_paragraph_keep_what_lies_between() {
+        let file = word_file();
+        let (mut doc, _) = read(&file, "t").unwrap();
+        let text = text_of(&doc.blocks[1]).replace("The ", "A ") + " of May";
+        doc.blocks[1].runs = vec![run(&text)];
+        let (xml, _) = save(&doc, &file);
+        assert!(
+            xml.contains(r#"<w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">red fox"#),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(
+                r#"<w:vertAlign w:val="superscript"/></w:rPr><w:t xml:space="preserve">th"#
+            ),
+            "{xml}"
+        );
+        assert!(xml.find("red fox") < xml.find("footnoteReference"));
+        assert!(xml.find("footnoteReference") < xml.find(" ran on"));
+        // What was typed after "4th" is not superscript.
+        let after = &xml[xml.find(" of May").unwrap() - 90..xml.find(" of May").unwrap()];
+        assert!(!after.contains("superscript"), "{after}");
+    }
+
+    #[test]
+    fn splitting_merging_and_restyling_keep_footnotes() {
+        let file = word_file();
+        let (original, _) = read(&file, "t").unwrap();
+        let text = text_of(&original.blocks[1]);
+        // Split after "The "; the footnote goes with the second half.
+        let mut doc = original.clone();
+        doc.blocks[1].runs = vec![run(&text[..4])];
+        doc.blocks.insert(2, block("p", vec![run(&text[4..])]));
+        let (xml, notes) = save(&doc, &file);
+        assert!(
+            paragraph_with(&xml, "red fox").contains("footnoteReference"),
+            "{xml}"
+        );
+        assert_eq!(xml.matches("footnoteReference").count(), 1);
+        assert!(notes.is_empty(), "{notes:?}");
+        // Merge it into the heading.
+        let mut doc = original.clone();
+        let merged = doc.blocks.remove(1);
+        doc.blocks[0].runs.extend(merged.runs);
+        let (xml, _) = save(&doc, &file);
+        let first = paragraph_with(&xml, "Chapter One");
+        assert!(
+            first.contains("footnoteReference") && first.contains("FF0000"),
+            "{first}"
+        );
+        // Change its style.
+        let mut doc = original.clone();
+        doc.blocks[1].style = "h3".into();
+        let (xml, _) = save(&doc, &file);
+        let p = paragraph_with(&xml, "red fox");
+        assert!(
+            p.contains("Heading3") && p.contains("footnoteReference") && p.contains("FF0000"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn enter_inside_a_table_cell_stays_in_that_cell() {
+        let file = word_file();
+        let (original, _) = read(&file, "t").unwrap();
+        for (i, name) in [(2, "left"), (3, "right")] {
+            let mut doc = original.clone();
+            doc.blocks[i].runs = vec![run(&name[..2])];
+            doc.blocks.insert(i + 1, block("p", vec![run(&name[2..])]));
+            let (xml, notes) = save(&doc, &file);
+            let cells: Vec<&str> = xml.split("<w:tc>").skip(1).collect();
+            let cell = cells[i - 2].split("</w:tc>").next().unwrap();
+            assert!(
+                cell.contains(&name[..2]) && cell.contains(&name[2..]),
+                "{cell}"
+            );
+            assert!(notes.is_empty(), "{notes:?}");
+        }
+    }
+
+    #[test]
+    fn a_section_break_stays_where_the_text_was() {
+        let p = |props: &str, text: &str| {
+            format!("<w:p><w:pPr>{props}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+        };
+        let body = [
+            p("", "one"),
+            p("<w:sectPr/>", "end of part one"),
+            p("", "two"),
+        ]
+        .concat();
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#);
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("word/document.xml", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(document.as_bytes()).unwrap();
+        let file = zip.finish().unwrap().into_inner();
+        let (original, _) = read(&file, "t").unwrap();
+        // Deleting the last paragraph of the part moves the break up, not down.
+        let mut doc = original.clone();
+        doc.blocks.remove(1);
+        let (xml, _) = save(&doc, &file);
+        assert!(paragraph_with(&xml, ">one<").contains("sectPr"), "{xml}");
+        assert!(!paragraph_with(&xml, ">two<").contains("sectPr"));
+        // Splitting it keeps the break after the second half.
+        let mut doc = original.clone();
+        doc.blocks[1].runs = vec![run("end of ")];
+        doc.blocks.insert(2, block("p", vec![run("part one")]));
+        let (xml, _) = save(&doc, &file);
+        assert!(paragraph_with(&xml, "part one").contains("sectPr"), "{xml}");
+        assert_eq!(xml.matches("sectPr").count(), 1);
+    }
+
+    #[test]
+    fn links_and_content_controls_survive_editing() {
+        let body = format!(
+            r#"<w:p><w:hyperlink w:anchor="x"><w:r><w:t>link text</w:t></w:r></w:hyperlink><w:r><w:t xml:space="preserve"> and </w:t></w:r><w:sdt><w:sdtPr><w:id w:val="7"/></w:sdtPr><w:sdtContent><w:r><w:t>control</w:t></w:r></w:sdtContent></w:sdt></w:p>"#
+        );
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#);
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("word/document.xml", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(document.as_bytes()).unwrap();
+        let file = zip.finish().unwrap().into_inner();
+        let (mut doc, _) = read(&file, "t").unwrap();
+        // Split in the middle of the content control's text.
+        doc.blocks[0].runs = vec![run("link text, and con")];
+        doc.blocks.push(block("p", vec![run("trol")]));
+        let (xml, notes) = save(&doc, &file);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(xml.contains(r#"<w:hyperlink w:anchor="x">"#), "{xml}");
+        assert_eq!(xml.matches(r#"<w:id w:val="7"/>"#).count(), 1, "{xml}");
+        assert_eq!(xml.matches("<w:sdtContent>").count(), 1, "{xml}");
     }
 
     #[test]

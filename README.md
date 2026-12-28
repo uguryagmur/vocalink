@@ -45,8 +45,15 @@ What no app can promise, so look after these yourself:
 - Turn on FileVault, so a lost MacBook does not give away the book. The voice
   recordings are kept too (see below).
 
-Run on Linux, or with `--browser`, the editor opens in a web browser, and then
-that browser's extensions can read it.
+Run on Linux, or with `--browser`, the editor opens in a web browser. Then that
+browser's extensions can read it, and so can other accounts on the computer,
+through the local port. Use the app for the real book.
+
+## Quitting
+
+Use ⌘Q, **Quit** or the red window button: the app saves first. Quitting from
+the Dock, logging out or restarting does not wait, so the last second of typing
+and words still being transcribed can be missing (their recordings are kept).
 
 ## Using it
 
@@ -71,10 +78,14 @@ writes a new file to Downloads.
 The screen shows paragraphs, headings, bold, italic, underline, fonts and sizes.
 The rest of your file — indents, margins, line spacing, page numbers, headers,
 footnotes, tables, pictures, comments — is not shown but is kept in the saved
-file. Paragraphs you did not touch are saved exactly as they were. In a
-paragraph you did change, the unchanged words keep their formatting and footnote
-marks. If something cannot be kept (for example, you deleted a paragraph that
-held a footnote), saving tells you.
+file. Paragraphs you did not touch are saved exactly as they were. Where you did
+change something, the words you left alone keep their formatting, and footnote
+marks, pictures, fields and comments stay in the file, also when you split or
+merge paragraphs. If you delete all the text around a footnote or picture, the
+mark stays and saving tells you.
+
+This was checked with 96 test documents and thousands of random edits, not with
+Microsoft Word itself. Open the first few saved files in Word and look.
 
 ## Which model
 

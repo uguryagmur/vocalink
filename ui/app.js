@@ -94,8 +94,6 @@ function serialize(root, pasted = false) {
   let open = null;
   const start = (el) => {
     open = { style: el ? styleOf(el) : "p", runs: [] };
-    // Which paragraph of the imported Word file this is.
-    if (el?.dataset?.src !== undefined) open.src = +el.dataset.src;
     const align = el?.style.textAlign;
     if (["center", "right", "justify"].includes(align)) open.align = align;
     blocks.push(open);
@@ -157,7 +155,6 @@ function render(blocks) {
     const el = document.createElement(block.style === "title" ? "p" : block.style);
     if (block.style === "title") el.className = "title";
     if (block.align) el.style.textAlign = block.align;
-    if (block.src !== undefined) el.dataset.src = block.src;
     for (const run of block.runs) {
       let node = document.createDocumentFragment();
       run.text.split("\f").forEach((part, i) => {
@@ -405,11 +402,21 @@ $("#history").onclick = async () => {
 };
 // Also what closing the app's window does.
 async function quitApp() {
-  stopDictation();
-  await queue;
-  if (!(await save())) return;
-  await api("/api/quit", { method: "POST" }).catch(() => {});
-  document.body.textContent = "VocalInk has stopped. You can close this window.";
+  if (quitting) return;
+  quitting = true;
+  try {
+    const failedBefore = failures;
+    stopDictation();
+    // Passages may still be arriving.
+    let last;
+    do { last = queue; await last; } while (last !== queue);
+    // She has to see that a passage is missing; quitting again then works.
+    if (failures !== failedBefore || !(await save())) return;
+    await api("/api/quit", { method: "POST" }).catch(() => {});
+    document.body.textContent = "VocalInk has stopped. You can close this window.";
+  } finally {
+    quitting = false;
+  }
 }
 $("#quit").onclick = quitApp;
 
@@ -529,7 +536,7 @@ function onCopy(e) {
   const box = document.createElement("div");
   box.append(render(blocks));
   e.preventDefault();
-  e.clipboardData.setData("text/html", `<div data-vocalink="${doc.id}">${box.innerHTML}</div>`);
+  e.clipboardData.setData("text/html", `<div data-vocalink="1">${box.innerHTML}</div>`);
   e.clipboardData.setData("text/plain", blocks.map((b) => b.runs.map((r) => r.text).join("")).join("\n"));
   if (e.type === "cut") exec("delete");
 }
@@ -539,10 +546,7 @@ function onPaste(e) {
   const html = e.clipboardData.getData("text/html");
   if (!html) return exec("insertText", e.clipboardData.getData("text/plain"));
   const body = new DOMParser().parseFromString(html, "text/html").body;
-  const own = body.querySelector("[data-vocalink]");
-  const blocks = serialize(body, !own);
-  // Marks from another document would point into the wrong Word file.
-  if (own?.dataset.vocalink !== doc.id) blocks.forEach((b) => delete b.src);
+  const blocks = serialize(body, !body.querySelector("[data-vocalink]"));
   const box = document.createElement("div");
   box.append(render(blocks));
   exec("insertHTML", box.children.length === 1 && box.firstChild.tagName === "P" ? box.firstChild.innerHTML : box.innerHTML);
@@ -653,10 +657,10 @@ $("#models").onclick = () => { refreshEngines().catch(fail); $("#models-dialog")
 // ---------------------------------------------------------------- dictation
 
 const SILENCE_MS = 900, MAX_MS = 25000, MIN_VOICE_MS = 120;
-let recording = null, pending = 0, queue = Promise.resolve(), starting = false;
+let recording = null, pending = 0, queue = Promise.resolve(), starting = false, quitting = false, failures = 0;
 
 async function startDictation() {
-  if (recording || starting) return;
+  if (recording || starting || quitting) return;
   const lang = $("#lang").value;
   if ($("#engine").value === "local") {
     const model = engines.models.find((m) => m.id === $("#model").value);
@@ -775,6 +779,7 @@ function send(chunk, rate, lang) {
       await dialogsClosed();
       insertDictated(text);
     } catch (e) {
+      failures++;
       // An HTTP status means the server got the audio and stored it first.
       say(`Could not write one passage (${e.message}). ` + (e.status ? "Its recording is kept in the audio folder." : "Please say it again."));
     } finally {

@@ -29,9 +29,6 @@ pub struct Block {
     pub align: Option<String>,
     #[serde(default)]
     pub runs: Vec<Run>,
-    /// Which paragraph of the imported Word file this was.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub src: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

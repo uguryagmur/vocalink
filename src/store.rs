@@ -60,6 +60,13 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 
 impl Store {
     pub fn open(root: &Path) -> Result<Store> {
+        fs::create_dir_all(root).with_context(|| format!("cannot create {}", root.display()))?;
+        // Other accounts on the computer must not be able to read the books.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+        }
         for dir in ["docs", "versions", "audio", "trash", "originals"] {
             fs::create_dir_all(root.join(dir))
                 .with_context(|| format!("cannot create {}", root.join(dir).display()))?;

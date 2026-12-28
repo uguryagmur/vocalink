@@ -45,7 +45,7 @@ pub fn run(
     let quit = MenuItem::new(
         "Quit VocalInk",
         true,
-        Some(Accelerator::new(Modifiers::SUPER, Code::KeyQ)),
+        Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
     );
     let app_menu = Submenu::with_items(
         "VocalInk",
@@ -86,7 +86,10 @@ pub fn run(
     let webview = WebViewBuilder::new()
         .with_url(url)
         // The window never leaves this program's own page.
-        .with_navigation_handler(move |to| to.starts_with(&origin))
+        .with_navigation_handler(move |to| {
+            to.strip_prefix(&origin)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_ipc_handler(move |request| {
             let signal = match request.body().as_str() {
