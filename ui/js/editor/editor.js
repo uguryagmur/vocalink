@@ -3,13 +3,14 @@
 
 import {
   Decoration, DecorationSet, EditorState, EditorView, Plugin, PluginKey, TextSelection, Selection,
-  closeHistory, history, redo, toggleMark, undo,
+  closeHistory, history, redo, undo,
 } from "../../vendor/prosemirror.js";
 import { schema } from "./schema.js";
 import { cleanPasted, clipboardSerializer, clipboardText, textSlice, toBlocks, toDoc } from "./convert.js";
 import { lines, markdownKey, markdownPlugin } from "./markdown.js";
 import { keys } from "./keys.js";
 import { LineDecorations, startsOf } from "./decorations.js";
+import * as format from "./format.js";
 import * as dictated from "./dictated.js";
 import * as targets from "./targets.js";
 import { search, toRead, units } from "./sentences.js";
@@ -75,6 +76,9 @@ export class Editor {
   #page;
   // Whether what is being pasted comes from another program.
   #foreign = false;
+  // The last formatting, to be done again, and the format that was copied.
+  #again = null;
+  #copied = null;
 
   constructor(mount, events = {}) {
     this.#mount = mount;
@@ -113,6 +117,9 @@ export class Editor {
       },
       handleDOMEvents: {
         focus: () => void this.#events.onFocus?.(),
+        // A link only opens when the user says so.
+        click: (view, event) => void (event.target.closest("a") && event.preventDefault()),
+        auxclick: (view, event) => void (event.target.closest("a") && event.preventDefault()),
       },
     });
   }
@@ -133,7 +140,7 @@ export class Editor {
     return EditorState.create({
       doc: content,
       selection: Selection.atEnd(content),
-      plugins: [history(), highlights(), ...keys(mode), ...(mode === "markdown" ? [markdownPlugin(lit)] : [])],
+      plugins: [history(), highlights(), ...keys(mode, (mark) => this.toggleMark(mark)), ...(mode === "markdown" ? [markdownPlugin(lit)] : [])],
     });
   }
 
@@ -309,96 +316,104 @@ export class Editor {
 
   // ---------------------------------------------------------------- toolbar
 
-  toggleMark(name) {
-    const mark = targets.markName(name);
-    const { mode } = this.#session;
-    const state = this.#view.state;
-    if (mode === "rich") return this.#command(toggleMark(schema.marks[mark]));
-    if (mode !== "markdown" || mark === "u") return false;
-    const { from, to, empty, $from } = state.selection;
-    const tr = state.tr;
-    if (empty) {
-      const entry = lines(state.doc)[$from.index(0)];
-      const pair = targets.pairAround(entry, mark, from, from);
-      const wrap = mark === "b" ? "**" : "*";
-      if (pair) targets.markMarkdown(tr, from, to, mark, false);
-      else tr.insertText(wrap + wrap, from).setSelection(TextSelection.create(tr.doc, from + wrap.length));
-    } else {
-      targets.markMarkdown(tr, from, to, mark);
-      // The words stay selected, without the marks now around them.
-      tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(from, 1), tr.mapping.map(to, -1)));
-    }
-    this.#commit(tr);
+  // Each formatting command is one undo step, returns false when this kind of
+  // document cannot hold it, and can be done again with repeat().
+  #format(make, ...args) {
+    const tr = make(this.#session, this.#view.state, ...args);
+    if (!tr) return false;
+    this.#again = () => this.#format(make, ...args);
+    this.#commit(tr.scrollIntoView());
     return true;
+  }
+
+  toggleMark(name) {
+    return this.#format(format.toggleMark, name);
+  }
+
+  clearFormat() {
+    return this.#format(format.clearFormat);
+  }
+
+  // by: +1 or -1; fine: by one point rather than one size of Word's list.
+  growFont(by, fine = false) {
+    return this.#format(format.growFont, by, fine);
+  }
+
+  toggleList(kind) {
+    return this.#format(format.toggleList, kind);
+  }
+
+  indent(by) {
+    return this.#format(format.indent, by);
+  }
+
+  setLine(line) {
+    return this.#format(format.setLine, line);
+  }
+
+  // url: null takes the link away.
+  setLink(url) {
+    return this.#format(format.setLink, url);
+  }
+
+  link() {
+    return format.linkAt(this.#session, this.#view.state);
+  }
+
+  // to: "upper", "lower", "title", "sentence", or the next one without it.
+  changeCase(to) {
+    return this.#format(format.changeCase, to);
+  }
+
+  insertBreak(kind) {
+    return this.#format(format.insertBreak, kind);
+  }
+
+  copyFormat() {
+    const copied = format.copyFormat(this.#session, this.#view.state);
+    if (!copied) return false;
+    this.#copied = copied;
+    return true;
+  }
+
+  pasteFormat() {
+    return this.#format(format.pasteFormat, this.#copied);
+  }
+
+  get hasCopiedFormat() {
+    return Boolean(this.#copied);
+  }
+
+  // Characters only, without any formatting of their own.
+  pasteText(text) {
+    this.#commit(format.pasteText(this.#view.state, text).scrollIntoView());
+  }
+
+  // The last formatting once more. False when there was none or it cannot be.
+  repeat() {
+    return this.#again?.() ?? false;
   }
 
   setStyle(style) {
-    if (this.#session.mode === "text") return false;
-    const { from, to } = this.#view.state.selection;
-    this.edit((tr) => targets.setStyleIn(this.#session, tr, from, to, style));
-    return true;
+    return this.#format(format.setStyle, style);
   }
 
   setAlign(align) {
-    if (this.#session.mode !== "rich") return false;
-    const { from, to } = this.#view.state.selection;
-    this.edit((tr) => tr.doc.nodesBetween(from, to, (node, pos) => {
-      if (node.isTextblock) tr.setNodeMarkup(pos, null, { ...node.attrs, align: align === "left" ? null : align });
-      return false;
-    }));
-    return true;
-  }
-
-  // A font or size for the selection, or for what is typed next.
-  #setMark(type, attrs) {
-    if (this.#session.mode !== "rich") return false;
-    const { from, to, empty } = this.#view.state.selection;
-    this.edit((tr) => {
-      if (empty) attrs ? tr.addStoredMark(type.create(attrs)) : tr.removeStoredMark(type);
-      else if (attrs) tr.addMark(from, to, type.create(attrs));
-      else tr.removeMark(from, to, type);
-    });
-    return true;
+    return this.#format(format.setAlign, align);
   }
 
   // "" or the document's own: no formatting of its own.
   setFont(name) {
-    return this.#setMark(schema.marks.font, name && name !== this.#session.settings.font ? { name } : null);
+    return this.#format(format.setFont, name);
   }
 
   setSize(pt) {
-    return this.#setMark(schema.marks.size, pt ? { pt: +pt } : null);
+    return this.#format(format.setSize, pt);
   }
 
   // What applies at the cursor.
   active() {
-    const session = this.#session;
-    const state = this.#view.state;
-    const { $from, from, to, empty } = state.selection;
-    const rich = session?.mode === "rich";
-    const markdown = session?.mode === "markdown";
-    const out = {
-      style: "p", align: "left", font: session?.settings.font, size: session?.settings.size, b: false, i: false, u: false,
-      can: { b: rich || markdown, i: rich || markdown, u: rich, style: rich || markdown, align: rich, font: rich, size: rich },
-    };
-    if (rich) {
-      const node = $from.parent;
-      out.style = node.attrs.style;
-      out.align = node.attrs.align || "left";
-      const marks = empty ? state.storedMarks || $from.marks() : state.doc.resolve(from).marksAcross(state.doc.resolve(to)) || [];
-      for (const mark of marks) {
-        if (mark.type.name === "font") out.font = mark.attrs.name;
-        else if (mark.type.name === "size") out.size = mark.attrs.pt;
-        else out[mark.type.name] = true;
-      }
-    } else if (markdown) {
-      const entry = lines(state.doc)[$from.index(0)];
-      if (entry.kind === "heading") out.style = "h" + Math.min(3, entry.line.level);
-      const end = Math.min(to, $from.end());
-      out.b = Boolean(targets.pairAround(entry, "b", from, end));
-      out.i = Boolean(targets.pairAround(entry, "i", from, end));
-    }
-    return out;
+    return format.active(this.#session, this.#view.state);
   }
 
   // ---------------------------------------------------------------- targets
@@ -430,6 +445,14 @@ export class Editor {
 
   styleTarget(target, style) {
     return this.#change(targets.style(this.#session, this.#view.state, target, style));
+  }
+
+  listTarget(target, kind) {
+    return this.#change(targets.list(this.#session, this.#view.state, target, kind));
+  }
+
+  caseTarget(target, to) {
+    return this.#change(targets.recase(this.#session, this.#view.state, target, to));
   }
 
   moveTarget(target, to) {

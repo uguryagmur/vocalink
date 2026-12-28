@@ -8,12 +8,13 @@ use crate::{doc::Doc, doc::Mode, store::now_ms, worker};
 use anyhow::{bail, Context, Result};
 use std::{
     fs,
-    io::Write as _,
+    io::{Cursor, Read as _, Write as _},
     path::{Path, PathBuf},
     process::Stdio,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 /// Starting LibreOffice on a slow computer and reading a long book, with room.
 const LIMIT: Duration = Duration::from_secs(180);
@@ -76,7 +77,7 @@ fn open(format: &str, bytes: &[u8], title: &str) -> Result<Opened> {
     if !looks_right(format, bytes) {
         bail!("this file is damaged or is not what its name says");
     }
-    let (mut doc, notes) = docx::read(&convert(bytes, format, "docx")?, title)?;
+    let (mut doc, notes) = docx::read(&to_word(bytes, format)?, title)?;
     if DROPS_STYLES {
         doc = looks::recognised(doc);
     }
@@ -87,7 +88,7 @@ fn save(format: &str, name: &str, doc: &Doc, original: Option<&[u8]>) -> Result<
     // Building on the old file keeps what the editor does not show.
     let base = original
         .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| convert(bytes, format, "docx"))
+        .map(|bytes| to_word(bytes, format))
         .transpose()?;
     let mut doc = markdown::as_rich(doc).into_owned();
     if DROPS_STYLES {
@@ -101,6 +102,62 @@ fn save(format: &str, name: &str, doc: &Doc, original: Option<&[u8]>) -> Result<
         bytes: convert(&word, "docx", format)?,
         notes,
     })
+}
+
+fn to_word(bytes: &[u8], format: &str) -> Result<Vec<u8>> {
+    let word = convert(bytes, format, "docx")?;
+    match format {
+        "html" if !cfg!(target_os = "macos") => scripts(&word),
+        _ => Ok(word),
+    }
+}
+
+/// LibreOffice reads `<sub>` and `<sup>` of a web page as smaller text that is
+/// moved down or up. Word's own way of saying it is put in its place.
+fn scripts(word: &[u8]) -> Result<Vec<u8>> {
+    let mut zip = ZipArchive::new(Cursor::new(word))?;
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..zip.len() {
+        let file = zip.by_index_raw(i)?;
+        if file.name() != "word/document.xml" {
+            out.raw_copy_file(file)?;
+            continue;
+        }
+        drop(file);
+        let mut xml = String::new();
+        zip.by_index(i)?.take(64 << 20).read_to_string(&mut xml)?;
+        out.start_file("word/document.xml", SimpleFileOptions::default())?;
+        out.write_all(as_scripts(&xml).as_bytes())?;
+    }
+    Ok(out.finish()?.into_inner())
+}
+
+fn as_scripts(xml: &str) -> String {
+    let mut parts = xml.split(r#"<w:position w:val=""#);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let moved = part.split_once(r#""/>"#).and_then(|(by, rest)| {
+            let by: i32 = by.parse().ok().filter(|&n| n != 0)?;
+            // The smaller size that came with it goes, too.
+            let mut rest = rest;
+            for size in [r#"<w:sz w:val=""#, r#"<w:szCs w:val=""#] {
+                if let Some(after) = rest.strip_prefix(size) {
+                    rest = after.split_once("/>")?.1;
+                }
+            }
+            Some((if by < 0 { "subscript" } else { "superscript" }, rest))
+        });
+        match moved {
+            Some((script, rest)) => {
+                out.push_str(&format!(r#"<w:vertAlign w:val="{script}"/>{rest}"#));
+            }
+            None => {
+                out.push_str(r#"<w:position w:val=""#);
+                out.push_str(part);
+            }
+        }
+    }
+    out
 }
 
 /// A folder only the user can read, removed with the manuscript in it.

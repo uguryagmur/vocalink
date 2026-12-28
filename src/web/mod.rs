@@ -1,6 +1,7 @@
 //! The local server behind the page. It listens on this computer only.
 
 mod assistant;
+mod diagram;
 mod docs;
 mod files;
 mod models;
@@ -227,11 +228,13 @@ async fn asset(uri: Uri) -> Response {
 
 /// Each area of the API is a module with its own `routes()`.
 pub fn router(app: Arc<App>) -> Router {
+    settings::clean_recordings(app.clone());
     Router::new()
         .route("/api/ping", get(|| async { "vocalink" }))
         .route("/api/quit", post(quit))
         .route("/api/code", post(code))
         .merge(assistant::routes())
+        .merge(diagram::routes())
         .merge(docs::routes())
         .merge(files::routes())
         .merge(models::routes())

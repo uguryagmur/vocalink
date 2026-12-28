@@ -2,7 +2,7 @@
 
 import { dialog } from "../core/dialogs.js";
 import { h } from "../core/dom.js";
-import { keysLabel } from "./keys.js";
+import { keysLabel, keysOf } from "./keys.js";
 
 // How well the letters of `query` are found in `text`, in order; -1 if not all.
 export function score(query, text) {
@@ -23,9 +23,11 @@ const FIRST = ["new_document", "open_document", "save", "save_as", "toggle_dicta
 const place = (a) => (FIRST.indexOf(a.id) + 1 || FIRST.length + 1);
 
 function entries(app) {
+  const word = app.keys.word();
   const actions = app.actions.filter((a) => a.palette && a.id !== "palette" && (!a.when || a.when(app)))
     .sort((a, b) => place(a) - place(b))
-    .map((a) => ({ text: a.title, keys: keysLabel(a.keys), run: () => app.run(a.id) }));
+    .flatMap((a) => [a.base === false ? [] : a, a.variants || []].flat().map((entry) =>
+      ({ text: entry.title, keys: keysLabel(keysOf(entry, word)), run: () => app.run(a.id, entry.args) })));
   const docs = app.docs.tabs.filter((d) => d.id !== app.docs.current?.id)
     .map((d) => ({ text: "Go to: " + (d.title || "Untitled"), keys: [], run: () => app.docs.show(d.id) }));
   const headings = app.docs.current ? app.editor.outline().map((o) => ({

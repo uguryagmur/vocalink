@@ -9,6 +9,7 @@
 
 mod decide;
 mod engine;
+mod fill;
 mod judge;
 #[path = "../../src/prompts.rs"]
 mod prompts;
@@ -39,6 +40,7 @@ enum Request {
     Write(write::Question),
     // TEMPORARY
     Score { opening: String, text: String, yes: Vec<String>, no: Vec<String> },
+    Fill(fill::Question),
 }
 
 fn say(value: serde_json::Value) -> Result<()> {
@@ -86,6 +88,7 @@ fn serve(path: &str, q8: bool) -> Result<()> {
                         json!({ "lead": engine.score(tokens.len() - 1, &yes) - engine.score(tokens.len() - 1, &no) })
                     }
                     Request::Write(q) => json!({ "text": write::answer(&mut engine, &q)? }),
+                    Request::Fill(q) => json!({ "value": fill::answer(&mut engine, &q)? }),
                 })
             });
         say(answer.unwrap_or_else(|e| json!({ "error": format!("{e:#}") })))?;

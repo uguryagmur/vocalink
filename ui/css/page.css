@@ -23,6 +23,18 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .vi-page .pagebreak { display: block; margin: 8px 0; border-top: 2px dashed var(--edge, #c4c4c9); font: 11px system-ui, sans-serif; color: var(--muted, #6b6b70); text-align: center; user-select: none; }
 .vi-page .pagebreak::after { content: "page break"; }
 
+/* Lists. The bullet or number stands before the paragraph and is not text. */
+.vi-page [data-list] { position: relative; margin-inline-start: calc((var(--level, 0) + 1) * 0.375in); text-align: start; }
+.vi-page [data-list]:has(+ [data-list]) { margin-bottom: 2pt; }
+.vi-page [data-list]::before { position: absolute; inset-inline-end: 100%; margin-inline-end: 0.5em; white-space: nowrap; text-indent: 0; }
+.vi-page [data-list=bullet]::before { content: "•"; }
+.vi-page [data-list=bullet]:is([data-level="1"], [data-level="4"], [data-level="7"])::before { content: "◦"; }
+.vi-page [data-list=bullet]:is([data-level="2"], [data-level="5"], [data-level="8"])::before { content: "▪"; }
+.vi-page [data-list=number]::before { content: attr(data-num); }
+/* Small letters above and below must not push the lines apart. */
+.vi-page sub, .vi-page sup { line-height: 0; }
+.vi-page .link { color: var(--accent, #2563c9); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
 .vi-hl-find { background: color-mix(in srgb, var(--accent, #2563c9) 25%, transparent); }
 .vi-hl-reading { background: var(--highlight, #ffe58a); }
 
@@ -71,6 +83,8 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 
 @media print {
   /* Paper is always black on white, whatever the theme. */
+  .vi-page .pagebreak { border: 0; margin: 0; height: 0; break-after: page; }
+  .vi-page .pagebreak::after { content: none; }
   .vi-page { box-shadow: none; width: auto !important; min-height: 0 !important; padding: 0 !important; margin: 0; background: #fff; color: #000; }
   .vi-hl-find, .vi-hl-reading { background: none; }
 }

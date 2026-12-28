@@ -3,6 +3,7 @@
 
 pub mod assistant;
 pub mod cloud;
+pub mod diagram;
 pub mod dialogs;
 pub mod doc;
 pub mod fault;

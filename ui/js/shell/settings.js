@@ -86,10 +86,15 @@ export function createSettings(app) {
       }).catch(app.report);
       const rate = app.prefs.get("rate") || "1";
       const shown = h("output", {}, (+rate).toFixed(1) + "×");
+      const days = app.settings.recordings;
+      const after = (n) => (n === 1 ? "1 day" : `${n} days`);
       return [
         h("h3", {}, "While you dictate"),
         check("commands", "Spoken punctuation", app.prefs.get("commands") !== "0", (on) => pref("commands", on ? "1" : "0"), "“comma”, “new paragraph”, “scratch that” (English and Turkish)."),
         check("instructions", "Instructions by voice", app.prefs.get("instructions") !== "0", (on) => pref("instructions", on ? "1" : "0"), "“delete the last sentence”, “make this a heading”."),
+        row("Keep recordings", select("recordings", [...[1, 7, 30].map((n) => [String(n), after(n)]), ["0", "Always"]], String(days),
+          (v) => app.changeSettings({ recordings: +v }).catch(app.report)),
+          days ? `Recordings are deleted after ${after(days)}. One that could not be written down is kept for 30 days.` : "Recordings are never deleted."),
         h("h3", {}, "Reading aloud"),
         row("Voice", voice),
         row("Speed", h("span", { class: "range" }, h("input", { id: "rate", type: "range", min: "0.6", max: "1.6", step: "0.1", value: rate,

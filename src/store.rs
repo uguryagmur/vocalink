@@ -24,6 +24,10 @@ use std::{
 
 const VERSION_EVERY: Duration = Duration::from_secs(10 * 60);
 
+/// A recording whose words were never delivered may be the only copy of them,
+/// so it stays this long whatever the setting says.
+const UNDELIVERED: u32 = 30;
+
 /// Larger than any book; reading more would only exhaust the memory.
 const FILE_LIMIT: u64 = 100 << 20;
 
@@ -33,6 +37,9 @@ pub struct Store {
     /// Held while files elsewhere are read or written, which may take long;
     /// autosave must not wait for that. Taken before `lock`.
     files: Mutex<()>,
+    /// Held while recordings are added or cleared away, so that a new one never
+    /// loses its folder.
+    audio: Mutex<()>,
     /// What the list shows, so that it does not read every book every time;
     /// valid while the document's file has this time and size.
     listed: Mutex<HashMap<PathBuf, (SystemTime, u64, DocInfo)>>,
@@ -284,6 +291,7 @@ impl Store {
             root: root.to_path_buf(),
             lock: Mutex::new(()),
             files: Mutex::new(()),
+            audio: Mutex::new(()),
             listed: Mutex::new(HashMap::new()),
             pending: Mutex::default(),
         })
@@ -338,7 +346,44 @@ impl Store {
     }
 
     pub fn load(&self, id: &str) -> Result<Doc> {
-        read(&self.path(id)?)
+        let path = self.path(id)?;
+        let doc = read(&path)?;
+        if doc.fields >= crate::doc::FIELDS {
+            return Ok(doc);
+        }
+        let _guard = lock(&self.lock);
+        self.upgraded(read(&path)?)
+    }
+
+    /// A document from an older version takes from its file what that version
+    /// could not show. Only under `lock`.
+    fn upgraded(&self, mut doc: Doc) -> Result<Doc> {
+        if doc.fields >= crate::doc::FIELDS {
+            return Ok(doc);
+        }
+        let own = match &doc.home {
+            Home::File(file) => formats::by_id(&file.format),
+            _ => None,
+        };
+        let others = formats::FORMATS.iter().filter(|_| own.is_none());
+        let mut file = None;
+        for format in own.into_iter().chain(others) {
+            if let Some(bytes) = self.base(&doc, format)? {
+                file = Some((format, bytes));
+                break;
+            }
+        }
+        match file {
+            // It stays as it is until its file can be read.
+            Some((format, bytes)) => {
+                if formats::upgrade(&mut doc, format, &bytes).is_err() {
+                    return Ok(doc);
+                }
+            }
+            None => doc.fields = crate::doc::FIELDS,
+        }
+        self.put(&doc)?;
+        Ok(doc)
     }
 
     pub fn create(&self, mut doc: Doc) -> Result<Doc> {
@@ -349,6 +394,7 @@ impl Store {
         }
         doc.id = n.to_string();
         doc.rev = 1;
+        doc.fields = crate::doc::FIELDS;
         if let Home::File(file) = &mut doc.home {
             file.saved_rev = 1;
         }
@@ -371,6 +417,8 @@ impl Store {
         // Where it belongs is the server's to say; the page may be behind.
         doc.home = old.home;
         doc.original = old.original;
+        // The page does not send it.
+        doc.fields = old.fields;
         self.put(&doc)?;
         Ok(doc.rev)
     }
@@ -421,7 +469,7 @@ impl Store {
         doc.home = current.home;
         doc.original = current.original;
         self.put(&doc)?;
-        Ok(doc)
+        self.upgraded(doc)
     }
 
     pub fn trash(&self, id: &str) -> Result<()> {
@@ -485,7 +533,7 @@ impl Store {
     /// Changes what the server alone decides about a document.
     fn update(&self, id: &str, change: impl FnOnce(&mut Doc)) -> Result<Doc> {
         let _guard = lock(&self.lock);
-        let mut doc = self.load(id)?;
+        let mut doc = read(&self.path(id)?)?;
         change(&mut doc);
         self.put(&doc)?;
         Ok(doc)
@@ -554,6 +602,7 @@ impl Store {
         doc.rev += 1;
         doc.mode = opened.doc.mode;
         doc.blocks = opened.doc.blocks;
+        doc.fields = opened.doc.fields;
         // The language and the names are not the file's to say.
         doc.settings = crate::doc::Settings {
             lang: doc.settings.lang,
@@ -725,14 +774,68 @@ impl Store {
     pub fn save_audio(&self, id: &str, wav: &[u8]) -> Result<PathBuf> {
         check_id(id)?;
         let dir = self.root.join("audio").join(id);
+        let _guard = lock(&self.audio);
         fs::create_dir_all(&dir)?;
         let mut n = now_ms();
-        while dir.join(format!("{n}.wav")).exists() {
+        while dir.join(format!("{n}.wav")).exists() || dir.join(format!("{n}.done.wav")).exists() {
             n += 1;
         }
         let path = dir.join(format!("{n}.wav"));
         fs::write(&path, wav)?;
         Ok(path)
+    }
+
+    /// The words of this recording have reached the page: it may go soon.
+    pub fn delivered(&self, recording: &Path) {
+        // Under the old name it is only kept longer.
+        if let Err(e) = fs::rename(recording, recording.with_extension("done.wav")) {
+            eprintln!("cannot mark {} as written: {e}", recording.display());
+        }
+    }
+
+    /// Deletes recordings that are old enough: `days` after their words were
+    /// delivered, never if 0. Only `.wav` files in the folders of `audio/`, and
+    /// folders that are then empty; links are neither followed nor removed.
+    pub fn clean_recordings(&self, days: u32, now: SystemTime) -> Result<()> {
+        if days == 0 {
+            return Ok(());
+        }
+        let _guard = lock(&self.audio);
+        let older = |file: &fs::DirEntry, days: u32| {
+            let limit = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
+            // A time in the future, after the clock was set back, is not old.
+            let age = file.metadata().and_then(|m| m.modified()).ok();
+            age.and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age > limit)
+        };
+        let mut failed = None;
+        for folder in fs::read_dir(self.root.join("audio"))? {
+            let folder = folder?;
+            if !folder.file_type()?.is_dir() {
+                continue;
+            }
+            for file in fs::read_dir(folder.path())? {
+                let file = file?;
+                let name = file.file_name();
+                let name = name.to_string_lossy();
+                if !file.file_type()?.is_file() || !name.ends_with(".wav") {
+                    continue;
+                }
+                let keep = if name.ends_with(".done.wav") {
+                    days
+                } else {
+                    UNDELIVERED
+                };
+                if older(&file, keep) {
+                    if let Err(e) = fs::remove_file(file.path()) {
+                        failed = Some(anyhow!("cannot delete {}: {e}", file.path().display()));
+                    }
+                }
+            }
+            // Fails, as it should, when something is left in it.
+            let _ = fs::remove_dir(folder.path());
+        }
+        failed.map_or(Ok(()), Err)
     }
 }
 
@@ -763,6 +866,47 @@ mod tests {
     }
 
     #[test]
+    fn an_older_document_is_brought_up_to_date_from_its_file_once() {
+        use crate::doc::{Block, List, Run, FIELDS};
+        let (store, dir) = temp();
+        let word = formats::by_id("docx").unwrap();
+        let item = Block {
+            style: "p".into(),
+            list: Some(List {
+                kind: "bullet".into(),
+                level: 0,
+            }),
+            runs: vec![Run {
+                text: "item".into(),
+                s: true,
+                ..Run::default()
+            }],
+            ..Block::default()
+        };
+        let file = Doc {
+            title: "t".into(),
+            blocks: vec![item.clone()],
+            ..Doc::default()
+        };
+        let bytes = (word.save)(&file, None).unwrap().bytes;
+        fs::write(dir.join("originals/1699999999999.docx"), bytes).unwrap();
+        let old = r#"{"id":"1700000000000","title":"Old","rev":7,"blocks":[{"style":"p","runs":[{"text":"item"}]}],"original":"1699999999999"}"#;
+        fs::write(dir.join("docs/1700000000000.json"), old).unwrap();
+        let mut doc = store.load("1700000000000").unwrap();
+        assert_eq!(
+            (doc.blocks.clone(), doc.rev, doc.fields),
+            (vec![item], 7, FIELDS)
+        );
+        // Taken out by the user; the page sends no `fields`.
+        doc.blocks[0].list = None;
+        doc.fields = 0;
+        store.save(doc).unwrap();
+        let doc = store.load("1700000000000").unwrap();
+        assert_eq!((&doc.blocks[0].list, doc.fields), (&None, FIELDS));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_page_cannot_change_where_a_document_belongs() {
         let (store, dir) = temp();
         let mut doc = store
@@ -774,11 +918,11 @@ mod tests {
         assert!(!store.list().unwrap()[0].unsaved);
         doc.blocks.push(crate::doc::Block {
             style: "p".into(),
-            align: None,
             runs: vec![crate::doc::Run {
                 text: "x".into(),
                 ..Default::default()
             }],
+            ..Default::default()
         });
         doc.home = Home::Library;
         doc.original = Some("5".into());
@@ -869,6 +1013,62 @@ mod tests {
         let said = String::from_utf8_lossy(&ran.stdout);
         assert!(ran.status.success() && said.contains("1 passed"), "{said}");
         assert_eq!(fs::read(&file).unwrap(), b"the old words");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_recordings_go_and_nothing_else_does() {
+        let (store, dir) = temp();
+        let now = SystemTime::now();
+        let day = Duration::from_secs(24 * 60 * 60);
+        let audio = dir.join("audio");
+        let put = |name: &str, days: u32| {
+            let path = audio.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file = fs::File::create(&path).unwrap();
+            file.set_modified(now - day * days - Duration::from_secs(60))
+                .unwrap();
+            path
+        };
+        let gone = |p: &Path| fs::symlink_metadata(p).is_err();
+        let done = put("1/10.done.wav", 1);
+        let fresh = put("1/11.done.wav", 0);
+        // Failed, or from a version that did not rename.
+        let failed = put("1/12.wav", 29);
+        let old = put("1/13.wav", 30);
+        let other = put("1/notes.txt", 400);
+        let loose = put("14.wav", 400);
+        let alone = put("2/15.done.wav", 8);
+        fs::create_dir_all(audio.join("3")).unwrap();
+        let outside = dir.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let precious = outside.join("16.done.wav");
+        fs::File::create(&precious)
+            .unwrap()
+            .set_modified(now - day * 400)
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&outside, audio.join("4")).unwrap();
+            symlink(&precious, audio.join("1/17.done.wav")).unwrap();
+        }
+
+        // Never: nothing at all.
+        store.clean_recordings(0, now).unwrap();
+        assert!(done.exists() && old.exists() && alone.exists());
+        // The clock was set back: everything looks as if from the future.
+        store.clean_recordings(1, now - day * 1000).unwrap();
+        assert!(done.exists() && old.exists() && alone.exists());
+
+        store.clean_recordings(7, now).unwrap();
+        assert!(done.exists() && gone(&old) && gone(&alone) && gone(&audio.join("2")));
+        store.clean_recordings(1, now).unwrap();
+        assert!(gone(&done) && gone(&audio.join("3")));
+        assert!(fresh.exists() && failed.exists() && other.exists() && loose.exists());
+        assert!(precious.exists());
+        #[cfg(unix)]
+        assert!(audio.join("4").exists() && !gone(&audio.join("1/17.done.wav")));
         fs::remove_dir_all(dir).unwrap();
     }
 

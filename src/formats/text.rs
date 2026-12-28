@@ -4,7 +4,7 @@
 //! back byte for byte.
 
 use super::{markdown, Format, Opened, Saved};
-use crate::doc::{Block, Doc, Mode, Run};
+use crate::doc::{list_numbers, Block, Doc, Mode, Run, DEEPEST_LEVEL, FIELDS};
 use anyhow::{bail, Result};
 use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
 use std::time::{Duration, Instant};
@@ -173,8 +173,8 @@ pub(super) fn line_block(line: &str) -> Block {
     });
     Block {
         style: "p".into(),
-        align: None,
         runs: run.into_iter().collect(),
+        ..Block::default()
     }
 }
 
@@ -189,6 +189,7 @@ pub(super) fn document(bytes: &[u8], title: &str, mode: Mode) -> Result<Doc> {
         title: title.into(),
         mode,
         blocks,
+        fields: FIELDS,
         ..Doc::default()
     })
 }
@@ -197,13 +198,45 @@ pub(super) fn text_of(block: &Block) -> String {
     block.runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+fn with_addresses(runs: &[Run]) -> String {
+    let mut out = String::new();
+    let mut words = 0;
+    for (i, run) in runs.iter().enumerate() {
+        out.push_str(&run.text);
+        let Some(url) = &run.link else {
+            words = out.len();
+            continue;
+        };
+        if runs
+            .get(i + 1)
+            .is_none_or(|next| next.link.as_ref() != Some(url))
+        {
+            let shown = &out[words..];
+            if shown != url && url.strip_prefix("mailto:") != Some(shown) {
+                out.push_str(&format!(" ({url})"));
+            }
+            words = out.len();
+        }
+    }
+    out
+}
+
 /// The lines of a text file made from a document of any mode.
 fn lines_of(doc: &Doc) -> (Vec<String>, Vec<String>) {
+    let numbers = list_numbers(&doc.blocks);
     let lines = doc
         .blocks
         .iter()
-        .flat_map(|b| {
-            let text = text_of(b);
+        .zip(numbers)
+        .flat_map(|(b, number)| {
+            // What would disappear without styles is written out: the marks of a
+            // list and the addresses of links.
+            let marker = b.list.as_ref().map_or(String::new(), |l| {
+                let indent = "    ".repeat(l.level.min(DEEPEST_LEVEL).into());
+                let mark = number.map_or("- ".into(), |n| format!("{n}. "));
+                indent + &mark
+            });
+            let text = marker + &with_addresses(&b.runs);
             text.split('\n').map(String::from).collect::<Vec<_>>()
         })
         .collect();

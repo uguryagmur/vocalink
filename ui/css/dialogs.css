@@ -22,6 +22,9 @@ dialog h2 { margin: 0 0 8px; font: 600 18px var(--serif); }
 .shortcuts { width: 100%; border-collapse: collapse; }
 .shortcuts td { padding: 4px 0; border-bottom: 1px solid var(--line); }
 .shortcuts td + td { text-align: end; }
+.shortcuts th { padding: 14px 0 4px; border-bottom: 1px solid var(--edge); text-align: start; font: 600 12px var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.shortcuts small { display: block; color: var(--muted); font-size: 12px; }
+.shortcut-search { width: 100%; margin-top: 4px; }
 
 .palette { width: min(560px, 94vw); margin-top: 12vh; }
 .palette input { width: 100%; padding: 14px 18px; border: 0; border-bottom: 1px solid var(--line); background: none; font-size: 16px; outline: none; }

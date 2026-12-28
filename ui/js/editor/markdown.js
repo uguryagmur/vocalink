@@ -4,6 +4,7 @@
 
 import { Decoration, DecorationSet, Plugin, PluginKey, TextSelection } from "../../vendor/prosemirror.js";
 import { LineDecorations } from "./decorations.js";
+import { picture } from "./diagram.js";
 
 // ------------------------------------------------------------------ inline
 
@@ -187,7 +188,7 @@ const read = new WeakMap();
 export function lines(doc) {
   if (read.has(doc)) return read.get(doc);
   const list = [];
-  let fence = null, pos = 0;
+  let fence = null, pos = 0, opened = -1;
   for (let index = 0; index < doc.childCount; index++) {
     const node = doc.child(index);
     const line = lineOf(node);
@@ -200,8 +201,15 @@ export function lines(doc) {
     } else if (line.fence) {
       fence = line.fence[1];
       entry.kind = "fence";
+      opened = /^\s*mermaid(\s|$)/i.test(line.fence[2]) ? index : -1;
     }
     list.push(entry);
+    // A finished block of a diagram: its lines know where it begins and ends.
+    if (entry.kind === "fence-end" && opened >= 0) {
+      const block = { first: opened, last: index };
+      for (let i = opened; i <= index; i++) list[i].diagram = block;
+      opened = -1;
+    }
   }
   for (let i = 1; i < list.length; i++) {
     const head = list[i - 1], rule = list[i];
@@ -226,6 +234,9 @@ export function lines(doc) {
   read.set(doc, list);
   return list;
 }
+
+// The text of a diagram, without the fences around it.
+export const diagramSource = (list, { first, last }) => list.slice(first + 1, last).map((e) => e.line.text).join("\n");
 
 // Which characters of a line are marks, not words.
 function hiddenIn(entry) {
@@ -357,13 +368,48 @@ function activeLines(state, focused) {
 // A line that looks as it did keeps its decorations, so only changed ones cost.
 const drawn = new WeakMap();
 
+// The pictures of the diagrams, by the line that opens each: typing inside one
+// keeps its picture. (A line that is pasted twice has two.)
+const figures = new WeakMap();
+function figureOf(node, nth) {
+  const list = figures.get(node) || [];
+  figures.set(node, list);
+  return (list[nth] ||= { view: null, node });
+}
+
+// The place under a diagram's last line where its picture stands.
+function diagramWidget(list, block, editing, seen) {
+  const { node } = list[block.first], end = list[block.last];
+  const nth = seen.get(node) || 0;
+  seen.set(node, nth + 1);
+  const figure = figureOf(node, nth);
+  figure.picture ||= picture(() => editDiagram(figure));
+  figure.picture.set(diagramSource(list, block), editing);
+  return Decoration.widget(end.pos + end.node.nodeSize, (view) => {
+    figure.view = view;
+    return figure.picture.dom;
+  }, { key: "diagram" + figure.picture.id, side: -1, stopEvent: () => true, ignoreSelection: true });
+}
+
+// A click on a picture puts the cursor into its text.
+function editDiagram({ view, node }) {
+  const list = lines(view.state.doc);
+  const entry = list.find((e) => e.diagram && e.node === node);
+  if (!entry) return;
+  const inside = list[Math.min(entry.diagram.first + 1, entry.diagram.last)];
+  view.focus();
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, inside.pos + 1)).scrollIntoView());
+}
+
 function draw(state, previous, focused, frozen, lit) {
   const list = lines(state.doc);
   const [first, last] = frozen && previous ? previous.active : activeLines(state, focused);
-  const starts = [], inner = [], outer = [];
+  const starts = [], inner = [], outer = [], seen = new Map();
   list.forEach((entry, i) => {
-    const { node, pos, table } = entry;
-    const active = i >= first && i <= last;
+    const { node, pos, table, diagram } = entry;
+    // With the cursor anywhere in a diagram, all its lines show.
+    const editing = diagram && diagram.first <= last && diagram.last >= first;
+    const active = editing || (i >= first && i <= last);
     let marks = [];
     if (table && lit.length) {
       const start = pos + 1, end = start + node.content.size;
@@ -373,18 +419,22 @@ function draw(state, previous, focused, frozen, lit) {
     // Most lines are in no table: nothing to put together for those.
     let key = entry.kind;
     if (active) key += "!";
+    if (diagram) key += "d";
     if (table) key += table.key + marks.map((m) => `${m.from}-${m.to}${m.cls}`);
     let made = drawn.get(node);
     if (made?.key !== key) {
       const decorations = [];
       decorate(entry, active, marks, decorations);
-      made = { key, attrs: lineAttrs(entry, active), set: decorations.length ? DecorationSet.create(node, decorations) : undefined };
+      const attrs = lineAttrs(entry, active);
+      if (diagram) attrs.class += active ? " md-diagram-line" : " md-diagram-line md-diagram-hidden";
+      made = { key, attrs, set: decorations.length ? DecorationSet.create(node, decorations) : undefined };
       drawn.set(node, made);
     }
     starts.push(pos);
     inner.push(made.set);
     if (made.node?.from !== pos) made.node = Decoration.node(pos, pos + node.nodeSize, made.attrs);
     outer.push(made.node);
+    if (diagram?.last === i) outer.push(diagramWidget(list, diagram, editing, seen));
   });
   return { decorations: new LineDecorations(starts, inner, outer), active: [first, last], focused, frozen };
 }
@@ -421,8 +471,10 @@ function arrow(view, key) {
   const index = $head.index(0) + by;
   if (index < 0 || index >= doc.childCount) return false;
   if (!view.endOfTextblock(vertical ? (by < 0 ? "up" : "down") : (by < 0 ? "left" : "right"))) return false;
-  const entry = lines(doc)[index];
-  if (!HIDDEN.includes(entry.kind)) return false;
+  const list = lines(doc);
+  const entry = list[index];
+  // Nor can the native movement get past a picture.
+  if (!HIDDEN.includes(entry.kind) && !entry.diagram && !list[$head.index(0)].diagram) return false;
   const size = entry.node.content.size;
   const offset = vertical ? Math.min($head.parentOffset, size) : by < 0 ? size : 0;
   view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, entry.pos + 1 + offset)).scrollIntoView());

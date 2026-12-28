@@ -4,16 +4,30 @@ use super::{App, Reply, Shared};
 use crate::{
     languages::LANGUAGES,
     net,
-    settings::{check_key, Service, Values},
+    settings::{check_key, Service, Values, KEEP_DAYS},
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use axum::{body::Bytes, extract::State, routing::get, Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new().route("/api/settings", get(read).patch(change))
+}
+
+/// Clears away old recordings, now and every hour.
+pub fn clean_recordings(app: Arc<App>) {
+    std::thread::spawn(move || loop {
+        let days = app.settings.get().recordings;
+        if let Err(e) = app.store.clean_recordings(days, SystemTime::now()) {
+            eprintln!("old recordings: {e:#}");
+        }
+        std::thread::sleep(Duration::from_secs(60 * 60));
+    });
 }
 
 /// A service the settings screen can fill in for the user.
@@ -110,6 +124,7 @@ fn shown(app: &App) -> Value {
         "network": values.network,
         "language": values.language,
         "setup_done": values.setup_done,
+        "recordings": values.recordings,
         "cloud": { "speech": service("speech"), "assistant": service("assistant") },
         "services": SERVICES,
     })
@@ -125,6 +140,7 @@ struct Patch {
     network: Option<bool>,
     language: Option<String>,
     setup_done: Option<bool>,
+    recordings: Option<u32>,
     cloud: CloudPatch,
 }
 
@@ -192,6 +208,9 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
             return Err(anyhow!("this language is not known").into());
         }
     }
+    if patch.recordings.is_some_and(|d| !KEEP_DAYS.contains(&d)) {
+        return Err(anyhow!("recordings can be kept for 1, 7 or 30 days, or for ever").into());
+    }
     patch.cloud.speech.check(&["openai"])?;
     patch.cloud.assistant.check(&["openai", "anthropic"])?;
     let network = patch.network;
@@ -200,6 +219,7 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
     let edit = |values: &mut Values| {
         values.network = patch.network.unwrap_or(values.network);
         values.setup_done = patch.setup_done.unwrap_or(values.setup_done);
+        values.recordings = patch.recordings.unwrap_or(values.recordings);
         if let Some(language) = patch.language {
             values.language = language;
         }

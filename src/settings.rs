@@ -11,7 +11,7 @@ use std::{
     sync::Mutex,
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Values {
     /// The network switch. Off until the user turns it on.
@@ -21,6 +21,23 @@ pub struct Values {
     /// The first-run questions were answered.
     pub setup_done: bool,
     pub cloud: Cloud,
+    /// How many days a recording is kept once its words are written; 0 for ever.
+    pub recordings: u32,
+}
+
+/// What `recordings` may be.
+pub const KEEP_DAYS: [u32; 4] = [1, 7, 30, 0];
+
+impl Default for Values {
+    fn default() -> Values {
+        Values {
+            network: false,
+            language: String::new(),
+            setup_done: false,
+            cloud: Cloud::default(),
+            recordings: 1,
+        }
+    }
 }
 
 /// AI services on the internet, each with the user's own key.

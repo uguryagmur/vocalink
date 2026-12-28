@@ -20,4 +20,7 @@ export const fixed = [
     (m) => call("delete", { target: { unit: UNITS[m[2]], which: "last", count: number(m[1]) } })],
   [/^(sesli oku|bunu (bana )?oku)$/, () => call("read_aloud")],
   [/^bunu(n)? (kalın yap|italik yap|eğik yap|altını çiz)$/, (m, that) => call("format", { target: that, mark: MARKS[m[2]] })],
+  [/^bunun üstünü çiz$/, (m, that) => call("format", { target: that, mark: "strikethrough" })],
+  [/^bunu (madde işaretli|numaralı) liste yap$/, (m, that) => call("list", { target: that, kind: m[1] === "numaralı" ? "numbers" : "bullets" })],
+  [/^bunu (büyük|küçük) harf(?:lerle)? yap$/, (m, that) => call("change_case", { target: that, to: m[1] === "büyük" ? "capitals" : "small" })],
 ];
