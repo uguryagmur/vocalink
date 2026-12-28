@@ -15,9 +15,9 @@ use vocalink::window as own_window;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::Request,
-    http::HeaderValue,
+    http::{header, HeaderValue},
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Redirect, Response},
 };
 use std::{
     fs::{File, TryLockError},
@@ -212,7 +212,7 @@ fn ask_running(
     s.set_read_timeout(Some(patience))?;
     write!(
         s,
-        "{line} HTTP/1.1\r\nHost: localhost:{port}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{line} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
     let mut out = String::new();
@@ -223,6 +223,36 @@ fn ask_running(
 fn already_running(port: u16) -> bool {
     ask_running(port, "GET /api/ping", "", "", Duration::from_secs(2))
         .is_ok_and(|r| r.ends_with("vocalink"))
+}
+
+/// Where the program is opened: the address it listens on. A browser takes
+/// `localhost` for `::1` first, where any program on the computer can listen.
+fn address(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+/// A page asked for as `localhost` is sent on to the right address, without the
+/// query, which may hold a code.
+fn moved(host: Option<&HeaderValue>, path: &str, port: u16) -> Option<Response> {
+    let named = host?.to_str().ok()? == format!("localhost:{port}");
+    (named && !path.starts_with("/api/"))
+        .then(|| Redirect::temporary(&format!("{}/", address(port))).into_response())
+}
+
+/// Whether a VocalInk that takes no lock, from before there was one, still works
+/// in this folder: it has the usual port and knows the secret kept here. Another
+/// account's does not, and one that lets anybody in is no VocalInk.
+fn older_runs(a: &Args) -> bool {
+    let Ok(key) = std::fs::read_to_string(a.data.join(SESSION)) else {
+        return false;
+    };
+    let lets_in = |key: &str| {
+        let cookie = format!("Cookie: vocalink-{}={}\r\n", a.port, key.trim());
+        let wait = Duration::from_secs(2);
+        ask_running(a.port, "GET /api/settings", &cookie, "", wait)
+            .is_ok_and(|r| r.starts_with("HTTP/1.1 200"))
+    };
+    already_running(a.port) && !lets_in("nobody") && lets_in(&key)
 }
 
 /// The data folder is ours, or a VocalInk that answers at this port has it.
@@ -463,20 +493,97 @@ fn tell_user(message: &str) {
             )
         };
     }
-    #[cfg(target_os = "linux")]
-    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-    } else if let Err(e) = std::process::Command::new("zenity")
-        .args(["--error", "--no-markup", "--title=VocalInk", "--text"])
-        .arg(message)
-        .status()
-    {
-        eprintln!("cannot show that in a window: {e}");
+    #[cfg(not(windows))]
+    if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        let shown = show_box(cfg!(target_os = "macos"), message, |program, args| {
+            let status = std::process::Command::new(program).args(args).status();
+            status.ok().and_then(|s| s.code())
+        });
+        // Not every Linux desktop has one of these, but each has a browser.
+        if !shown && cfg!(target_os = "linux") {
+            match write_page(message) {
+                Ok(page) => open_browser(&page.display().to_string()),
+                Err(e) => eprintln!("cannot show that in a window: {e:#}"),
+            }
+        }
     }
+}
+
+/// `&`, `<` and `>` as text where markup is read.
+#[cfg(any(test, not(windows)))]
+fn as_text(message: &str) -> String {
+    message
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Shows `message` with the first program there is that can. It is always an
+/// argument of its own, never part of a command or script.
+#[cfg(any(test, not(windows)))]
+fn show_box(mac: bool, message: &str, run: impl Fn(&str, &[&str]) -> Option<i32>) -> bool {
+    if mac {
+        let script = [
+            "-e",
+            "on run argv",
+            "-e",
+            "display alert \"VocalInk\" message (item 1 of argv) as critical",
+            "-e",
+            "end run",
+            "--",
+            message,
+        ];
+        return run("osascript", &script) == Some(0);
+    }
+    // A box that is closed with Escape answers 1.
+    let seen = |code| matches!(code, Some(0 | 1));
+    let zenity = [
+        "--error",
+        "--no-markup",
+        "--title=VocalInk",
+        "--text",
+        message,
+    ];
+    let note = as_text(message);
+    seen(run("zenity", &zenity))
+        || seen(run("kdialog", &["--title", "VocalInk", "--error", message]))
+        || run("notify-send", &["--urgency=critical", "VocalInk", &note]) == Some(0)
+}
+
+/// The message as a page of its own, in a new file that only the user can read.
+#[cfg(any(test, not(windows)))]
+fn write_page(message: &str) -> Result<PathBuf> {
+    let name = format!("vocalink-{}.html", web::secret()?);
+    let page = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>VocalInk</title><p>{}</p>",
+        as_text(message)
+    );
+    let write = |dir: PathBuf| -> Result<PathBuf> {
+        let path = dir.join(&name);
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&path)?.write_all(page.as_bytes())?;
+        Ok(path)
+    };
+    // A full disk often leaves the folder in memory.
+    let memory = folder("XDG_RUNTIME_DIR").and_then(write);
+    memory.or_else(|_| write(std::env::temp_dir()))
 }
 
 /// The app, started by a person: what stops it is said where it is seen.
 fn start(a: Args) -> Result<()> {
-    serve(a).inspect_err(|e| tell_user(&format!("VocalInk cannot start: {e:#}")))
+    // A script that asked for nothing to be opened reads what is printed.
+    let open = a.open;
+    serve(a).inspect_err(|e| {
+        let message = format!("VocalInk cannot start: {e:#}");
+        if open {
+            tell_user(&message);
+        } else {
+            eprintln!("{message}");
+        }
+    })
 }
 
 fn main() -> Result<()> {
@@ -607,23 +714,26 @@ fn serve(mut a: Args) -> Result<()> {
         && a.data.join(SESSION).exists()
         && already_running(a.port)
     {
-        return join_running(&a, &format!("http://localhost:{}", a.port));
+        return join_running(&a, &address(a.port));
     }
     let _lock = match claim(&a.data, STARTING)? {
         Claim::Ours(lock) => lock,
         Claim::Running(port) => {
             a.port = port;
-            let url = format!("http://localhost:{port}");
+            let url = address(port);
             println!("VocalInk is already running at {url}");
             return join_running(&a, &url);
         }
     };
+    if !a.fixed_port && older_runs(&a) {
+        bail!("an older VocalInk is still open; close it, then start this one again");
+    }
     #[cfg(windows)]
     show_that_we_run();
     let runtime = tokio::runtime::Runtime::new()?;
     let listener = runtime.block_on(listen(a.port, a.fixed_port))?;
     a.port = listener.local_addr()?.port();
-    let url = format!("http://localhost:{}", a.port);
+    let url = address(a.port);
     store::write_atomic(&a.data.join(PORT), a.port.to_string().as_bytes())?;
     let token = web::secret()?;
     let store = store::Store::open(&a.data)?;
@@ -669,7 +779,18 @@ fn serve(mut a: Args) -> Result<()> {
     // until they are there.
     let (files, reader) = (paths(&a.rest), app.clone());
     std::thread::spawn(move || reader.store.open_pending(&files));
+    let port = a.port;
     let router = web::router(app)
+        .layer(middleware::from_fn(move |request: Request, next: Next| {
+            let host = request.headers().get(header::HOST);
+            let away = moved(host, request.uri().path(), port);
+            async move {
+                match away {
+                    Some(away) => away,
+                    None => next.run(request).await,
+                }
+            }
+        }))
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             shown(show.clone(), request, next)
         }))
@@ -746,6 +867,76 @@ mod tests {
         assert!(matches!(joined, Claim::Running(p) if p == port));
         drop(first);
         assert!(matches!(claim(&dir, Duration::ZERO), Ok(Claim::Ours(_))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_start_is_shown_by_whatever_can() {
+        let message = "cannot start: \"$(rm -rf ~)\" <b> & more";
+        let asked = std::cell::RefCell::new(Vec::new());
+        let only = |there: &'static str| {
+            asked.borrow_mut().clear();
+            let shown = show_box(there == "osascript", message, |program, args| {
+                asked.borrow_mut().push(program.to_string());
+                let text = if program == "notify-send" {
+                    as_text(message)
+                } else {
+                    message.to_string()
+                };
+                // One argument of its own, whatever it holds.
+                assert!(args.contains(&text.as_str()), "{program} {args:?}");
+                (program == there).then_some(0)
+            });
+            (shown, asked.borrow().join(" "))
+        };
+        assert_eq!(only("osascript"), (true, "osascript".into()));
+        assert_eq!(only("kdialog"), (true, "zenity kdialog".into()));
+        assert_eq!(
+            only("notify-send"),
+            (true, "zenity kdialog notify-send".into())
+        );
+        assert!(!only("nothing").0);
+        let page = write_page(message).unwrap();
+        let html = std::fs::read_to_string(&page).unwrap();
+        assert!(html.contains("&lt;b&gt; &amp; more") && !html.contains("<b>"));
+        std::fs::remove_file(page).unwrap();
+    }
+
+    #[test]
+    fn an_older_program_in_the_same_folder_is_noticed() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let lines = std::io::BufRead::lines(std::io::BufReader::new(&stream));
+                let head = lines.map_while(Result::ok).take_while(|l| !l.is_empty());
+                let asked = head.collect::<Vec<_>>().join("\n");
+                let status = if asked.contains("/api/ping") || asked.contains("=ours\n") {
+                    "200 OK"
+                } else {
+                    "403 Forbidden"
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\n\r\nvocalink");
+            }
+        });
+        let dir = folder("older");
+        let a = Args {
+            port,
+            fixed_port: false,
+            data: dir.clone(),
+            models: dir.clone(),
+            exports: dir.clone(),
+            window: dir.clone(),
+            browser: true,
+            open: false,
+            rest: Vec::new(),
+        };
+        assert!(!older_runs(&a), "no secret here");
+        std::fs::write(dir.join(SESSION), "another folder's").unwrap();
+        assert!(!older_runs(&a));
+        std::fs::write(dir.join(SESSION), "ours").unwrap();
+        assert!(older_runs(&a));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -6,7 +6,7 @@ It starts its own server with temporary folders. Documents, files and settings
 are the real ones; only what needs models or the internet is answered here, and
 the voice modules are stand-ins (tests/ui/voice.py tests the real ones)."""
 
-import json, os, shutil, socket, subprocess, sys, tempfile, time, traceback
+import json, os, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -58,6 +58,27 @@ def start_server(tmp):
         server.kill()
         server.wait()
     raise SystemExit("FAIL server did not start:\n" + (tmp / "server.log").read_text())
+
+
+def address(port):
+    """Where the program is opened: not under `localhost`, which it sends away."""
+    return f"http://127.0.0.1:{port}"
+
+
+def reset_prefs(port, key):
+    """What the page remembers is the server's: nothing is left for the next test."""
+    def ask(data=None):
+        request = urllib.request.Request(
+            address(port) + "/api/prefs", data and json.dumps(data).encode(),
+            {"Cookie": f"vocalink-{port}={key}", **WRITE, "content-type": "application/json"},
+            method="PATCH" if data else "GET")
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct.open(request, timeout=10) as answer:
+            return json.load(answer)
+
+    kept = ask()["prefs"]
+    if kept:
+        ask(dict.fromkeys(kept))
 
 
 # ------------------------------------------------------------------ fakes
@@ -1689,6 +1710,42 @@ def test_small_and_large(open_page):
     p.close()
 
 
+def test_prefs(open_page):
+    """Another port is another page to the browser: what it remembers is the server's."""
+    p = open_page()
+    check("the microphone can be had at this address", p.js("isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia)"))
+    p.js("app.view.set('theme', 'dark')")
+    def stored(context, base, theme):
+        end = time.time() + 10
+        while (context.request.get(base + "/api/prefs").json()["prefs"] or {}).get("theme") != theme:
+            if time.time() > end:
+                raise TimeoutError(f"the server has no theme {theme}")
+            time.sleep(0.05)
+
+    stored(p.context, p.base, "dark")
+    # A browser context of its own has nothing stored, as at another address.
+    other = open_page(color_scheme="light")
+    equal("found again", [other.js("app.prefs.get('theme')"), other.js("document.documentElement.dataset.theme")], ["dark", "dark"])
+    # What an older start left in the browser is taken over, once.
+    tmp = Path(tempfile.mkdtemp(prefix="vocalink-prefs-"))
+    server, port = start_server(tmp)
+    try:
+        context = p.context.browser.new_context()
+        context.add_init_script("if (!sessionStorage.seen) { localStorage.setItem('vocalink.theme', 'sepia'); sessionStorage.seen = 1; }")
+        page = context.new_page()
+        page.goto(f"{address(port)}/?k={(tmp / 'data' / 'session').read_text()}")
+        page.wait_for_selector("body[data-ready]")
+        stored(context, address(port), "sepia")
+        check("what the browser held is taken over", True)
+        context.close()
+    finally:
+        server.kill()
+        server.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+    p.close()
+    other.close()
+
+
 def test_screens(open_page):
     for theme, scheme in (("light", "light"), ("dark", "dark"), ("sepia", "light")):
         p = open_page(color_scheme=scheme)
@@ -1742,10 +1799,11 @@ def main():
                 opened = []
 
                 def open_page(**options):
-                    opened.append(Page(browser, f"http://localhost:{port}/?k={key}", **options))
+                    opened.append(Page(browser, f"{address(port)}/?k={key}", **options))
                     return opened[-1]
 
                 try:
+                    reset_prefs(port, key)
                     test(open_page)
                 except Exception as e:
                     check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")

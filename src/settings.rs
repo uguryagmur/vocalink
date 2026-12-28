@@ -1,11 +1,13 @@
 //! The settings the server has to know, in `settings.json` in the data folder.
 //! API keys are kept apart in `secrets.json`, readable by the user only, and are
-//! never sent back to the page. What only concerns the page's looks stays in
-//! the page.
+//! never sent back to the page. What only concerns the page's looks and habits
+//! is in `prefs.json`: the server keeps it, so that another port, which to a
+//! browser is another page, loses nothing.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -87,6 +89,12 @@ impl Keys {
     }
 }
 
+/// The most the page's looks and habits may take.
+pub const PREFS_BYTES: usize = 100_000;
+
+/// The page's looks and habits: its own names and texts.
+pub type Prefs = BTreeMap<String, String>;
+
 /// An API key as it may be stored and sent in a request.
 pub fn check_key(key: &str) -> Result<()> {
     if key.len() > 500 || !key.bytes().all(|b| b.is_ascii_graphic()) {
@@ -120,6 +128,30 @@ impl Settings {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// `None` until the page has stored some; a damaged file is as none.
+    pub fn prefs(&self) -> Option<Prefs> {
+        let data = std::fs::read(self.path.with_file_name("prefs.json")).ok()?;
+        serde_json::from_slice(&data).ok()
+    }
+
+    /// Sets the entries named, and removes those without a value.
+    pub fn change_prefs(&self, part: BTreeMap<String, Option<String>>) -> Result<()> {
+        let _guard = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        let mut prefs = self.prefs().unwrap_or_default();
+        for (key, value) in part {
+            match value {
+                Some(value) => prefs.insert(key, value),
+                None => prefs.remove(&key),
+            };
+        }
+        let data = serde_json::to_vec(&prefs)?;
+        if data.len() > PREFS_BYTES {
+            bail!("there is no room for more of these settings");
+        }
+        crate::store::write_atomic(&self.path.with_file_name("prefs.json"), &data)
+            .context("cannot save the settings")
     }
 
     /// The API key of `cloud.speech` or `cloud.assistant`; empty without one.

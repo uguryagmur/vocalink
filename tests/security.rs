@@ -110,6 +110,36 @@ fn the_page_may_only_talk_to_this_program() {
     }
 }
 
+/// `localhost` is `::1` to a browser first, where another program can listen:
+/// the app is opened at the address it listens on, and nowhere else.
+#[test]
+fn the_page_is_opened_at_the_address_the_program_has_to_itself() {
+    let app = App::start(&[]);
+    let port = app.port;
+    let secret = app.cookie.rsplit('=').next().unwrap();
+    let get = |host: &str, path: &str| {
+        let host = format!("Host: {host}:{port}");
+        send(port, "GET", path, &[&host], b"")
+    };
+    for path in [format!("/?k={secret}"), "/js/main.js".into()] {
+        let away = get("localhost", &path);
+        assert_eq!(away.status, 307, "{path}");
+        let head = away.head.to_lowercase();
+        assert!(
+            head.contains(&format!("location: http://127.0.0.1:{port}/\r\n")),
+            "{head}"
+        );
+        assert!(
+            !head.contains("set-cookie") && !head.contains(secret),
+            "{head}"
+        );
+    }
+    let page = get("127.0.0.1", &format!("/?k={secret}"));
+    assert_eq!(page.status, 200);
+    let head = page.head.to_lowercase();
+    assert!(head.contains("set-cookie: vocalink-") && head.contains("samesite=strict"));
+}
+
 /// The watcher itself: an open socket to anywhere else is noticed.
 #[cfg(target_os = "linux")]
 #[test]

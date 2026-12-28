@@ -95,7 +95,8 @@ What no app can promise, so look after these yourself:
 
 Where VocalInk cannot open its own window (Linux without WebKitGTK, Windows
 without WebView2), or with `--browser`, the page opens in your web browser.
-Other accounts on the computer cannot open it: the address holds a code that
+VocalInk listens and opens its page at `127.0.0.1` only, not `localhost`, where
+another program on the computer could answer in its place. Other accounts on the computer cannot open it: the address holds a code that
 works once, and on Linux only for you. (On Mac and Windows, another account that
 is quicker than your browser could use the code; the app's own window has no
 such gap.) Your browser's extensions can read the page, so use a profile without

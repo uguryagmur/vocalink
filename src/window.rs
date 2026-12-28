@@ -372,11 +372,11 @@ mod tests {
 
     #[test]
     fn only_the_programs_own_pages_stay_in_the_window() {
-        let origin = "http://localhost:8737";
-        assert!(own("http://localhost:8737/?k=1", origin));
+        let origin = "http://127.0.0.1:8737";
+        assert!(own("http://127.0.0.1:8737/?k=1", origin));
         assert!(own(origin, origin));
-        assert!(!own("http://localhost:87370/", origin));
-        assert!(!own("http://localhost:8737.example.org/", origin));
+        assert!(!own("http://127.0.0.1:87370/", origin));
+        assert!(!own("http://127.0.0.1:8737.example.org/", origin));
         assert!(outside("https:example") && outside("mailto:a@b.c"));
         for never in ["file:/etc/passwd", "javascript:alert(1)", "ms-settings:x"] {
             assert!(!outside(never), "{never}");

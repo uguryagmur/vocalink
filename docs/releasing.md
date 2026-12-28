@@ -27,13 +27,22 @@ gives the one before (the notes say so). The first release has nothing before it
 it is latest even without the Mac file, and the website's Mac link leads nowhere
 until that file is added.
 
-## Once, to set up
+## The first release
 
-1. Create the branch: `git push origin main:release`. This releases the current
-   version at once if it has a section in `CHANGELOG.md`.
-2. GitHub → Settings → Actions → General → Workflow permissions: tick "Allow
-   GitHub Actions to create and approve pull requests".
-3. Settings → Pages → Source: GitHub Actions (for the website).
+In this order:
+
+1. Bring `main` up to what is to be released (merge `next` into it) and push it.
+   `CHANGELOG.md` must have a section for the version in `Cargo.toml`.
+2. GitHub → Settings → Pages → Source: GitHub Actions (for the website). The
+   push of step 1 ran "Website" before this was set, and failed: Actions →
+   Website → Run workflow, on `main`.
+3. GitHub → Settings → Actions → General → Workflow permissions: tick "Allow
+   GitHub Actions to create and approve pull requests" (for the monthly one).
+4. Rehearse: Actions → Release → Run workflow, on `main`, with "dry run" ticked.
+   It builds and tests every system and publishes nothing; the two "Publish"
+   steps print what they would do. Go on when every job is green.
+5. Create the branch: `git push origin main:release`. This releases at once.
+6. When the run is done, try the downloads from the website, the Mac one too.
 
 No secret or token of your own is needed.
 
@@ -71,8 +80,14 @@ workflow; "dry run" only shows what it would propose).
   version is the same. These are built from the commit of the release's tag, so a
   fix in the code needs a new version; a failure of GitHub's machines only needs
   "Re-run failed jobs".
-- The Mac job never got a machine: "Re-run failed jobs" later, or "Run workflow"
-  on `release` with "dry run" unticked.
+- The Mac job never got a machine: Windows and Linux are published without it.
+  In the first release the website's Mac link then leads nowhere; in a later one
+  the website keeps giving the release before. GitHub gives up on a waiting job
+  after a day, and until the run has ended a later one waits. Then "Re-run failed
+  jobs", or "Run workflow" on `release` with "dry run" unticked: only the missing
+  files are built and added.
+- A "Publish" step failed and left a draft release: run it again. A draft of the
+  same commit is completed, one of older code is replaced.
 - A release is not "latest" because a system is missing for good: repair and
   release the next version, or on GitHub edit the release and tick "Set as the
   latest release" (then the website has no download for that system).

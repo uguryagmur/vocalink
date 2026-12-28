@@ -6,7 +6,7 @@
 //! written to it, which the next save builds on.
 
 use crate::{
-    doc::{Doc, FileHome, Home},
+    doc::{Block, Doc, FileHome, Home},
     fault::{Fault, CHANGED_ON_DISK, CONFLICT, NO_FILE},
     formats::{self, Format, Saved},
 };
@@ -19,7 +19,7 @@ use std::{
     io::{ErrorKind, Read as _, Seek as _, Write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const VERSION_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -30,6 +30,30 @@ const UNDELIVERED: u32 = 30;
 
 /// Larger than any book; reading more would only exhaust the memory.
 const FILE_LIMIT: u64 = 100 << 20;
+
+/// A recording whose words are on their way to the page.
+struct Answered {
+    recording: PathBuf,
+    /// The words, as `letters` has them.
+    words: String,
+    at: Instant,
+}
+
+/// The longest a save that was made without some words can still be on its way
+/// when they have been sent to the page.
+const UNDER_WAY: Duration = Duration::from_secs(2);
+
+/// What a text says, without what a page may change on the way: spaces,
+/// capitals and punctuation.
+fn letters(text: &str) -> String {
+    let kept = text.chars().filter(|c| c.is_alphanumeric());
+    kept.flat_map(char::to_lowercase).collect()
+}
+
+fn letters_of(blocks: &[Block]) -> String {
+    let runs = blocks.iter().flat_map(|b| &b.runs);
+    letters(&runs.map(|r| r.text.as_str()).collect::<String>())
+}
 
 pub struct Store {
     root: PathBuf,
@@ -42,7 +66,7 @@ pub struct Store {
     audio: Mutex<()>,
     /// Recordings whose words were sent to the page, by document, until it has
     /// stored them.
-    answered: Mutex<HashMap<String, Vec<PathBuf>>>,
+    answered: Mutex<HashMap<String, Vec<Answered>>>,
     /// What the list shows, so that it does not read every book every time;
     /// valid while the document's file has this time and size.
     listed: Mutex<HashMap<PathBuf, (SystemTime, u64, DocInfo)>>,
@@ -474,12 +498,30 @@ impl Store {
         self.put(&doc)?;
         // Only a change of the text can hold what was said.
         if doc.blocks != old.blocks {
-            let stored = lock(&self.answered).remove(&doc.id);
-            for recording in stored.unwrap_or_default() {
-                self.delivered(&recording);
-            }
+            self.stored(&doc.id, &old.blocks, &doc.blocks);
         }
         Ok(doc.rev)
+    }
+
+    /// Marks the recordings whose words are now stored: those the change added,
+    /// and those sent so long ago that this save was made with them, however
+    /// the page or an instruction has worded them. Not the others: with
+    /// dictation going on, a save of one passage passes the next one's answer.
+    fn stored(&self, id: &str, old: &[Block], new: &[Block]) {
+        let mut answered = lock(&self.answered);
+        let Some(waiting) = answered.get_mut(id) else {
+            return;
+        };
+        let (old, new) = (letters_of(old), letters_of(new));
+        waiting.retain(|a| {
+            let count = |text: &str| text.matches(&a.words).count();
+            let there =
+                a.words.is_empty() || count(&new) > count(&old) || a.at.elapsed() > UNDER_WAY;
+            if there {
+                self.delivered(&a.recording);
+            }
+            !there
+        });
     }
 
     fn keep_version(&self, id: &str, current: &Path, force: bool) -> Result<()> {
@@ -844,11 +886,15 @@ impl Store {
     }
 
     /// The words of this recording are on their way to the page. It is marked
-    /// once the document's next change is stored; one that never is stays as
-    /// long as an undelivered one.
-    pub fn answered(&self, id: &str, recording: PathBuf) {
+    /// once a change with them is stored; one that never is stays as long as an
+    /// undelivered one.
+    pub fn answered(&self, id: &str, recording: PathBuf, words: &str) {
         let mut answered = lock(&self.answered);
-        answered.entry(id.to_string()).or_default().push(recording);
+        answered.entry(id.to_string()).or_default().push(Answered {
+            recording,
+            words: letters(words),
+            at: Instant::now(),
+        });
     }
 
     /// Nothing of this recording is still needed: it may go soon.

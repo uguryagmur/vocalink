@@ -24,7 +24,7 @@ fn real(spec: &ModelSpec) -> Option<PathBuf> {
 pub struct App {
     pub child: Child,
     pub port: u16,
-    cookie: String,
+    pub cookie: String,
     pub dir: Temp,
 }
 
@@ -72,7 +72,7 @@ impl App {
     }
 
     pub fn request(&self, method: &str, path: &str, body: &[u8]) -> Response {
-        let host = format!("Host: localhost:{}", self.port);
+        let host = format!("Host: 127.0.0.1:{}", self.port);
         let mut headers = vec![host.as_str(), "x-vocalink: 1", &self.cookie];
         if body.first() == Some(&b'{') {
             headers.push("Content-Type: application/json");

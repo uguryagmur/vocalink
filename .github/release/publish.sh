@@ -10,7 +10,19 @@ tag=v$version
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-if assets=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null); then
+assets= draft= begun=
+if state=$(gh release view "$tag" --json isDraft,targetCommitish --jq '.isDraft, .targetCommitish' 2>/dev/null); then
+    { read -r draft; read -r begun; } <<<"$state"
+    assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+fi
+# A draft is what a run that failed left behind: nobody has seen it. One of this
+# commit is completed; one of older code is replaced.
+if [ "$draft" = true ] && [ "$begun" != "$commit" ]; then
+    echo "replacing the unfinished draft of $tag, made from $begun"
+    [ -n "${DRY_RUN:-}" ] || gh release delete "$tag" --yes
+    draft= assets= state=
+fi
+if [ -n "$state" ]; then
     # What is published stays as it is; only what is missing is added. Without
     # all of it SHA256SUMS would forget files, so a failed download stops here.
     if grep -q '^VocalInk-' <<<"$assets"; then
@@ -24,11 +36,13 @@ new=()
 for file in "$files"/VocalInk-*; do
     [ -e "$file" ] || continue
     name=$(basename "$file")
-    [ -e "$work/$name" ] && continue
+    # In a draft an upload may have stopped half way: the new file takes over.
+    [ -e "$work/$name" ] && [ "$draft" != true ] && continue
     cp "$file" "$work/$name"
     new+=("$work/$name")
 done
-[ "${#new[@]}" -gt 0 ] || { echo "nothing new for $tag"; exit 0; }
+# A draft with every file still has to be published.
+if [ "${#new[@]}" -eq 0 ] && [ "$draft" != true ]; then echo "nothing new for $tag"; exit 0; fi
 (cd "$work" && sha256sum VocalInk-* >SHA256SUMS)
 
 # The website links to releases/latest/download/NAME. So a release becomes the
@@ -63,5 +77,5 @@ fi
 if [ -z "$there" ]; then
     gh release create "$tag" --draft --target "$commit" --title "VocalInk $version" --notes-file "$work/notes.md"
 fi
-gh release upload "$tag" "${new[@]}" "$work/SHA256SUMS" --clobber
+gh release upload "$tag" ${new[@]+"${new[@]}"} "$work/SHA256SUMS" --clobber
 gh release edit "$tag" --draft=false --latest="$latest" --notes-file "$work/notes.md"

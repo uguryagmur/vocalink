@@ -380,6 +380,10 @@ fn a_recording_is_marked_only_once_its_words_are_stored() {
     doc["title"] = json!("Another name");
     put(&mut doc);
     assert_eq!(marked(), 0, "the text is still the old one");
+    // With dictation going on, the save of the passage before comes now.
+    doc["blocks"][1]["runs"][0]["text"] = json!("What was said before.");
+    put(&mut doc);
+    assert_eq!(marked(), 0, "a save made without these words");
     doc["blocks"][1]["runs"][0]["text"] = json!("To the market.");
     put(&mut doc);
     assert_eq!(marked(), 1);
@@ -415,6 +419,36 @@ fn the_users_own_voice_commands_are_kept_within_limits() {
     server.request("PATCH", "/api/settings", b"{\"recordings\":7}");
     assert_eq!(server.get("/api/settings").json()["phrases"], kept);
     assert_eq!(change(json!([])).json()["phrases"], json!([]));
+}
+
+/// Another port is another page to a browser, so the server keeps what the
+/// page remembers.
+#[test]
+fn the_pages_looks_and_habits_are_kept_by_the_server() {
+    let server = Server::start();
+    let kept = || server.get("/api/prefs").json()["prefs"].clone();
+    let change = |part: Value| {
+        let body = part.to_string();
+        server
+            .request("PATCH", "/api/prefs", body.as_bytes())
+            .status
+    };
+    assert_eq!(kept(), Value::Null, "the page may still hand over its own");
+    assert_eq!(change(json!({ "theme": "dark", "rate": "1.4" })), 200);
+    assert_eq!(change(json!({ "rate": null, "goal": "5" })), 200);
+    assert_eq!(kept(), json!({ "theme": "dark", "goal": "5" }));
+    // Too much changes nothing.
+    assert_eq!(change(json!({ "big": "x".repeat(100_000) })), 400);
+    assert_eq!(kept(), json!({ "theme": "dark", "goal": "5" }));
+    let host = format!("Host: 127.0.0.1:{}", server.port);
+    let get = |path: &str| send(server.port, "GET", path, &[&host], b"");
+    assert_eq!(get("/api/prefs").status, 403, "only for the page");
+    // The page is coloured before it has asked for anything.
+    let early = || String::from_utf8(get("/js/core/early.js").body).unwrap();
+    assert!(early().starts_with("localStorage.setItem(\"vocalink.theme\", \"dark\");"));
+    assert!(early().contains("dataset.theme"));
+    assert_eq!(change(json!({ "theme": "\"); alert(1); (\"" })), 200);
+    assert!(early().starts_with("localStorage.setItem(\"vocalink.theme\", \"auto\");"));
 }
 
 #[test]
@@ -785,11 +819,11 @@ fn a_browser_is_started_with_a_code_that_works_once() {
     let first = opened(1);
     assert!(command().status().unwrap().success());
     let second = opened(2);
-    let host = format!("Host: localhost:{port}");
+    let host = format!("Host: 127.0.0.1:{port}");
     for url in [first, second] {
         assert!(!url.contains(&secret), "{url}");
         let path = url
-            .strip_prefix(&format!("http://localhost:{port}"))
+            .strip_prefix(&format!("http://127.0.0.1:{port}"))
             .unwrap();
         let get = || send(port, "GET", path, &[&host], b"").head;
         assert!(get().contains(&format!("vocalink-{port}={secret}")));

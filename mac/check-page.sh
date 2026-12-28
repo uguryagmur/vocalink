@@ -11,9 +11,9 @@ ask() {
         -H 'content-type: application/json' "$@"
 }
 for _ in $(seq "${TRIES:-12}"); do
-    ask -d "[\"$file\"]" "localhost:$port/api/files/hand" >/dev/null
+    ask -d "[\"$file\"]" "127.0.0.1:$port/api/files/hand" >/dev/null
     sleep 5
-    if ask "localhost:$port/api/files/pending" | grep -q '"docs":\[\]'; then
+    if ask "127.0.0.1:$port/api/files/pending" | grep -q '"docs":\[\]'; then
         echo "the page has opened the file"
         exit 0
     fi

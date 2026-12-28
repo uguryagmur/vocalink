@@ -7,16 +7,62 @@ use crate::{
     settings::{check_key, Phrase, Service, Values, KEEP_DAYS},
 };
 use anyhow::{anyhow, ensure, Context, Result};
-use axum::{body::Bytes, extract::State, routing::get, Json, Router};
+use axum::{
+    body::Bytes, extract::State, http::header, response::IntoResponse, routing::get, Json, Router,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
 pub fn routes() -> Router<Arc<App>> {
-    Router::new().route("/api/settings", get(read).patch(change))
+    Router::new()
+        .route("/api/settings", get(read).patch(change))
+        .route("/api/prefs", get(read_prefs).patch(change_prefs))
+        // In the place of the page's own file, which the fallback would give.
+        .route(EARLY, get(early))
+}
+
+/// The script that colours the page before anything is drawn.
+const EARLY: &str = "/js/core/early.js";
+
+/// The theme it reads is the page's copy of the stored one. A page on a new
+/// port has none, so the stored one is put there first.
+async fn early(State(app): Shared) -> impl IntoResponse {
+    let mut script = String::new();
+    if let Some(prefs) = app.settings.prefs() {
+        // Only known words go into a script.
+        let theme = ["light", "dark", "sepia"]
+            .into_iter()
+            .find(|&t| prefs.get("theme").is_some_and(|v| v == t))
+            .unwrap_or("auto");
+        script = format!("localStorage.setItem(\"vocalink.theme\", \"{theme}\");\n");
+    }
+    if let Some((.., bytes)) = super::ASSETS.iter().find(|(name, ..)| *name == EARLY) {
+        script.push_str(&String::from_utf8_lossy(bytes));
+    }
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        script,
+    )
+}
+
+async fn read_prefs(State(app): Shared) -> Json<Value> {
+    Json(json!({ "prefs": app.settings.prefs() }))
+}
+
+async fn change_prefs(
+    State(app): Shared,
+    Json(part): Json<BTreeMap<String, Option<String>>>,
+) -> Reply<Json<Value>> {
+    app.settings.change_prefs(part)?;
+    Ok(Json(json!({})))
 }
 
 /// Clears away old recordings, now and every hour.

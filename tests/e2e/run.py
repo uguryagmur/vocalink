@@ -278,7 +278,7 @@ def main():
         with sync_playwright() as pw:
             args = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
                     # The browser itself can look up no name but this computer.
-                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"]
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
             if not why:
                 args.append(f"--use-file-for-fake-audio-capture={tmp / 'mic.wav'}")
             browser = pw.chromium.launch(args=args)
@@ -290,7 +290,7 @@ def main():
             pg.on("request", lambda r: LOCAL.match(r.url) or outside.append(r.url))
             pg.on("pageerror", lambda e: errors.append(str(e)))
             key = (tmp / "data" / "session").read_text()
-            pg.goto(f"http://localhost:{port}/?k={key}")
+            pg.goto(f"http://127.0.0.1:{port}/?k={key}")
             p = Page(pg, tmp)
             p.wait("document.body.dataset.ready === '1'")
             # Nothing is asked about the language or models here.

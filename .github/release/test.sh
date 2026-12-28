@@ -13,8 +13,12 @@ case "$1 $2 $3" in
 "release view --json") # the latest release
     [ -n "${LATEST:-}" ] || { echo "${NO_LATEST:-release not found}" >&2; exit 1; }
     printf '%s\n' $LATEST ;;
-"release view "*) [ -n "${THERE:-}" ] && printf '%s\n' $THERE ;;
-"release download "*) exit 1 ;; # GitHub did not give the files
+"release view "*)
+    [ -n "${THERE:-}" ] || exit 1
+    case "$*" in *isDraft*) printf '%s\n' "${DRAFT:-false}" "${BEGUN:-abc}" ;; *) printf '%s\n' $THERE ;; esac ;;
+"release download "*) # GitHub does not give the files of a published one here
+    [ "${DRAFT:-}" = true ] || exit 1
+    for f in $THERE; do case $f in VocalInk-*) echo old >"$7/$f" ;; esac; done ;;
 *) echo "gh $*" >>calls ;;
 esac
 END
@@ -47,4 +51,22 @@ check "not knowing the latest stops" "1 HTTP 502" "$code $out"
 if out=$(THERE="VocalInk-linux-x86_64.deb SHA256SUMS" publish macos-arm64.zip); then code=0; else code=$?; fi
 check "a failed download stops, before SHA256SUMS forgets a file" "1" "$code"
 [ ! -e calls ] || { echo "FAIL a dry run changed something:"; cat calls; failed=1; }
+
+# What a failed run left as a draft; these runs are real ones.
+really() {
+    rm -f files/* calls
+    for f in "$@"; do echo x >"files/VocalInk-$f"; done
+    PATH="$work/bin:$PATH" "$here/publish.sh" 1.1.0 abc files 2>&1 && cat calls
+}
+draft="VocalInk-linux-x86_64.deb SHA256SUMS"
+out=$(DRAFT=true THERE=$draft really linux-x86_64.deb)
+check "a draft with every file is published" "release edit v1.1.0 --draft=false" "$out"
+out=$(DRAFT=true THERE=$draft really windows-x64.zip)
+check "a draft of this commit is completed" "VocalInk-windows-x64.zip" "$out"
+# `really` left the Windows file; the draft has the Linux one.
+out=$(DRAFT=true THERE=$draft DRY_RUN=1 PATH="$work/bin:$PATH" "$here/publish.sh" 1.1.0 abc files 2>&1)
+check "and keeps what it had, in the checksums too" "  VocalInk-linux-x86_64.deb" "$out"
+out=$(DRAFT=true BEGUN=old THERE=$draft really windows-x64.zip)
+check "a draft of older code is replaced" "gh release delete v1.1.0 --yes" "$out"
+check "by a new one" "gh release create v1.1.0 --draft --target abc" "$out"
 exit "$failed"

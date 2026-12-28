@@ -200,7 +200,7 @@ mod tests {
     /// Writing a script and running it can meet another test's `fork`.
     fn start(script: &Path) -> Result<Window> {
         for _ in 0..50 {
-            match Window::start(script, "http://localhost:1", Path::new("/tmp")) {
+            match Window::start(script, "http://127.0.0.1:1", Path::new("/tmp")) {
                 Err(e) if format!("{e:#}").contains("busy") => {
                     std::thread::sleep(Duration::from_millis(20));
                 }

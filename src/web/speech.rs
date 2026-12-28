@@ -125,7 +125,7 @@ async fn transcribe(
         ));
     }
     if !commands {
-        app.store.answered(&q.doc, recording);
+        app.store.answered(&q.doc, recording, &text);
         return Ok(Json(
             json!({ "text": text, "raw": text, "action": null, "warning": warning }),
         ));
@@ -157,7 +157,8 @@ async fn transcribe(
         json!({ "text": text, "raw": raw, "action": action, "warning": warning })
     })
     .await?;
-    store.store.answered(&q.doc, recording);
+    let words = reply["text"].as_str().unwrap_or_default();
+    store.store.answered(&q.doc, recording, words);
     Ok(Json(reply))
 }
 
