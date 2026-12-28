@@ -46,7 +46,7 @@ pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
         // which glibc allows after `fork`, and touches no lock of ours.
         unsafe {
             std::os::unix::process::CommandExt::pre_exec(&mut cmd, || {
-                crate::sandbox::cut_network().map_err(std::io::Error::other)
+                crate::sandbox::cut_internet().map_err(std::io::Error::other)
             });
         }
         cmd
@@ -241,7 +241,7 @@ fn dispatch(worker: &mut Option<Helper>, models: &Path, request: &Request) -> Re
         if matches!(request, Request::Unload { .. }) {
             return Ok(json!({}));
         }
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = Command::new(own_program(std::env::current_exe()?));
         command.arg("stt-worker").arg("--models").arg(models);
         *worker = Some(
             Helper::start(&mut command, START_TIMEOUT).context("cannot start the speech engine")?,
@@ -267,6 +267,15 @@ fn dispatch(worker: &mut Option<Helper>, models: &Path, request: &Request) -> Re
             *worker = None;
             Err(e.context("the speech engine crashed, please try again"))
         }
+    }
+}
+
+/// This program, to start it again. An update while it runs takes its file away
+/// (Linux then calls it "… (deleted)"); the running one is still in `/proc`.
+fn own_program(path: PathBuf) -> PathBuf {
+    match cfg!(target_os = "linux") && !path.exists() {
+        true => "/proc/self/exe".into(),
+        false => path,
     }
 }
 
@@ -353,6 +362,19 @@ fn answer(detector: &mut Detector, engine: &mut Engine, line: &str) -> Result<Va
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_does_not_take_the_program_away() {
+        let here = std::env::current_exe().unwrap();
+        assert_eq!(own_program(here.clone()), here);
+        let gone = own_program("/usr/lib/vocalink/vocalink (deleted)".into());
+        assert!(Command::new(gone)
+            .arg("--list")
+            .output()
+            .unwrap()
+            .status
+            .success());
+    }
 
     #[test]
     fn an_offline_program_cannot_connect() {

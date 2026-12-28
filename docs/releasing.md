@@ -1,8 +1,9 @@
 # Releases
 
 A release is what is on the branch `release`. Every push to it (normally a merged
-pull request) whose version in `Cargo.toml` has no release yet builds the files
-for Mac, Windows and Linux, runs each system's tests and publishes:
+pull request) whose version in `Cargo.toml` has no release yet runs each system's
+own tests (`mac.yml`, `windows.yml`, `linux.yml`, which runs `./test.sh`), builds
+the files and publishes:
 
 | File | For |
 |---|---|
@@ -17,8 +18,14 @@ The names carry no version, so `releases/latest/download/NAME` always works.
 
 A system whose tests fail is left out and named in the notes; the others are
 published. Linux and Windows do not wait for the Mac, whose machines can take a
-day to get: its file is added when its job has passed. A release without Mac
-files has no `latest/download` link for the Mac until then.
+day to get: its file is added when its job has passed.
+
+The website links to `releases/latest/download/NAME`. So that these links never
+break, a release is marked "latest" only once it has files for every system the
+latest one has. Until then it is on the releases page, and the website still
+gives the one before (the notes say so). The first release has nothing before it:
+it is latest even without the Mac file, and the website's Mac link leads nowhere
+until that file is added.
 
 ## Once, to set up
 
@@ -42,6 +49,10 @@ main has something new and its tests are green.
    by a workflow starts no checks of its own; that is why it looks at main's).
 3. When the "Release" run is done, try the downloads from the website.
 
+While that pull request is open, the workflow leaves it alone, so that your notes
+stay; what came to main since is in the next release, or merge `main` into
+`monthly-release` yourself.
+
 The version number and the notes of earlier releases live on `release`; the
 next month's pull request brings them along. A repair made directly on
 `release` is kept; where main changed the same lines, main wins.
@@ -62,6 +73,11 @@ workflow; "dry run" only shows what it would propose).
   "Re-run failed jobs".
 - The Mac job never got a machine: "Re-run failed jobs" later, or "Run workflow"
   on `release` with "dry run" unticked.
+- A release is not "latest" because a system is missing for good: repair and
+  release the next version, or on GitHub edit the release and tick "Set as the
+  latest release" (then the website has no download for that system).
+- To try the publishing script alone: `.github/release/test.sh` (part of
+  `./test.sh`).
 - To rehearse: "Run workflow" with "dry run" ticked builds and tests everything
   and prints what it would publish.
 

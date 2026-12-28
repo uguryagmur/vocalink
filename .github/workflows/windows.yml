@@ -72,6 +72,10 @@ jobs:
       # the user has switched the firewall off.
       - name: Both AI helpers cannot reach the network, with the firewall on or off
         run: |
+          # A refused lookup inside means something only if it works out here.
+          powershell -c "Resolve-DnsName example.com -DnsOnly | Out-Null; if (-not \$?) { exit 1 }" ||
+            { echo "not proven: this machine cannot look up example.com"; exit 1; }
+          powershell -c "Clear-DnsClientCache"
           for firewall in True False True; do
             powershell -c "Set-NetFirewallProfile -All -Enabled $firewall"
             for probe in "dist/VocalInk/vocalink.exe stt-worker --probe" "dist/VocalInk/vocalink-assistant.exe --probe"; do
@@ -80,6 +84,11 @@ jobs:
               test "$out" = blocked
             done
           done
+          # The probe asks for this name from inside: had Windows' own resolver
+          # sent the question, it would have the answer now.
+          asked=$(powershell -c '@(Get-DnsClientCache -Entry example.com -ErrorAction SilentlyContinue).Count' | tr -d '\r')
+          echo "answers for the helpers' question: $asked"
+          test "$asked" = 0
 
       - name: Install
         run: |
@@ -147,8 +156,57 @@ jobs:
           echo "--- the helpers end with the program, however it ends:"
           powershell -c "Stop-Process -Force -Id (Get-NetTCPConnection -State Listen -LocalPort 8740).OwningProcess"
           sleep 3
-          powershell -c "Get-Process vocalink, vocalink-assistant -ErrorAction SilentlyContinue | Format-Table Id, ProcessName"
+          # PowerShell ends with 1 when it finds none, which is what should be.
+          powershell -c "Get-Process vocalink, vocalink-assistant -ErrorAction SilentlyContinue | Format-Table Id, ProcessName" || true
           test "$(powershell -c '@(Get-Process vocalink, vocalink-assistant -ErrorAction SilentlyContinue).Count' | tr -d '\r')" = 0
+
+      # A user called Çağrı has such folders: engines, container rights and
+      # command lines must all cope.
+      - name: Folders and files with names beyond ASCII
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          cat > names.py <<'END'
+          import json, os, shutil, subprocess, time, urllib.request, zipfile
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "Çağrı Özgür"
+          root.mkdir()
+          shutil.copytree(os.environ["MODELS"], root / "modeller")
+          shutil.copy("hello.wav", root / "ses ğ.wav")
+          doc = root / "Çağrı Özgür – bölüm 1.docx"
+          w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+          rel = "http://schemas.openxmlformats.org"
+          with zipfile.ZipFile(doc, "w") as z:
+              z.writestr("[Content_Types].xml", f'<Types xmlns="{rel}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+              z.writestr("_rels/.rels", f'<Relationships xmlns="{rel}/package/2006/relationships"><Relationship Id="r1" Type="{rel}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+              z.writestr("word/document.xml", f'<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>Günaydın, Çağrı.</w:t></w:r></w:p></w:body></w:document>')
+          app = os.path.join(os.environ["APP"], "vocalink.exe")
+          out = subprocess.check_output([app, "transcribe", "--models", root / "modeller", "whisper-small", "en", root / "ses ğ.wav"], text=True, encoding="utf-8")
+          assert "brown fox" in out.lower(), out
+          log = open("names.log", "w")
+          server = subprocess.Popen([app, "--browser", "--no-open", "--port", "8742", "--data", root / "VocalInk", "--models", root / "modeller", doc], stderr=log)
+          try:
+              def ask(path, data=None, kind="application/json"):
+                  key = (root / "VocalInk" / "session").read_text()
+                  r = urllib.request.Request("http://localhost:8742" + path, data, {"Cookie": "vocalink-8742=" + key, "x-vocalink": "1", "content-type": kind})
+                  return json.load(urllib.request.urlopen(r, timeout=600))
+              for _ in range(60):
+                  try:
+                      docs = ask("/api/docs")
+                      if "bölüm" in json.dumps(docs, ensure_ascii=False): break
+                  except OSError: pass
+                  time.sleep(1)
+              else: raise SystemExit("the file was not opened")
+              new = ask("/api/docs", b'{"title":"\\u00e7"}')["id"]
+              heard = ask(f"/api/transcribe?doc={new}&engine=local&model=whisper-small&lang=en&smart=qwen3.5-2b", (root / "ses ğ.wav").read_bytes(), "audio/wav")
+              print(heard)
+              assert "brown fox" in json.dumps(heard).lower() and heard.get("warning") is None
+          finally:
+              server.kill()
+              log.close()
+              print(open("names.log", encoding="utf-8", errors="replace").read())
+          END
+          python names.py
 
       - name: The app opens a file and its window runs the editor
         run: |
@@ -166,6 +224,39 @@ jobs:
           test "$page" = 0
           echo "$title" | grep -q VocalInk
           powershell -c "Stop-Process -Force -Name vocalink"
+
+      - name: An open app is not uninstalled, saves when Windows shuts down, and can be closed after its page crashed
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\VocalInk\vocalink.exe"
+          Add-Type -Namespace Win -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr w, uint m, System.IntPtr a, System.IntPtr b);'
+          function Open-App {
+            Start-Process $app
+            foreach ($i in 1..60) {
+              $p = Get-Process vocalink -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*VocalInk*' }
+              if ($p) { Start-Sleep 10; return $p }
+              Start-Sleep 1
+            }
+            throw 'no window'
+          }
+          function Wait-Gone($p, $why) {
+            if (-not $p.WaitForExit(40000)) { throw $why }
+          }
+          $p = Open-App
+          Start-Process "$env:LOCALAPPDATA\Programs\VocalInk\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          Start-Sleep 10
+          if (-not (Test-Path $app)) { throw 'uninstalled while open' }
+          # WM_QUERYENDSESSION: "not yet", then the page saves and closes.
+          $answer = [Win.User]::SendMessage($p.MainWindowHandle, 0x11, [IntPtr]::Zero, [IntPtr]::Zero)
+          if ($answer -ne [IntPtr]::Zero) { throw "Windows was not asked to wait: $answer" }
+          Wait-Gone $p 'the page did not close for the shutdown'
+          $p = Open-App
+          $pages = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*--type=renderer*' }
+          if (-not $pages) { throw 'no page process found' }
+          $pages | ForEach-Object { Stop-Process -Force -Id $_.ProcessId }
+          Start-Sleep 3
+          [void]$p.CloseMainWindow()
+          Wait-Gone $p 'a crashed page keeps the window open'
 
       - name: Uninstall leaves the writing
         run: |

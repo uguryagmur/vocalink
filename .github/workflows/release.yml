@@ -2,7 +2,9 @@
 # Cargo.toml has no release yet builds and tests every system, and publishes the
 # files of those that pass, with their checksums in SHA256SUMS. Run again (by hand, or with "Re-run failed jobs"),
 # it adds what is still missing. The file names carry no version, so that the
-# website can link to releases/latest/download/NAME.
+# website can link to releases/latest/download/NAME:
+# VocalInk-macos-arm64.zip (mac.yml), VocalInk-windows-x64-setup.exe and .zip
+# (windows.yml), VocalInk-linux-x86_64.tar.gz, .deb and .rpm, and SHA256SUMS.
 name: Release
 
 on:
@@ -71,41 +73,14 @@ jobs:
           # Better to stop here than after an hour of building.
           .github/release/notes.sh "$version" >/dev/null || [ -n "$DRY_RUN" ]
 
+  # Each system's own tests (mac.yml, windows.yml, linux.yml): only what passed
+  # them is published.
   mac:
     needs: plan
     if: needs.plan.outputs.mac == 'true'
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - name: Get the code
-        env:
-          REF: ${{ needs.plan.outputs.commit }}
-        run: |
-          git init -q --object-format=sha256 .
-          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
-          git checkout -q FETCH_HEAD
-
-      - name: Tests
-        run: cargo test --release
-
-      - name: Build VocalInk.app
-        run: STRICT=1 ./mac/build-app.sh
-
-      # ditto keeps what a signed app needs; unpacked again, it must still verify.
-      - name: Pack
-        run: |
-          ditto -c -k --keepParent dist/VocalInk.app VocalInk-macos-arm64.zip
-          mkdir unpacked
-          ditto -x -k VocalInk-macos-arm64.zip unpacked
-          codesign --verify --deep --strict unpacked/VocalInk.app
-          unpacked/VocalInk.app/Contents/MacOS/vocalink stt-worker --probe
-          unpacked/VocalInk.app/Contents/MacOS/vocalink-assistant --probe
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac
-          path: VocalInk-macos-arm64.zip
-          if-no-files-found: error
+    uses: ./.github/workflows/mac.yml
+    with:
+      ref: ${{ needs.plan.outputs.commit }}
 
   windows:
     needs: plan
@@ -114,6 +89,14 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.commit }}
 
+  linux-tests:
+    needs: plan
+    if: needs.plan.outputs.linux == 'true'
+    uses: ./.github/workflows/linux.yml
+    with:
+      ref: ${{ needs.plan.outputs.commit }}
+
+  # The packages, built and tried where old systems are.
   linux:
     needs: plan
     if: needs.plan.outputs.linux == 'true'
@@ -195,10 +178,11 @@ jobs:
   # Linux and Windows are published without waiting for a Mac, which can take a
   # day to get. Whichever passed goes in; the notes name the rest.
   publish:
-    needs: [plan, windows, linux]
+    needs: [plan, windows, linux, linux-tests]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      (needs.windows.result == 'success' || needs.linux.result == 'success')
+      (needs.windows.result == 'success' ||
+      (needs.linux.result == 'success' && needs.linux-tests.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -218,8 +202,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ needs.plan.outputs.commit }}
+          WINDOWS: ${{ needs.windows.result }}
+          LINUX: ${{ needs.linux.result }}-${{ needs.linux-tests.result }}
         run: |
-          rm -f files/screen.png
+          # Packages that were built are not yet packages that passed.
+          [ "$WINDOWS" = success ] || rm -f files/VocalInk-windows-*
+          [ "$LINUX" = success-success ] || rm -f files/VocalInk-linux-*
           .github/release/publish.sh "$VERSION" "$COMMIT" files
 
   publish-mac:
@@ -245,5 +233,4 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
-          rm -f files/screen.png
           .github/release/publish.sh "$VERSION" "$COMMIT" files

@@ -57,12 +57,21 @@ side "format" cargo fmt --all --check
 side "types on a Mac" tests/mac-types.sh
 side "types on Windows" tests/windows-types.sh
 side "licences" python3 tools/third-party.py "$logs/third-party.txt"
+side "release scripts" .github/release/test.sh
 side "unit tests" cargo test --release --workspace --lib --bins -- --nocapture
 for file in tests/*.rs; do
     suite=$(basename "$file" .rs)
     case $suite in
     # These load models.
-    assistant | security) side "$suite" heavy cargo test --release --test "$suite" -- --nocapture ;;
+    assistant | security)
+        # The assistant answers against a clock, and on a few cores it loses it
+        # when everything else runs: then it waits for its turn.
+        if [ "$suite" = assistant ] && [ "$(getconf _NPROCESSORS_ONLN)" -lt 8 ]; then
+            late=$suite
+        else
+            side "$suite" heavy cargo test --release --test "$suite" -- --nocapture
+        fi
+        ;;
     *) side "$suite tests" cargo test --release --test "$suite" -- --nocapture ;;
     esac
 done
@@ -82,6 +91,7 @@ else
     echo "SKIPPED the browser tests: $python has no playwright; set VOCALINK_PYTHON"
 fi
 wait
+[ -z "${late:-}" ] || first "$late" heavy cargo test --release --test "$late" -- --nocapture
 # Measures milliseconds, so nothing may run next to it.
 if "$python" -c 'import playwright' 2>/dev/null; then
     first "editor speed" "$python" tests/ui/editor.py speed

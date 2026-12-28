@@ -21,6 +21,8 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
+; The open app holds this: setup and uninstall ask to close it first.
+AppMutex=VocalInk.running
 ChangesAssociations=yes
 OutputDir=..\dist
 OutputBaseFilename=VocalInk-windows-x64-setup

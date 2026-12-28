@@ -20,7 +20,7 @@ pub use windows::{allow_read, cut_network, random, tie_to_us};
 use anyhow::{bail, Result};
 use std::{
     io::ErrorKind,
-    net::{SocketAddr, TcpStream, UdpSocket},
+    net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket},
     time::Duration,
 };
 
@@ -28,9 +28,25 @@ use std::{
 #[cfg(target_os = "macos")]
 pub const NO_NETWORK: &std::ffi::CStr = c"(version 1)(allow default)(deny network*)";
 
-/// Forbids every new internet socket, for all threads of this process.
+/// Forbids every new socket, for all threads of this process: also those to
+/// services on this computer, which would look up a name, and with it send it
+/// away, for whoever asks.
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 pub fn cut_network() -> Result<()> {
+    forbid_sockets(false)
+}
+
+/// For programs of others that need local sockets to work (LibreOffice): no
+/// internet.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub fn cut_internet() -> Result<()> {
+    forbid_sockets(true)
+}
+
+#[cfg(target_os = "linux")]
+fn forbid_sockets(but_local: bool) -> Result<()> {
     use seccompiler::{
         apply_filter_all_threads, BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp,
         SeccompCondition, SeccompFilter, SeccompRule,
@@ -42,7 +58,11 @@ pub fn cut_network() -> Result<()> {
         libc::AF_UNIX as u64,
     )?])?;
     let rules = [
-        (libc::SYS_socket, vec![not_local]),
+        // No condition means always.
+        (
+            libc::SYS_socket,
+            if but_local { vec![not_local] } else { vec![] },
+        ),
         // io_uring can open sockets without the call above.
         (libc::SYS_io_uring_setup, vec![]),
     ];
@@ -120,10 +140,21 @@ fn refused(e: &std::io::Error) -> bool {
     e.kind() == ErrorKind::PermissionDenied || (cfg!(windows) && no_way_out)
 }
 
-/// For the security tests: succeeds only if this process really cannot reach
-/// out. A timeout does not count, the refusal has to come from the operating
-/// system's permission check.
+/// For `--probe`, which only our tests and workflows call: no connection, and
+/// no name looked up either. A normal start must not ask for a name: were it
+/// not stopped, that question would leave the computer unasked. It proves
+/// nothing where the name cannot be looked up outside: the caller checks that.
 pub fn prove_no_network() -> Result<()> {
+    prove_no_connections()?;
+    if ("example.com", 443).to_socket_addrs().is_ok() {
+        bail!("a name was looked up on the internet");
+    }
+    Ok(())
+}
+
+/// Succeeds only if this process really cannot reach out. A timeout does not
+/// count, the refusal has to come from the operating system's permission check.
+pub fn prove_no_connections() -> Result<()> {
     let outside = SocketAddr::from(([1, 1, 1, 1], 443));
     match TcpStream::connect_timeout(&outside, Duration::from_secs(3)) {
         Ok(_) => bail!("a TCP connection to the internet succeeded"),
