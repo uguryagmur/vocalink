@@ -12,12 +12,15 @@ use std::{
 pub struct ModelSpec {
     pub id: &'static str,
     pub name: &'static str,
-    repo: &'static str,
-    file: &'static str,
+    /// "owner/name" on huggingface.co.
+    pub repo: &'static str,
+    pub file: &'static str,
     pub bytes: u64,
     pub langs: &'static [&'static str],
     /// Whether it can be told the names to expect.
     pub names: bool,
+    /// A line for the settings screen, e.g. what memory it needs.
+    pub note: &'static str,
 }
 
 /// All are free and run offline.
@@ -25,56 +28,62 @@ pub const CATALOG: [ModelSpec; 6] = [
     ModelSpec {
         id: "whisper-large-v3-turbo",
         name: "Whisper large v3 turbo",
-        repo: "whisper-large-v3-turbo-gguf",
+        repo: "handy-computer/whisper-large-v3-turbo-gguf",
         file: "whisper-large-v3-turbo-Q8_0.gguf",
         bytes: 886_381_728,
         langs: &["en", "tr"],
         names: true,
+        note: "",
     },
     ModelSpec {
         id: "whisper-large-v3",
         name: "Whisper large v3",
-        repo: "whisper-large-v3-gguf",
+        repo: "handy-computer/whisper-large-v3-gguf",
         file: "whisper-large-v3-Q5_K_M.gguf",
         bytes: 1_161_143_008,
         langs: &["en", "tr"],
         names: true,
+        note: "",
     },
     ModelSpec {
         id: "qwen3-asr-1.7b",
         name: "Qwen3-ASR 1.7B",
-        repo: "Qwen3-ASR-1.7B-gguf",
+        repo: "handy-computer/Qwen3-ASR-1.7B-gguf",
         file: "Qwen3-ASR-1.7B-Q8_0.gguf",
         bytes: 2_185_030_624,
         langs: &["en", "tr"],
         names: true,
+        note: "",
     },
     ModelSpec {
         id: "cohere-transcribe-2.0",
         name: "Cohere Transcribe 2 (English only)",
-        repo: "cohere-transcribe-2.0-gguf",
+        repo: "handy-computer/cohere-transcribe-2.0-gguf",
         file: "cohere-transcribe-2.0-Q8_0.gguf",
         bytes: 2_352_361_856,
         langs: &["en"],
         names: false,
+        note: "",
     },
     ModelSpec {
         id: "nemotron-3.5",
         name: "Nemotron 3.5 (fast)",
-        repo: "nemotron-3.5-asr-streaming-0.6b-gguf",
+        repo: "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf",
         file: "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
         bytes: 751_094_240,
         langs: &["en", "tr"],
         names: true,
+        note: "",
     },
     ModelSpec {
         id: "whisper-small",
         name: "Whisper small (light, less accurate)",
-        repo: "whisper-small-gguf",
+        repo: "handy-computer/whisper-small-gguf",
         file: "whisper-small-Q8_0.gguf",
         bytes: 269_751_136,
         langs: &["en", "tr"],
         names: true,
+        note: "",
     },
 ];
 
@@ -149,10 +158,7 @@ fn fetch(
     let part = path.with_extension("part");
     let have = fs::metadata(&part).map(|md| md.len()).unwrap_or(0);
     let have = if have < m.bytes { have } else { 0 };
-    let url = format!(
-        "https://huggingface.co/handy-computer/{}/resolve/main/{}",
-        m.repo, m.file
-    );
+    let url = format!("https://huggingface.co/{}/resolve/main/{}", m.repo, m.file);
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(30))
         .timeout_read(std::time::Duration::from_secs(60))

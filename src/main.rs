@@ -1,6 +1,9 @@
+mod command_models;
+mod commands;
 mod doc;
 mod docx;
 mod models;
+mod sandbox;
 mod store;
 mod stt;
 mod tts;
