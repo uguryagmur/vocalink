@@ -43,6 +43,7 @@ first "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
 first "build tests" cargo test --release --workspace --no-run
 
 side "format" cargo fmt --all --check
+side "licences" python3 tools/third-party.py "$logs/third-party.txt"
 side "unit tests" cargo test --release --workspace --lib --bins -- --nocapture
 for file in tests/*.rs; do
     suite=$(basename "$file" .rs)

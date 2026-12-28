@@ -223,4 +223,5 @@ cores, at most 8; `VOCALINK_THREADS` changes it.
 
 GPL-3.0-or-later: use it, change it, share it; what is built on it stays open.
 `assets/` contains the Silero speech detector (MIT), `ui/vendor/` ProseMirror (MIT).
-The AI models have their own licences, shown before you download them.
+The downloads list everything built in, with its licence, in `THIRD-PARTY.txt`. The
+AI models have their own licences, shown before you download them.

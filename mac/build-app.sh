@@ -57,5 +57,7 @@ if ! swiftc -O -parse-as-library mac/apple-dictation.swift \
 fi
 
 codesign --force --sign - "$app/Contents/MacOS/vocalink-assistant"
+cp LICENSE "$app/Contents/Resources/"
+python3 tools/third-party.py "$app/Contents/Resources/THIRD-PARTY.txt"
 codesign --force --deep --sign - "$app"
 echo "Done: $PWD/$app  — drag it to Applications and double-click."

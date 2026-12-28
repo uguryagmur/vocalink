@@ -15,6 +15,7 @@ stage=dist/$name
 rm -rf "$stage"
 mkdir -p "$stage"
 cp "$target/vocalink" "$target/vocalink-assistant" LICENSE "$stage/"
+python3 tools/third-party.py "$stage/THIRD-PARTY.txt"
 cp linux/README.txt linux/vocalink.desktop linux/install.sh linux/uninstall.sh "$stage/"
 cp assets/brand/icon.svg "$stage/vocalink.svg"
 tar -C dist -czf "dist/$name.tar.gz" "$name"
