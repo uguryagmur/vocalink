@@ -1,7 +1,11 @@
 //! Reading aloud: the Mac's `say` command, or `espeak-ng` elsewhere (a robotic
 //! stand-in for the prototype). Both write a WAV the page plays.
 
-use crate::{store::now_ms, worker::offline_command};
+use crate::{
+    languages::{self, Language},
+    store::now_ms,
+    worker::offline_command,
+};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
@@ -24,6 +28,10 @@ fn parse_voice(line: &str) -> Option<(&str, &str)> {
     Some((name.trim_end(), locale))
 }
 
+/// Voices that carry a language's prefix but speak another: Hong Kong's read
+/// Cantonese.
+const OTHER_LANGUAGE: &[&str] = &["zh_HK"];
+
 /// Voices for a language, best first.
 pub fn voices(lang: &str) -> Result<Vec<Voice>> {
     if !cfg!(target_os = "macos") {
@@ -31,25 +39,43 @@ pub fn voices(lang: &str) -> Result<Vec<Voice>> {
     }
     let out = offline_command("/usr/bin/say").args(["-v", "?"]).output()?;
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut names: Vec<String> = text
+    Ok(choose(&text, languages::get(lang)))
+}
+
+/// From the list of `say -v ?`, the voices for a language.
+fn choose(list: &str, language: &Language) -> Vec<Voice> {
+    // macOS writes "nb_NO" where Apple's locale is "nb-NO".
+    let locale = language.locale.replace('-', "_");
+    let prefix = &locale[..locale.find('_').map_or(locale.len(), |i| i + 1)];
+    let mut found: Vec<(u8, bool, String)> = list
         .lines()
         .filter_map(parse_voice)
-        .filter(|(_, locale)| locale.starts_with(&format!("{lang}_")))
-        .map(|(name, _)| name.to_string())
+        .filter(|(_, l)| l.starts_with(prefix) && !OTHER_LANGUAGE.contains(l))
+        .map(|(name, l)| {
+            let rank = if name.contains("Premium") {
+                0
+            } else if name.contains("Enhanced") {
+                1
+            } else if name.starts_with("Samantha") || name.starts_with("Yelda") {
+                2
+            } else {
+                3
+            };
+            (rank, l != locale, name.to_string())
+        })
         .collect();
-    names.sort_by_key(|n| {
-        let rank = if n.contains("Premium") {
-            0
-        } else if n.contains("Enhanced") {
-            1
-        } else if n.starts_with("Samantha") || n.starts_with("Yelda") {
-            2
-        } else {
-            3
-        };
-        (rank, n.clone())
-    });
-    Ok(names.into_iter().map(|name| Voice { name }).collect())
+    found.sort();
+    found
+        .into_iter()
+        .map(|(.., name)| Voice { name })
+        .collect()
+}
+
+fn no_voice(language: &Language) -> String {
+    format!(
+        "no {} voice on this Mac: add one in System Settings → Accessibility → Read & Speak",
+        language.name
+    )
 }
 
 /// Where one passage is turned into sound. Her sentence is in there, so only
@@ -103,7 +129,7 @@ fn record(mut cmd: Command, output: &std::path::Path) -> Result<Vec<u8>> {
 }
 
 pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<Vec<u8>> {
-    let lang = if lang == "tr" { "tr" } else { "en" };
+    let language = languages::get(lang);
     let scratch = Scratch::new()?;
     let input = scratch.file("say.txt", text.as_bytes())?;
     let output = scratch.file("say.wav", b"")?;
@@ -114,16 +140,14 @@ pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<V
         cmd = offline_command("/usr/bin/say");
         let chosen = match voice.filter(|v| !v.is_empty()) {
             Some(v) => Some(v.to_string()),
-            None => voices(lang)?.into_iter().next().map(|v| v.name),
+            None => voices(language.code)?.into_iter().next().map(|v| v.name),
         };
         match chosen {
             Some(v) => {
                 cmd.args(["-v", &v]);
             }
-            // The system voice is English; it would garble Turkish.
-            None if lang == "tr" => bail!(
-                "no Turkish voice on this Mac: add one in System Settings → Accessibility → Read & Speak"
-            ),
+            // The system voice is English; it would garble another language.
+            None if language.code != "en" => bail!(no_voice(language)),
             None => {}
         }
         cmd.args(["-r", &((180.0 * rate) as u32).to_string()])
@@ -134,7 +158,7 @@ pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<V
             .arg(&input);
     } else {
         cmd = Command::new("espeak-ng");
-        cmd.args(["-v", lang, "-s", &((165.0 * rate) as u32).to_string()])
+        cmd.args(["-v", language.espeak, "-s", &((165.0 * rate) as u32).to_string()])
             .arg("-w")
             .arg(&output)
             .arg("-f")
@@ -167,6 +191,27 @@ mod tests {
             assert_eq!(result.is_ok(), program == "true", "{program}");
             assert!(!folder.exists(), "{program}");
         }
+    }
+
+    #[test]
+    fn voices_go_by_the_languages_locale() {
+        let list = "Nora                nb_NO    # Hei!\n\
+                    Sinji               zh_HK    # 你好\n\
+                    Meijia              zh_TW    # 你好\n\
+                    Tingting            zh_CN    # 你好\n\
+                    Daniel              en_GB    # Hello\n\
+                    Samantha            en_US    # Hello\n\
+                    Zoe (Premium)       en_US    # Hello\n";
+        let names = |code| -> Vec<String> {
+            let found = super::choose(list, crate::languages::get(code));
+            found.into_iter().map(|v| v.name).collect()
+        };
+        assert_eq!(names("no"), ["Nora"]);
+        assert_eq!(names("zh"), ["Tingting", "Meijia"]);
+        assert_eq!(names("en"), ["Zoe (Premium)", "Samantha", "Daniel"]);
+        assert!(names("tr").is_empty());
+        let turkish = super::no_voice(crate::languages::get("tr"));
+        assert!(turkish.starts_with("no Turkish voice"), "{turkish}");
     }
 
     #[test]

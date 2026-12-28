@@ -1,9 +1,11 @@
 //! What this computer can run: memory, processor, graphics.
 
+use crate::threads;
 use serde::Serialize;
 use std::sync::OnceLock;
 
-const GB: u64 = 1 << 30;
+/// What the computer's makers call a gigabyte.
+pub const GB: u64 = 1 << 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Hardware {
@@ -16,18 +18,240 @@ pub struct Hardware {
     pub gpu: String,
     /// Memory that the models may use together, in bytes.
     pub budget: u64,
+    /// One line for people.
+    pub summary: String,
+}
+
+impl Hardware {
+    /// From what was found out about a computer. `cores` counts all of them,
+    /// `fast` the fast ones where there are two kinds.
+    pub fn new(
+        memory: u64,
+        cpu: String,
+        cores: usize,
+        fast: Option<usize>,
+        gpu: String,
+    ) -> Hardware {
+        let mut parts = vec![cpu.clone(), format!("{cores} cores")];
+        parts.retain(|p| !p.is_empty());
+        parts.push(format!("{} GB memory", memory.div_ceil(GB)));
+        Hardware {
+            memory,
+            budget: budget(memory, !gpu.is_empty()),
+            cores: fast.unwrap_or(cores),
+            summary: parts.join(" · "),
+            cpu,
+            gpu,
+        }
+    }
+
+    /// The size the computer is sold as: Linux keeps a little of the memory
+    /// back, so a 16 GB computer shows some 15.4.
+    pub fn size_gb(&self) -> u64 {
+        self.memory.div_ceil(GB)
+    }
+}
+
+/// A Mac's graphics chip may use about two thirds of the memory, three quarters
+/// above 36 GB; elsewhere the models may have half.
+fn budget(memory: u64, gpu: bool) -> u64 {
+    match gpu {
+        false => memory / 2,
+        true if memory > 36 * GB => memory / 4 * 3,
+        true => memory / 3 * 2,
+    }
+}
+
+/// `VOCALINK_MEMORY_GB`, for tests and for people who know better.
+fn told(value: Option<String>) -> Option<u64> {
+    let gb: f64 = value?.trim().parse().ok()?;
+    (gb >= 1.0 && gb <= 4096.0).then_some((gb * GB as f64) as u64)
 }
 
 pub fn get() -> &'static Hardware {
     static FOUND: OnceLock<Hardware> = OnceLock::new();
     FOUND.get_or_init(|| {
-        let memory = 16 * GB;
-        Hardware {
-            memory,
-            cpu: String::new(),
-            cores: std::thread::available_parallelism().map_or(4, |n| n.get()),
-            gpu: String::new(),
-            budget: memory / 2,
+        let mut found = found();
+        if let Some(memory) = told(std::env::var("VOCALINK_MEMORY_GB").ok()) {
+            found.memory = memory;
         }
+        Hardware::new(
+            found.memory,
+            found.cpu,
+            found.cores,
+            threads::fast_cores(),
+            found.gpu,
+        )
     })
+}
+
+struct Found {
+    memory: u64,
+    cpu: String,
+    cores: usize,
+    gpu: String,
+}
+
+/// When the system does not say, a modest computer is assumed.
+const UNKNOWN_MEMORY: u64 = 8 * GB;
+
+fn logical_cores() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get())
+}
+
+#[cfg(target_os = "macos")]
+fn found() -> Found {
+    let number = |name| Some(u64::from_ne_bytes(threads::sysctl(name)?.try_into().ok()?));
+    let cpu = threads::sysctl(c"machdep.cpu.brand_string")
+        .map(|b| {
+            String::from_utf8_lossy(&b)
+                .trim_end_matches('\0')
+                .to_string()
+        })
+        .unwrap_or_default();
+    let cores = threads::sysctl(c"hw.physicalcpu")
+        .and_then(|b| Some(u32::from_ne_bytes(b.try_into().ok()?) as usize));
+    Found {
+        memory: number(c"hw.memsize").unwrap_or(UNKNOWN_MEMORY),
+        // The models use Metal; on an Intel Mac they have no chip to count on.
+        gpu: if cpu.starts_with("Apple") {
+            cpu.clone()
+        } else {
+            String::new()
+        },
+        cores: cores.unwrap_or_else(logical_cores),
+        cpu,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn found() -> Found {
+    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+    let cpuinfo = read("/proc/cpuinfo");
+    // A container may be given less than the computer has: version 2 of the
+    // kernel's control groups, then version 1.
+    let limits = [
+        read("/sys/fs/cgroup/memory.max"),
+        read("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+    ];
+    Found {
+        memory: linux::memory(&read("/proc/meminfo"), &limits).unwrap_or(UNKNOWN_MEMORY),
+        cpu: linux::cpu_name(&cpuinfo),
+        cores: linux::cores(&cpuinfo).unwrap_or_else(logical_cores),
+        // Built without GPU support: everything runs on the processor.
+        gpu: String::new(),
+    }
+}
+
+/// Reading what Linux says.
+#[cfg(any(test, not(target_os = "macos")))]
+mod linux {
+    /// The memory of the computer, or the container's share of it.
+    pub fn memory(meminfo: &str, limits: &[String]) -> Option<u64> {
+        let total = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+        let total: u64 = total.split_whitespace().next()?.parse().ok()?;
+        // "max", or a number beyond any computer, means no limit.
+        let limit = limits.iter().filter_map(|l| l.trim().parse::<u64>().ok());
+        limit.chain([total * 1024]).min()
+    }
+
+    /// The value of the first `key : value` line.
+    fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+        let (name, value) = line.split_once(':')?;
+        (name.trim() == key).then_some(value.trim())
+    }
+
+    pub fn cpu_name(cpuinfo: &str) -> String {
+        let name = ["model name", "Model", "Processor"]
+            .iter()
+            .find_map(|key| cpuinfo.lines().find_map(|l| field(l, key)));
+        name.unwrap_or_default().to_string()
+    }
+
+    /// Physical cores: hyper-threads of one core count once.
+    pub fn cores(cpuinfo: &str) -> Option<usize> {
+        let mut chip = "";
+        let mut cores = std::collections::HashSet::new();
+        for line in cpuinfo.lines() {
+            if let Some(id) = field(line, "physical id") {
+                chip = id;
+            } else if let Some(core) = field(line, "core id") {
+                cores.insert((chip, core));
+            }
+        }
+        // ARM lists neither; there every processor is a core.
+        let processors = cpuinfo.lines().filter_map(|l| field(l, "processor"));
+        Some(match cores.len() {
+            0 => processors.count(),
+            n => n,
+        })
+        .filter(|&n| n > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MEMINFO: &str = "MemTotal:       16197432 kB\nMemFree:         1000000 kB\n";
+
+    #[test]
+    fn memory_is_the_computers_or_the_containers() {
+        let total = Some(16_197_432 * 1024);
+        let limits = |a: &str, b: &str| [a.to_string(), b.to_string()];
+        assert_eq!(linux::memory(MEMINFO, &limits("", "")), total);
+        assert_eq!(linux::memory(MEMINFO, &limits("max\n", "")), total);
+        let v1_unlimited = limits("", "9223372036854771712\n");
+        assert_eq!(linux::memory(MEMINFO, &v1_unlimited), total);
+        let four = Some(4 * GB);
+        assert_eq!(linux::memory(MEMINFO, &limits("4294967296\n", "")), four);
+        assert_eq!(linux::memory(MEMINFO, &limits("", "4294967296\n")), four);
+        assert_eq!(linux::memory("nothing", &limits("", "")), None);
+    }
+
+    #[test]
+    fn hyper_threads_are_not_cores() {
+        let one = |p: usize, chip: usize, core: usize| {
+            format!(
+                "processor\t: {p}\nmodel name\t: AMD Ryzen 7 5800X\n\
+                 physical id\t: {chip}\ncore id\t\t: {core}\n\n"
+            )
+        };
+        let text = [one(0, 0, 0), one(1, 0, 1), one(2, 0, 0), one(3, 0, 1)].concat();
+        assert_eq!(linux::cores(&text), Some(2));
+        assert_eq!(linux::cpu_name(&text), "AMD Ryzen 7 5800X");
+        let two_chips = [one(0, 0, 0), one(1, 1, 0)].concat();
+        assert_eq!(linux::cores(&two_chips), Some(2));
+        let arm = "processor\t: 0\n\nprocessor\t: 1\n\nModel\t\t: Raspberry Pi 5\n";
+        assert_eq!(linux::cores(arm), Some(2));
+        assert_eq!(linux::cpu_name(arm), "Raspberry Pi 5");
+        assert_eq!(linux::cores(""), None);
+    }
+
+    #[test]
+    fn the_models_get_part_of_the_memory() {
+        assert_eq!(budget(16 * GB, false), 8 * GB);
+        assert_eq!(budget(24 * GB, true), 16 * GB);
+        assert_eq!(budget(36 * GB, true), 24 * GB);
+        assert_eq!(budget(48 * GB, true), 36 * GB);
+    }
+
+    #[test]
+    fn the_summary_is_for_people() {
+        let mac = Hardware::new(16 * GB, "Apple M1".into(), 8, Some(4), "Apple M1".into());
+        assert_eq!(mac.summary, "Apple M1 · 8 cores · 16 GB memory");
+        assert_eq!(mac.cores, 4);
+        let linux = Hardware::new(16_197_432 * 1024, String::new(), 8, None, String::new());
+        assert_eq!(linux.summary, "8 cores · 16 GB memory");
+        assert_eq!(linux.size_gb(), 16);
+    }
+
+    #[test]
+    fn the_memory_can_be_told() {
+        assert_eq!(told(Some("8".into())), Some(8 * GB));
+        for nonsense in ["", "lots", "-8", "0", "1e99", "NaN"] {
+            assert_eq!(told(Some(nonsense.into())), None, "{nonsense}");
+        }
+        assert_eq!(told(None), None);
+    }
 }
