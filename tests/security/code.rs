@@ -199,9 +199,10 @@ fn nothing_else_uses_the_network() {
             let allowed: &[&str] = match word {
                 // The one door: every connection needs a permit.
                 "ureq" => &["src/net.rs"],
-                "TcpStream" => &["src/main.rs", "src/sandbox.rs"],
-                "UdpSocket" => &["src/sandbox.rs"],
-                "TcpListener" => &["src/main.rs"],
+                "TcpStream" => &["src/main.rs", "src/sandbox.rs", "src/sandbox/windows.rs"],
+                "UdpSocket" => &["src/sandbox.rs", "src/sandbox/windows.rs"],
+                // On Windows the helper's own proof: something to be refused.
+                "TcpListener" => &["src/main.rs", "src/sandbox/windows.rs"],
                 // Where every connection of a permit is checked.
                 "to_socket_addrs" => &["src/net.rs"],
                 _ => &[],
@@ -212,11 +213,15 @@ fn nothing_else_uses_the_network() {
             );
         }
         // The server connects to and listens on this computer only.
-        if name == "src/main.rs" {
+        if name == "src/main.rs" || name == "src/sandbox/windows.rs" {
             for call in ["TcpStream::connect", "TcpListener::bind"] {
                 for (at, _) in code.match_indices(call) {
                     let rest = &code[at + call.len()..];
-                    assert!(rest.starts_with("((\"127.0.0.1\""), "{call} in {name}");
+                    assert!(
+                        rest.starts_with("((\"127.0.0.1\"")
+                            || rest.starts_with("(\"127.0.0.1:0\")"),
+                        "{call} in {name}"
+                    );
                 }
             }
         }
@@ -242,8 +247,17 @@ fn no_unreviewed_dependency() {
         "wry",
         "tao",
         "muda",
-        // macOS only: the system's own open and save panels.
+        // macOS and Windows: the system's own open and save panels.
         "rfd",
+        // Linux window: the toolkit under wry and tao, for the microphone and
+        // the file dialogs.
+        "gtk",
+        "webkit2gtk",
+        // Build only: puts the icon into the Windows program.
+        "embed-resource",
+        // Windows: the system's own functions (voices, app container).
+        "windows",
+        "windows-sys",
         "libc",
         "seccompiler",
         "llama-cpp-2",

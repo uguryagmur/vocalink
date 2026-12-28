@@ -1,0 +1,191 @@
+# Builds the app on Windows and checks that it installs, opens its window, keeps
+# the AI helpers off the network, writes speech down and reads aloud. The release
+# calls it too (also for pushes to `release`), and takes the two files it makes.
+name: Tests (Windows)
+
+on:
+  push:
+    branches: [main, next, wp/r2-apps]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to build
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Short: the engines' builds pass Windows' limit for the length of paths.
+      CARGO_TARGET_DIR: 'C:\t'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout cannot read SHA-256 repositories like this one.
+      - name: Get the code
+        env:
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
+          git checkout -q FETCH_HEAD
+
+      - name: Tests
+        env:
+          TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
+        run: cargo test --release --workspace --no-fail-fast -- --nocapture
+
+      - name: Clippy
+        # Also when a test failed: one run, all there is to know.
+        if: ${{ !cancelled() }}
+        env:
+          TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
+        run: |
+          rustup component add clippy
+          cargo clippy --release --workspace --all-targets -- -D warnings
+
+      - name: Build the installer and the zip
+        shell: pwsh
+        run: ./windows/package.ps1
+
+      - name: The package needs nothing that Windows does not bring
+        run: |
+          dumpbin=$(ls -d "/c/Program Files/Microsoft Visual Studio"/*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | tail -1)
+          for program in dist/VocalInk/*.exe; do
+            echo "== $program"
+            MSYS_NO_PATHCONV=1 "$dumpbin" /nologo /dependents "$program" | grep -i '\.dll' | tr -d ' \r' | while read -r dll; do
+              [ -e "dist/VocalInk/$dll" ] && continue
+              [ -e "/c/Windows/System32/$dll" ] && continue
+              case "$dll" in api-ms-win-*) continue ;; esac
+              echo "missing: $dll"; exit 1
+            done
+          done
+
+      # Windows' own filter keeps a contained process off the network, also when
+      # the user has switched the firewall off.
+      - name: Both AI helpers cannot reach the network, with the firewall on or off
+        run: |
+          for firewall in True False True; do
+            powershell -c "Set-NetFirewallProfile -All -Enabled $firewall"
+            for probe in "dist/VocalInk/vocalink.exe stt-worker --probe" "dist/VocalInk/vocalink-assistant.exe --probe"; do
+              out=$($probe 2>&1) || { echo "$out"; exit 1; }
+              echo "firewall $firewall: $probe: $out"
+              test "$out" = blocked
+            done
+          done
+
+      - name: Install
+        run: |
+          MSYS_NO_PATHCONV=1 dist/VocalInk-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
+          app="$(cygpath "$LOCALAPPDATA")/Programs/VocalInk"
+          ls -l "$app"
+          ls "$(cygpath "$APPDATA")/Microsoft/Windows/Start Menu/Programs/VocalInk.lnk"
+          reg query 'HKCU\Software\Classes\.md\OpenWithProgids' | grep VocalInk
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      # A speech model and the lighter command model, outside the checkout.
+      - name: Get the models
+        run: |
+          models="$(cygpath "$RUNNER_TEMP")/models"
+          mkdir -p "$models"
+          get() { curl -sfL -o "$models/$2" "https://huggingface.co/$1/resolve/main/$2"; }
+          get handy-computer/whisper-small-gguf whisper-small-Q8_0.gguf
+          get unsloth/Qwen3.5-2B-GGUF Qwen3.5-2B-Q4_K_M.gguf
+          echo "MODELS=$models" >> "$GITHUB_ENV"
+
+      - name: A local model reads a sentence, with networking forbidden
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono')
+          foreach ($pair in @(@('hello.wav', 'The quick brown fox jumps over the lazy dog.'), @('doubt.wav', 'We lived there for a long period of time.'))) {
+            $voice.SetOutputToWaveFile("$PWD\$($pair[0])", $format)
+            $voice.Speak($pair[1])
+            $voice.SetOutputToNull()
+          }
+          & "$env:LOCALAPPDATA\Programs\VocalInk\vocalink.exe" transcribe --models "$env:RUNNER_TEMP\models" whisper-small en "$PWD\hello.wav" | Tee-Object out.txt
+          if (-not (Select-String -Path out.txt -Pattern 'brown fox' -Quiet)) { throw 'not heard' }
+
+      - name: The running program writes speech down and reads it back
+        run: |
+          "$APP/vocalink.exe" --browser --no-open --port 8740 --data ci-data --models "$MODELS" > server.log 2>&1 &
+          for i in $(seq 30); do curl -s localhost:8740/api/ping && break; sleep 1; done
+          echo
+          cookie="vocalink-8740=$(cat ci-data/session)"
+          id=$(curl -sf -b "$cookie" -H 'x-vocalink: 1' -H 'content-type: application/json' -d '{"title":"ci"}' localhost:8740/api/docs |
+            python -c 'import json,sys;print(json.load(sys.stdin)["id"])')
+          say_to() {
+            curl -sS -m 600 -b "$cookie" -H 'x-vocalink: 1' --data-binary "@$1" \
+              "localhost:8740/api/transcribe?doc=$id&engine=local&model=whisper-small&lang=en&smart=qwen3.5-2b"
+          }
+          say_to hello.wav | tee local.json; echo
+          grep -qi 'brown fox' local.json || { cat server.log; exit 1; }
+          say_to doubt.wav | tee judged.json; echo
+          python -c 'import json; r = json.load(open("judged.json")); assert r.get("warning", "missing") is None, r'
+          echo "--- the helpers, and what they hold open:"
+          powershell -c "Get-Process vocalink, vocalink-assistant | Format-Table Id, ProcessName"
+          test "$(powershell -c '@(Get-Process vocalink-assistant).Count' | tr -d '\r')" -ge 2
+          powershell -c '$ids = (Get-Process vocalink, vocalink-assistant).Id; $all = Get-NetTCPConnection | Where-Object { $ids -contains $_.OwningProcess }; $all | Format-Table; if ($all | Where-Object { $_.RemoteAddress -notin "127.0.0.1", "::1", "0.0.0.0", "::" -or $_.LocalAddress -notin "127.0.0.1", "::1" }) { throw "a socket leaves this computer" }'
+
+          echo "--- reading aloud:"
+          voices=$(curl -sf -b "$cookie" 'localhost:8740/api/voices?lang=en')
+          echo "$voices"
+          test "$voices" != "[]"
+          curl -sf -b "$cookie" -H 'x-vocalink: 1' -H 'content-type: application/json' \
+            -d '{"text":"She waited by the window.","lang":"en","voice":"","rate":1}' \
+            -o spoken.wav localhost:8740/api/speak
+          python -c 'import wave; w = wave.open("spoken.wav"); s = w.getnframes() / w.getframerate(); print(s, "s"); assert s > 0.5'
+
+          echo "--- the helpers end with the program, however it ends:"
+          powershell -c "Stop-Process -Force -Id (Get-NetTCPConnection -State Listen -LocalPort 8740).OwningProcess"
+          sleep 3
+          powershell -c "Get-Process vocalink, vocalink-assistant -ErrorAction SilentlyContinue | Format-Table Id, ProcessName"
+          test "$(powershell -c '@(Get-Process vocalink, vocalink-assistant -ErrorAction SilentlyContinue).Count' | tr -d '\r')" = 0
+
+      - name: The app opens a file and its window runs the editor
+        run: |
+          printf '# From the Explorer\n\nHello.\n' > note.md
+          "$APP/vocalink.exe" "$(cygpath -w "$PWD/note.md")" &
+          data="$(cygpath "$USERPROFILE")/VocalInk"
+          for i in $(seq 60); do ls "$data"/docs/*.json >/dev/null 2>&1 && break; sleep 1; done
+          log="$(cygpath "$LOCALAPPDATA")/VocalInk/VocalInk.log"
+          page=0
+          ./mac/check-page.sh 8737 "$data" "$(cygpath -m "$PWD/note.md")" || page=$?
+          title=$(powershell -c '(Get-Process vocalink).MainWindowTitle' | tr -d '\r')
+          echo "window: $title"
+          powershell -c 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap($b.Width, $b.Height); [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\screen.png")' || true
+          cat "$log" || true
+          test "$page" = 0
+          echo "$title" | grep -q VocalInk
+          powershell -c "Stop-Process -Force -Name vocalink"
+
+      - name: Uninstall leaves the writing
+        run: |
+          data="$(cygpath "$USERPROFILE")/VocalInk"
+          MSYS_NO_PATHCONV=1 "$APP/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+          for i in $(seq 60); do [ -e "$APP/vocalink.exe" ] || break; sleep 1; done
+          test ! -e "$APP/vocalink.exe"
+          ls "$data"/docs/*.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screen
+          path: screen.png
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/VocalInk-windows-x64-setup.exe
+            dist/VocalInk-windows-x64.zip
+          if-no-files-found: error

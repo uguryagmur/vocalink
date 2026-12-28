@@ -13,6 +13,7 @@ use std::{
 };
 
 /// Models that are already on the developer's machine; only read.
+#[cfg(unix)]
 const REAL_MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models");
 
 fn new_doc(server: &Server, title: &str) -> Value {

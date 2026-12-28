@@ -36,7 +36,7 @@ def texts(folder, depth=0):
 def packages():
     host = next(line.split()[1] for line in subprocess.check_output(["rustc", "-vV"], text=True).splitlines() if line.startswith("host:"))
     data = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", host], cwd=ROOT, text=True))
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--all-features", "--filter-platform", host], cwd=ROOT, text=True))
     ours = set(data["workspace_members"])
     # Only what ends up in the programs: not what the build or the tests use.
     nodes = {n["id"]: n for n in data["resolve"]["nodes"]}

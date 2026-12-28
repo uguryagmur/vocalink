@@ -6,7 +6,9 @@ https://github.com/uguryagmur/vocalink
 INSTALL (only for you; no password needed)
     ./install.sh
 Then open VocalInk from your applications menu, or run: ~/.local/bin/vocalink
-It opens in your web browser. Your writing is kept in ~/VocalInk.
+It opens in its own window when your computer has WebKitGTK 4.1, and in your web
+browser when it does not. Your writing is kept in ~/VocalInk.
+(There are also .deb and .rpm packages, which fetch what is needed.)
 
 REMOVE
     ~/.local/share/vocalink/uninstall.sh
@@ -19,7 +21,9 @@ This keeps documents and models in a folder "data" where you run it.
 YOU NEED
 - A 64-bit Intel or AMD processor from about 2013 or later (AVX2).
 - glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36, or newer).
-- A web browser.
+- For its own window: WebKitGTK 4.1 and GStreamer's "good" plugins
+  (Ubuntu and Debian: libwebkit2gtk-4.1-0 gstreamer1.0-plugins-good;
+  Fedora: webkit2gtk4.1 gstreamer1-plugins-good). Otherwise: a web browser.
 
 OPTIONAL
 - zenity or kdialog: the usual "open" and "save as" windows.

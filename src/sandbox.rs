@@ -4,6 +4,18 @@
 //!
 //! On a Mac the rule is given as profile text. Apple's named profiles
 //! ("no-network") are gone: macOS 27 kills the process that asks for one.
+//!
+//! Windows cannot take the network from a running process, so there the process
+//! starts itself again in an AppContainer without network rights and only
+//! stands by (`sandbox/windows.rs`).
+
+#[cfg(windows)]
+#[path = "sandbox/windows.rs"]
+mod windows;
+// The assistant helper includes this file and needs only the first.
+#[cfg(windows)]
+#[allow(unused_imports)]
+pub use windows::{allow_read, cut_network, random, tie_to_us};
 
 use anyhow::{bail, Result};
 use std::{
@@ -66,24 +78,68 @@ pub fn cut_network() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn cut_network() -> Result<()> {
     bail!("cannot switch networking off on this system")
 }
 
+/// A UDP packet with a question that gets an answer when it arrives. Windows
+/// lets a contained process "send" and drops the packet, so that there the
+/// proof is that nothing comes back.
+fn udp_blocked(to: SocketAddr) -> Result<()> {
+    // Who is example.com? Sent to port 53, name servers answer.
+    const QUESTION: &[u8] = b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0\x07example\x03com\0\0\x01\0\x01";
+    let sent = UdpSocket::bind("0.0.0.0:0").and_then(|s| {
+        s.send_to(QUESTION, to)?;
+        Ok(s)
+    });
+    match sent {
+        #[cfg(windows)]
+        Ok(socket) => {
+            socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+            if socket.recv_from(&mut [0; 512]).is_ok() {
+                bail!("a UDP packet to {to} was answered");
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        Ok(_) => bail!("a UDP packet to the internet was sent"),
+        Err(e) if refused(&e) => Ok(()),
+        Err(e) => bail!("UDP failed, but not because it is forbidden: {e}"),
+    }
+}
+
+/// Whether the system refused to send. On Windows a computer without any way
+/// out says that there is none before it looks at the rights; the refused
+/// connection to this computer itself is the proof there.
+fn refused(e: &std::io::Error) -> bool {
+    let no_way_out = matches!(
+        e.kind(),
+        ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable
+    );
+    e.kind() == ErrorKind::PermissionDenied || (cfg!(windows) && no_way_out)
+}
+
 /// For the security tests: succeeds only if this process really cannot reach
-/// out. A timeout or "no route" does not count, the refusal has to come from
-/// the operating system's permission check.
+/// out. A timeout does not count, the refusal has to come from the operating
+/// system's permission check.
 pub fn prove_no_network() -> Result<()> {
     let outside = SocketAddr::from(([1, 1, 1, 1], 443));
     match TcpStream::connect_timeout(&outside, Duration::from_secs(3)) {
         Ok(_) => bail!("a TCP connection to the internet succeeded"),
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => {}
+        Err(e) if refused(&e) => {}
         Err(e) => bail!("TCP failed, but not because it is forbidden: {e}"),
     }
-    match UdpSocket::bind("0.0.0.0:0").and_then(|s| s.send_to(b"x", outside)) {
-        Ok(_) => bail!("a UDP packet to the internet was sent"),
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => Ok(()),
-        Err(e) => bail!("UDP failed, but not because it is forbidden: {e}"),
+    udp_blocked(SocketAddr::from(([1, 1, 1, 1], 53)))?;
+    // The process outside the container listens there, and has made sure that
+    // it can be reached, so any failure here is the container's doing.
+    #[cfg(windows)]
+    {
+        let here = SocketAddr::from(([127, 0, 0, 1], windows::listening_outside()?));
+        if TcpStream::connect_timeout(&here, Duration::from_secs(1)).is_ok() {
+            bail!("a connection to this computer succeeded");
+        }
+        udp_blocked(here)?;
     }
+    Ok(())
 }

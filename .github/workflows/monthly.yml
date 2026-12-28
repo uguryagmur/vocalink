@@ -1,0 +1,71 @@
+# Once a month: when main has something new and its tests are green, opens a pull
+# request into `release`. Merging it releases (release.yml). It uses only the
+# token of the workflow; the repository must allow Actions to open pull requests
+# (Settings → Actions → General).
+name: Monthly release pull request
+
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: only say what the pull request would hold
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # actions/checkout cannot read SHA-256 repositories like this one.
+      - name: Get the code
+        run: |
+          git clone "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" .
+          git rev-parse -q --verify origin/release >/dev/null ||
+            { echo "::notice::there is no release branch yet (docs/releasing.md)"; echo "SKIP=1" >> "$GITHUB_ENV"; }
+
+      # The Mac's machines can be long in coming: its tests must not have failed,
+      # the others must have passed.
+      - name: Are the tests of main green?
+        if: env.SKIP != '1'
+        run: |
+          head=$(git rev-parse origin/main)
+          result() { gh run list --workflow "$1" --commit "$head" --limit 1 --json conclusion --jq '.[0].conclusion'; }
+          for workflow in linux.yml windows.yml mac.yml; do
+            found=$(result "$workflow")
+            echo "$workflow: ${found:-not finished}"
+            case "$workflow:$found" in
+              *:success | mac.yml: | mac.yml:cancelled) ;;
+              *) echo "::warning::main is not green, so nothing is proposed"; echo "SKIP=1" >> "$GITHUB_ENV" ;;
+            esac
+          done
+
+      - name: Propose
+        if: env.SKIP != '1'
+        run: |
+          git config user.name "VocalInk release"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          code=0
+          version=$(.github/release/prepare.sh | tail -n 1) || code=$?
+          [ "$code" = 3 ] && exit 0
+          [ "$code" = 0 ] || exit "$code"
+          git log --oneline origin/release..HEAD | head -50
+          git diff origin/release -- CHANGELOG.md
+          if [ "${{ inputs.dry_run }}" = true ]; then
+            echo "DRY RUN: would propose $version"; exit 0
+          fi
+          git push -f origin monthly-release
+          if [ -z "$(gh pr list --head monthly-release --base release --json number --jq '.[].number')" ]; then
+            gh pr create --head monthly-release --base release --title "Release VocalInk $version" \
+              --body "Merging this releases version $version. First check the section in CHANGELOG.md: it becomes the release notes, so put it into plain words (edit the file on the branch monthly-release)."
+          fi

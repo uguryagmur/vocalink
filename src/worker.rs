@@ -21,6 +21,12 @@ use std::{
 /// For a helper that is given the manuscript or her voice but cannot cut itself
 /// off: it is started without network, and not at all if that fails.
 pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
+    // Windows has no way to do that for a program of others: none is started.
+    #[cfg(windows)]
+    {
+        let _ = program;
+        Command::new("")
+    }
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt as _;
@@ -30,7 +36,7 @@ pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
             .arg(program);
         cmd
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let mut cmd = Command::new(program);
         // A document may name pictures on the internet, and LibreOffice would
@@ -49,8 +55,9 @@ pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
 
 /// Where an installed program is, by the `PATH`.
 pub fn program(name: &str) -> Option<PathBuf> {
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(name))
+        .map(|dir| dir.join(&name))
         .find(|path| path.is_file())
 }
 
@@ -68,6 +75,9 @@ impl Helper {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
+        // Elsewhere a helper notices that its pipe has closed.
+        #[cfg(windows)]
+        crate::sandbox::tie_to_us(&child);
         let stdin = child.stdin.take().context("no stdin")?;
         let stdout = child.stdout.take().context("no stdout")?;
         let (tx, lines) = mpsc::channel();
@@ -238,6 +248,16 @@ fn dispatch(worker: &mut Option<Helper>, models: &Path, request: &Request) -> Re
         );
     }
     let helper = worker.as_mut().context("no speech engine")?;
+    // In its container it may read only what it is shown.
+    #[cfg(windows)]
+    match request {
+        Request::Detect { wav } => crate::sandbox::allow_read(wav)?,
+        Request::Transcribe { wav, model, .. } => {
+            crate::sandbox::allow_read(wav)?;
+            crate::sandbox::allow_read(model)?;
+        }
+        Request::Unload { .. } => {}
+    }
     match helper.ask(request, JOB_TIMEOUT) {
         Ok(reply) => match reply["error"].as_str() {
             Some(e) => bail!("{e}"),

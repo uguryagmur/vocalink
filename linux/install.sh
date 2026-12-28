@@ -8,8 +8,9 @@ bin=$HOME/.local/bin/vocalink
 
 mkdir -p "$app" "$HOME/.local/bin" "$share/applications" "$share/icons/hicolor/scalable/apps"
 # Removed first: a running program cannot be written over.
-rm -f "$app/vocalink" "$app/vocalink-assistant"
-cp "$from/vocalink" "$from/vocalink-assistant" "$from/LICENSE" "$from/THIRD-PARTY.txt" "$app/"
+rm -f "$app/vocalink" "$app/vocalink-window" "$app/vocalink-assistant"
+cp "$from/vocalink" "$from/vocalink-window" "$from/vocalink-assistant" \
+    "$from/LICENSE" "$from/THIRD-PARTY.txt" "$app/"
 cp "$from/uninstall.sh" "$share/vocalink/"
 cp "$from/vocalink.svg" "$share/icons/hicolor/scalable/apps/"
 

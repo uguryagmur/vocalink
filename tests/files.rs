@@ -8,12 +8,13 @@ use common::*;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{Cursor, Read as _},
+    io::Cursor,
     path::{Path, PathBuf},
     process::Command,
     sync::Once,
 };
 
+#[cfg(target_os = "linux")]
 const SAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples");
 
 /// A server whose dialogs answer with the file `answer` in its home folder.
@@ -39,6 +40,7 @@ fn start() -> Server {
     Server::start()
 }
 
+#[cfg(unix)]
 fn answer(server: &Server, path: &Path) {
     fs::write(
         server.data().join("answer"),
@@ -57,7 +59,16 @@ fn ok(response: Response) -> Value {
     body
 }
 
+/// Windows has no stand-in for its dialog: the file is handed over instead.
+#[cfg(windows)]
+fn open(server: &Server, path: &Path) -> Value {
+    ok(post(server, "/api/files/hand", json!([path])));
+    let docs = ok(server.get("/api/files/pending"))["docs"].clone();
+    load(server, &json!({ "id": docs[0] }))
+}
+
 /// Opens through the dialog, as the page does.
+#[cfg(unix)]
 fn open(server: &Server, path: &Path) -> Value {
     answer(server, path);
     let reply = ok(post(server, "/api/files/open", json!({})));
@@ -81,6 +92,7 @@ fn save(server: &Server, doc: &Value) -> Response {
     post(server, &format!("/api/docs/{}/save", id(doc)), json!({}))
 }
 
+#[cfg(unix)]
 fn listed(server: &Server, doc: &Value) -> Value {
     let list = ok(server.get("/api/docs"));
     let found = list.as_array().unwrap().iter().find(|d| d["id"] == id(doc));
@@ -110,13 +122,16 @@ fn type_after(doc: &mut Value, after: &str, words: &str) {
     panic!("no {after}");
 }
 
+#[cfg(target_os = "linux")]
 fn part(docx: &[u8], name: &str) -> String {
+    use std::io::Read as _;
     let mut zip = zip::ZipArchive::new(Cursor::new(docx)).unwrap();
     let mut out = String::new();
     zip.by_name(name).unwrap().read_to_string(&mut out).unwrap();
     out
 }
 
+#[cfg(target_os = "linux")]
 fn originals(server: &Server) -> Vec<Vec<u8>> {
     let dir = server.data().join("data/originals");
     fs::read_dir(dir)
@@ -310,6 +325,7 @@ fn a_document_comes_back_from_the_trash_as_it_was() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_draft_finds_its_place() {
     let server = start();
@@ -444,15 +460,19 @@ fn a_word_file_that_cannot_be_built_on_is_left_alone() {
         assert_eq!(fs::read(&file).unwrap(), bytes);
     };
     refused(save(&server, &doc));
-    let save_as = format!("/api/docs/{}/save-as", id(&doc));
-    answer(&server, &file);
-    refused(post(&server, &save_as, json!({ "format": "docx" })));
+    // Save As needs the dialog.
+    #[cfg(unix)]
+    {
+        let save_as = format!("/api/docs/{}/save-as", id(&doc));
+        answer(&server, &file);
+        refused(post(&server, &save_as, json!({ "format": "docx" })));
 
-    let new = server.data().join("new.docx");
-    answer(&server, &new);
-    let reply = ok(post(&server, &save_as, json!({ "format": "docx" })));
-    assert!(reply["notes"].to_string().contains("plain copy"), "{reply}");
-    ok(save(&server, &doc));
+        let new = server.data().join("new.docx");
+        answer(&server, &new);
+        let reply = ok(post(&server, &save_as, json!({ "format": "docx" })));
+        assert!(reply["notes"].to_string().contains("plain copy"), "{reply}");
+        ok(save(&server, &doc));
+    }
 }
 
 #[cfg(target_os = "linux")]
