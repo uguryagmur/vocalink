@@ -82,6 +82,15 @@ impl Decide {
         ]))
     }
 
+    /// Reads the fixed start of the prompt for these tools, so that the first
+    /// question does not have to wait for it.
+    pub fn prepare(&mut self, engine: &mut Engine, tools: &Value) -> Result<()> {
+        self.grammar(engine, tools)?;
+        let opening = prompts::decide_system(tools);
+        engine.open(&engine.template.opening(&opening, &prompts::examples(tools)))?;
+        Ok(())
+    }
+
     /// `{"calls": [...], "lead": how far a call was ahead of none}`.
     pub fn answer(&mut self, engine: &mut Engine, q: &Question) -> Result<Value> {
         // Made first: a grammar that cannot be built must not cost a long read.

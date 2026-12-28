@@ -31,6 +31,7 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/assistant", post(decide))
         .route("/api/assistant/write", post(write))
+        .route("/api/assistant/prepare", post(prepare))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
@@ -83,9 +84,8 @@ fn model(app: &App, id: &str) -> Result<Model> {
 
 /// One answer in the shape of `schema` from the service the user set up.
 fn ask_cloud(app: &App, once: bool, system: &str, user: &str, schema: &Value) -> Result<Value> {
-    let service = app.settings.get().cloud.assistant;
+    let (service, key) = app.settings.service("assistant");
     let permit = app.net.permit(&cloud::host(&service)?, once)?;
-    let key = app.settings.key("assistant");
     cloud::ask(&permit, &service, &key, system, user, schema)
 }
 
@@ -216,6 +216,27 @@ fn new_text(app: &App, task: &Task) -> Result<String> {
     // An empty answer would delete the passage.
     ensure!(!text.trim().is_empty(), "the assistant wrote nothing");
     Ok(text)
+}
+
+#[derive(Deserialize)]
+struct Prepare {
+    model: String,
+    tools: Value,
+}
+
+/// Loads the model and lets it read the tools, which takes up to half a minute
+/// on a computer without a graphics chip: the page asks for it when dictation
+/// starts, so that the first instruction does not have to wait.
+async fn prepare(State(app): Shared, Json(q): Json<Prepare>) -> Reply<Json<Value>> {
+    tokio::task::spawn_blocking(move || {
+        check_tools(&q.tools)?;
+        match model(&app, &q.model)? {
+            Model::Local(path) => app.assistant.prepare(&path, &q.tools),
+            Model::Cloud => Ok(()),
+        }
+    })
+    .await??;
+    Ok(Json(json!({})))
 }
 
 async fn decide(State(app): Shared, Json(heard): Json<Heard>) -> Reply<Json<Value>> {

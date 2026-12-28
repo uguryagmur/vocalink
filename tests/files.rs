@@ -328,38 +328,47 @@ fn a_second_start_hands_its_files_over() {
 #[cfg(target_os = "linux")]
 #[test]
 fn converted_formats_go_both_ways() {
-    let server = start();
+    // Side by side: each mostly waits for the converter. Each has its own server,
+    // because the answer of the dialog is one file per server.
+    std::thread::scope(|threads| {
+        for (id, name) in [
+            ("doc", "footnotes.doc"),
+            ("odt", "footnotes.odt"),
+            ("rtf", "footnotes.rtf"),
+            ("html", "lighthouse.html"),
+        ] {
+            threads.spawn(move || goes_both_ways(id, name));
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn goes_both_ways(id: &str, name: &str) {
+    let server = &start();
     let formats = ok(server.get("/api/formats"));
-    for (id, name) in [
-        ("doc", "footnotes.doc"),
-        ("odt", "footnotes.odt"),
-        ("rtf", "footnotes.rtf"),
-        ("html", "lighthouse.html"),
-    ] {
-        let format = formats.as_array().unwrap().iter().find(|f| f["id"] == id);
-        if format.unwrap()["available"] != true {
-            eprintln!("SKIPPED {id}: no converter");
-            continue;
-        }
-        let file = server.data().join(name);
-        fs::copy(Path::new(SAMPLES).join(name), &file).unwrap();
-        let mut doc = open(&server, &file);
-        assert_eq!(doc["blocks"][0]["style"], "h1", "{id}");
-        assert!(
-            text(&doc).contains("İzmir believed it: ağaç, ışık."),
-            "{id}"
-        );
-        for words in [" slowly", " and tired"] {
-            type_after(&mut doc, "stairs", words);
-            put(&server, &doc);
-            let saved = ok(save(&server, &doc));
-            assert!(saved["notes"].to_string().contains("may be lost"), "{id}");
-            doc = load(&server, &doc);
-        }
-        let written = fs::read(&file).unwrap();
-        let upload = server.request("POST", &format!("/api/files/upload?name={name}"), &written);
-        let back = ok(upload)["docs"][0].clone();
-        assert!(text(&back).contains("stairs and tired slowly"), "{id}");
-        assert_eq!(back["blocks"][0]["style"], "h1", "{id}");
+    let format = formats.as_array().unwrap().iter().find(|f| f["id"] == id);
+    if format.unwrap()["available"] != true {
+        eprintln!("SKIPPED {id}: no converter");
+        return;
     }
+    let file = server.data().join(name);
+    fs::copy(Path::new(SAMPLES).join(name), &file).unwrap();
+    let mut doc = open(server, &file);
+    assert_eq!(doc["blocks"][0]["style"], "h1", "{id}");
+    assert!(
+        text(&doc).contains("İzmir believed it: ağaç, ışık."),
+        "{id}"
+    );
+    for words in [" slowly", " and tired"] {
+        type_after(&mut doc, "stairs", words);
+        put(server, &doc);
+        let saved = ok(save(server, &doc));
+        assert!(saved["notes"].to_string().contains("may be lost"), "{id}");
+        doc = load(server, &doc);
+    }
+    let written = fs::read(&file).unwrap();
+    let upload = server.request("POST", &format!("/api/files/upload?name={name}"), &written);
+    let back = ok(upload)["docs"][0].clone();
+    assert!(text(&back).contains("stairs and tired slowly"), "{id}");
+    assert_eq!(back["blocks"][0]["style"], "h1", "{id}");
 }

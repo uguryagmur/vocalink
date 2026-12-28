@@ -92,6 +92,11 @@ pub fn send(port: u16, method: &str, path: &str, headers: &[&str], body: &[u8]) 
 
 impl Server {
     pub fn start() -> Server {
+        Server::start_with(&[])
+    }
+
+    /// With these environment variables.
+    pub fn start_with(variables: &[(&str, &str)]) -> Server {
         let dir = Temp::new();
         std::fs::create_dir_all(dir.0.join("models")).unwrap();
         for _ in 0..5 {
@@ -108,6 +113,7 @@ impl Server {
                 .arg(dir.0.join("models"))
                 // On a Mac, "Save as Word" writes below the home folder.
                 .env("HOME", &dir.0)
+                .envs(variables.iter().copied())
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();

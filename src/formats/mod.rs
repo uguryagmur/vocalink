@@ -157,38 +157,45 @@ mod tests {
 
     #[test]
     fn every_available_format_keeps_what_it_was_given() {
-        for format in FORMATS {
-            if let Err(why) = (format.available)() {
-                eprintln!("SKIPPED {}: {why}", format.id);
-                continue;
+        // Side by side: a converted format mostly waits for the other program.
+        std::thread::scope(|threads| {
+            for format in FORMATS {
+                threads.spawn(|| keeps_what_it_was_given(format));
             }
-            let id = format.id;
-            let doc = sample(format.mode);
-            let saved = (format.save)(&doc, None).unwrap_or_else(|e| panic!("{id}: {e:#}"));
-            let back = (format.open)(&saved.bytes, "t").unwrap().doc;
-            assert_eq!(back.mode, format.mode, "{id}");
-            assert_eq!(seen(&back), seen(&doc), "{id}");
-            // And again, building on the file just written.
-            let again = (format.save)(&back, Some(&saved.bytes)).unwrap();
-            let third = (format.open)(&again.bytes, "t").unwrap().doc;
-            assert_eq!(seen(&third), seen(&doc), "{id} saved twice");
+        });
+    }
 
-            let empty = Doc {
-                mode: format.mode,
-                ..Doc::default()
-            };
-            let saved = (format.save)(&empty, None).unwrap();
-            let back = (format.open)(&saved.bytes, "t").unwrap().doc;
-            let text: String = back
-                .blocks
-                .iter()
-                .flat_map(|b| b.runs.iter().map(|r| r.text.as_str()))
-                .collect();
-            assert_eq!(text, "", "{id}: empty document");
-
-            let garbage = [0u8, 159, 146, 150, 0, 1, 2, 3, 255, 0, 7];
-            assert!((format.open)(&garbage, "t").is_err(), "{id}: garbage");
+    fn keeps_what_it_was_given(format: &Format) {
+        if let Err(why) = (format.available)() {
+            eprintln!("SKIPPED {}: {why}", format.id);
+            return;
         }
+        let id = format.id;
+        let doc = sample(format.mode);
+        let saved = (format.save)(&doc, None).unwrap_or_else(|e| panic!("{id}: {e:#}"));
+        let back = (format.open)(&saved.bytes, "t").unwrap().doc;
+        assert_eq!(back.mode, format.mode, "{id}");
+        assert_eq!(seen(&back), seen(&doc), "{id}");
+        // And again, building on the file just written.
+        let again = (format.save)(&back, Some(&saved.bytes)).unwrap();
+        let third = (format.open)(&again.bytes, "t").unwrap().doc;
+        assert_eq!(seen(&third), seen(&doc), "{id} saved twice");
+
+        let empty = Doc {
+            mode: format.mode,
+            ..Doc::default()
+        };
+        let saved = (format.save)(&empty, None).unwrap();
+        let back = (format.open)(&saved.bytes, "t").unwrap().doc;
+        let text: String = back
+            .blocks
+            .iter()
+            .flat_map(|b| b.runs.iter().map(|r| r.text.as_str()))
+            .collect();
+        assert_eq!(text, "", "{id}: empty document");
+
+        let garbage = [0u8, 159, 146, 150, 0, 1, 2, 3, 255, 0, 7];
+        assert!((format.open)(&garbage, "t").is_err(), "{id}: garbage");
     }
 
     #[test]

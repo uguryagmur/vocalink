@@ -65,10 +65,7 @@ fn choose(list: &str, language: &Language) -> Vec<Voice> {
         })
         .collect();
     found.sort();
-    found
-        .into_iter()
-        .map(|(.., name)| Voice { name })
-        .collect()
+    found.into_iter().map(|(.., name)| Voice { name }).collect()
 }
 
 fn no_voice(language: &Language) -> String {
@@ -158,11 +155,16 @@ pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<V
             .arg(&input);
     } else {
         cmd = Command::new("espeak-ng");
-        cmd.args(["-v", language.espeak, "-s", &((165.0 * rate) as u32).to_string()])
-            .arg("-w")
-            .arg(&output)
-            .arg("-f")
-            .arg(&input);
+        cmd.args([
+            "-v",
+            language.espeak,
+            "-s",
+            &((165.0 * rate) as u32).to_string(),
+        ])
+        .arg("-w")
+        .arg(&output)
+        .arg("-f")
+        .arg(&input);
     }
     record(cmd, &output)
 }

@@ -65,7 +65,9 @@ fn budget(memory: u64, gpu: bool) -> u64 {
 /// `VOCALINK_MEMORY_GB`, for tests and for people who know better.
 fn told(value: Option<String>) -> Option<u64> {
     let gb: f64 = value?.trim().parse().ok()?;
-    (gb >= 1.0 && gb <= 4096.0).then_some((gb * GB as f64) as u64)
+    (1.0..=4096.0)
+        .contains(&gb)
+        .then_some((gb * GB as f64) as u64)
 }
 
 pub fn get() -> &'static Hardware {

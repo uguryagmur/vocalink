@@ -38,28 +38,31 @@ heavy() {
     fi
 }
 
-suites=()
-for file in tests/*.rs; do
-    name=$(basename "$file" .rs)
-    [ "$name" = security ] || suites+=(--test "$name")
-done
-
 first "build" cargo build --release
 first "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
 first "build tests" cargo test --release --workspace --no-run
 
 side "format" cargo fmt --all --check
-side "unit and API tests" cargo test --release --workspace --lib --bins "${suites[@]}" -- --nocapture
+side "unit tests" cargo test --release --workspace --lib --bins -- --nocapture
+for file in tests/*.rs; do
+    suite=$(basename "$file" .rs)
+    case $suite in
+    # These load models.
+    assistant | security) side "$suite" heavy cargo test --release --test "$suite" -- --nocapture ;;
+    *) side "$suite tests" cargo test --release --test "$suite" -- --nocapture ;;
+    esac
+done
 if "$python" -c 'import playwright' 2>/dev/null; then
     for part in 1/4 2/4 3/4 4/4; do
         side "page tests $part" "$python" tests/ui/run.py "$part"
     done
-    side "editor tests" "$python" tests/ui/editor.py
+    for part in 1/3 2/3 3/3; do
+        side "editor tests $part" "$python" tests/ui/editor.py "$part"
+    done
     side "end to end" heavy "$python" tests/e2e/run.py
 else
     echo "SKIPPED the browser tests: $python has no playwright; set VOCALINK_PYTHON"
 fi
-side "security" heavy cargo test --release --test security -- --nocapture
 wait
 
 summary=()

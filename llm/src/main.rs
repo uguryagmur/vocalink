@@ -34,6 +34,7 @@ use std::io::{BufRead, Write as _};
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Request {
     Judge(judge::Question),
+    Prepare { tools: serde_json::Value },
     Decide(decide::Question),
     Write(write::Question),
 }
@@ -70,6 +71,10 @@ fn serve(path: &str, q8: bool) -> Result<()> {
             .and_then(|request| {
                 Ok(match request {
                     Request::Judge(q) => json!({ "command": judge.answer(&mut engine, &q)? }),
+                    Request::Prepare { tools } => {
+                        decide.prepare(&mut engine, &tools)?;
+                        json!({ "prepared": true })
+                    }
                     Request::Decide(q) => decide.answer(&mut engine, &q)?,
                     Request::Write(q) => json!({ "text": write::answer(&mut engine, &q)? }),
                 })

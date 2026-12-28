@@ -62,6 +62,14 @@ impl Assistant {
         })
     }
 
+    /// Loads the model and reads the fixed part of the prompt for these tools.
+    pub fn prepare(&self, model: &Path, tools: &Value) -> Result<()> {
+        let question = json!({ "op": "prepare", "tools": tools });
+        self.ask(model, &question, self.ask_timeout, |reply| {
+            reply["prepared"].as_bool().map(drop)
+        })
+    }
+
     /// The calls the model makes of what was heard, unchecked; none means that
     /// it was dictation.
     pub fn decide(

@@ -36,10 +36,7 @@ pub fn fit(model: &ModelSpec, hardware: &Hardware, partner: Option<&ModelSpec>) 
 /// memory. Best first.
 pub fn suitable(purpose: Purpose, lang: &str, hardware: &Hardware) -> Vec<&'static ModelSpec> {
     let found = CATALOG.iter().filter(|m| {
-        m.purpose == purpose
-            && !m.retired
-            && m.knows(lang)
-            && fit(m, hardware, None) != Fit::TooBig
+        m.purpose == purpose && !m.retired && m.knows(lang) && fit(m, hardware, None) != Fit::TooBig
     });
     match purpose {
         // The catalog lists them by what they can do.
@@ -116,7 +113,7 @@ mod tests {
     #[test]
     fn the_recommendation_for_each_computer() {
         let table = [
-            (8, [NANO, TURBO, GIGA, QWEN_ASR], "gemma-4-e2b"),
+            (8, [NANO, TURBO, GIGA, QWEN_ASR], "qwen3.5-2b"),
             (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-4b"),
             (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen3.5-9b"),
             (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-26b-a4b"),

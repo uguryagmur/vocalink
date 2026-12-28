@@ -232,7 +232,11 @@ mod tests {
         for language in LANGUAGES {
             assert_eq!(get(language.code), language);
             // Apple and macOS know Norwegian as Bokmål.
-            let code = if language.code == "no" { "nb" } else { language.code };
+            let code = if language.code == "no" {
+                "nb"
+            } else {
+                language.code
+            };
             assert!(language.locale.starts_with(&format!("{code}-")), "{code}");
             assert_eq!(language.rtl, language.code == "ar");
         }

@@ -115,9 +115,7 @@ mod tests {
 
     #[test]
     fn seventy_percent_of_the_cores_up_to_eight() {
-        let shares: Vec<i32> = [1, 2, 4, 8, 10, 12, 16]
-            .map(|c| share(c, None))
-            .to_vec();
+        let shares: Vec<i32> = [1, 2, 4, 8, 10, 12, 16].map(|c| share(c, None)).to_vec();
         assert_eq!(shares, [1, 1, 3, 6, 7, 8, 8]);
     }
 
