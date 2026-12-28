@@ -56,8 +56,9 @@ jobs:
             https://huggingface.co/handy-computer/whisper-small-gguf/resolve/main/whisper-small-Q8_0.gguf
           say -o doubt.wav --data-format=LEI16@16000 "We lived there for a long period of time."
           say -o hello.wav --data-format=LEI16@16000 "The quick brown fox jumps over the lazy dog."
-          sandbox-exec -p '(version 1)(allow default)(deny network*)' \
-            dist/VocalInk.app/Contents/MacOS/vocalink transcribe --models models whisper-small en hello.wav | tee out.txt
+          # The program switches its own networking off (macOS refuses a second
+          # sandbox inside sandbox-exec, so none is put around it).
+          dist/VocalInk.app/Contents/MacOS/vocalink transcribe --models models whisper-small en hello.wav | tee out.txt
           grep -qi 'brown fox' out.txt
 
       # The lighter command model: the runner has only 7 GB of memory.

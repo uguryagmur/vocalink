@@ -297,6 +297,11 @@ fn serve(path: &str) -> Result<()> {
         template,
         openings: [None, None],
     };
+    // Read the fixed part of both prompts now: on a slow computer that takes
+    // longer than one question may.
+    for tr in [false, true] {
+        judge.open(tr)?;
+    }
     say(json!({ "ready": true }))?;
     for line in std::io::stdin().lock().lines() {
         // The parser's own message could quote the author's words.

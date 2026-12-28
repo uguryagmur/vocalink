@@ -29,8 +29,8 @@ impl Judge {
         Judge {
             program,
             loaded: Mutex::new(None),
-            load_timeout: Duration::from_secs(120),
-            ask_timeout: Duration::from_secs(30),
+            load_timeout: Duration::from_secs(300),
+            ask_timeout: Duration::from_secs(90),
         }
     }
 
