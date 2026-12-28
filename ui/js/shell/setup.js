@@ -11,6 +11,15 @@ export function createSetup(app) {
   async function show() {
     if (running) return;
     running = true;
+    // A failure must not stop it from being opened again.
+    try {
+      await steps();
+    } finally {
+      running = false;
+    }
+  }
+
+  async function steps() {
     const computer = await app.api("/api/hardware");
     let lang = app.settings.language || navigator.language.slice(0, 2);
     if (!app.languages.some((l) => l.code === lang)) lang = "en";
@@ -153,7 +162,6 @@ export function createSetup(app) {
       });
       render();
     });
-    running = false;
   }
 
   return { show };

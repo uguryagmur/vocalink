@@ -6,6 +6,11 @@
 //   confirm(app, args) -> question      asked first when it comes from the voice
 //   revert(app, args) -> fn             how the voice takes back what is not a change
 //                                       of the text (those are taken back with Undo)
+//   on: "text" | "document"             what revert needs: its document shown and
+//                                       unchanged, or only shown
+//   run(app, args, voice)               `voice`: set when spoken, {ticket} of the
+//                                       passage. Then what did not happen is thrown,
+//                                       so that the card says it
 //
 // The assistant was measured with the `voice` entries below, in this order:
 // experiments/assistant/tools.json is made from them by
@@ -94,11 +99,27 @@ const keepSelection = (app) => {
   return () => app.editor.select({ from, to });
 };
 
+// Shows a document again, from the trash if closing it put it there.
+export async function reopen(app, id) {
+  try {
+    await app.docs.open(id);
+  } catch (e) {
+    await app.api(`/api/docs/${id}/untrash`, { method: "POST" }).catch(() => { throw e; });
+    await app.docs.open(id);
+  }
+}
+
 // Back to the document that was shown.
 const backToDocument = (app) => {
   const id = app.docs.current?.id;
-  return () => id && app.docs.current?.id !== id && app.docs.show(id);
+  return () => id && app.docs.current?.id !== id && reopen(app, id);
 };
+
+// Nothing happened: said on the card of a spoken instruction, silent otherwise.
+function nothing(voice, why) {
+  if (voice) throw new Error(why);
+  return "";
+}
 
 async function working(app, job) {
   const message = app.message("Working…", { kind: "info", sticky: true });
@@ -250,6 +271,7 @@ action({
 action({
   id: "select", title: "Select text", when: open,
   voice: { description: "Select text.", parameters: onTarget() },
+  on: "text",
   revert: keepSelection,
   run: (app, { target }) => `Selected ${app.editor.selectTarget(target)}`,
 });
@@ -257,6 +279,7 @@ action({
 action({
   id: "go_to", title: "Go to a place", when: open,
   voice: { description: "Put the cursor before or after part of the text. The end of the document: after it.", parameters: object({ target: TARGET, edge: oneOf("before", "after") }, ["target"]) },
+  on: "text",
   revert: keepSelection,
   run: (app, { target, edge = "after" }) => {
     const { from, to } = span(app, target);
@@ -282,6 +305,7 @@ action({
   id: "undo", title: "Undo", keys: ["mod+Z"], palette: true, when: open,
   voice: { description: "Undo the last changes.", parameters: object(steps) },
   history: true,
+  on: "text",
   revert: (app, { count }) => () => times(app, "redo", count),
   run: (app, { count }) => {
     const done = times(app, "undo", count);
@@ -294,6 +318,7 @@ action({
   id: "redo", title: "Redo", keys: ["mod+shift+Z", "mod+Y"], palette: true, when: open,
   voice: { description: "Redo what was undone.", parameters: object(steps) },
   history: true,
+  on: "text",
   revert: (app, { count }) => () => times(app, "undo", count),
   run: (app, { count }) => {
     const done = times(app, "redo", count);
@@ -308,10 +333,10 @@ action({
   variants: ["sentence", "paragraph", "chapter", "here", "selection"].flatMap((scope, i) => scope === "here" ? [] :
     [{ title: `Read aloud: ${scope}`, keys: ["mod+" + (i + 1)], args: { scope } }]),
   revert: (app) => () => app.reading.stop(),
-  run: async (app, { target, scope = "here" }) => {
+  run: async (app, { target, scope = "here" }, voice) => {
     if (!app.reading) throw new Error("Reading aloud is not available.");
     await app.reading.start(target ? app.editor.resolve(target) : scope);
-    return "Reading aloud";
+    return app.reading.on ? "Reading aloud" : nothing(voice, "There was nothing to read.");
   },
 });
 
@@ -347,8 +372,8 @@ action({
   voice: { description: "Open a document or file.", parameters: object({ name: text }) },
   confirm: (app, { name }) => (name ? `Open ${quoted(name)}?` : "Open another file?"),
   revert: backToDocument,
-  run: async (app, { name }) => {
-    if (!name) return void await app.docs.openFile() || "";
+  run: async (app, { name }, voice) => {
+    if (!name) return (await app.docs.openFile(voice)) ? (voice ? "Opened a file" : "") : nothing(voice, "Nothing was opened.");
     await app.docs.open(await documentNamed(app, name));
     return `Opened ${quoted(name)}`;
   },
@@ -357,7 +382,12 @@ action({
 action({
   id: "save", title: "Save", keys: ["mod+S"], palette: true, when: open,
   voice: { description: "Save the document.", parameters: object() },
-  run: async (app) => void await app.docs.save(app.docs.current.id) || "Saved",
+  run: async (app, args, voice) => {
+    const { id, home } = app.docs.current;
+    if (!(await app.docs.save(id, false, voice))) return nothing(voice, "Nothing was saved.");
+    // The others have said it themselves; a spoken one still needs its card.
+    return voice || home.kind === "file" ? "Saved" : "";
+  },
 });
 
 action({
@@ -366,9 +396,10 @@ action({
   confirm: (app) => `Close ${quoted(app.docs.current.title || "Untitled")}?`,
   revert: (app) => {
     const { id } = app.docs.current;
-    return () => app.docs.open(id);
+    return () => reopen(app, id);
   },
-  run: async (app) => await app.docs.close(app.docs.current.id) ? "Closed the document" : "",
+  run: async (app, args, voice) => (await app.docs.close(app.docs.current.id, voice))
+    ? "Closed the document" : nothing(voice, "The document stays open."),
 });
 
 action({
@@ -387,6 +418,7 @@ action({
 action({
   id: "find", title: "Find and replace", keys: ["mod+F"], palette: true, when: open,
   voice: { description: "Search the text for a word and show where it is.", parameters: object({ text }, ["text"]) },
+  on: "text",
   revert: (app) => {
     const back = keepSelection(app);
     return () => {
@@ -410,6 +442,7 @@ const codes = (app) => app.languages?.map((l) => l.code) || ["en", "tr"];
 action({
   id: "set_language", title: "Change language", when: open,
   voice: { description: "Change the language the user dictates in.", parameters: (app) => object({ language: oneOf(...codes(app)) }, ["language"]) },
+  on: "document",
   revert: (app) => {
     const lang = app.lang;
     return () => app.docs.change({ lang });
@@ -451,7 +484,7 @@ action({
 
 action({
   id: "export", title: "Export a copy to Downloads…", palette: true, when: open,
-  run: async (app, { format = "docx" }) => void await app.docs.export(app.docs.current.id, format) || "",
+  run: async (app, { format }) => void await app.docs.export(app.docs.current.id, format) || "",
 });
 
 action({

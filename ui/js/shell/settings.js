@@ -56,8 +56,7 @@ export function createSettings(app) {
       const lang = app.lang;
       const language = select("lang", app.languages.map((l) => [l.code, l.native === l.name ? l.name : `${l.native} (${l.name})`]), lang, async (code) => {
         if (app.docs.current) app.docs.change({ lang: code });
-        await app.changeSettings({ language: code });
-        await app.refreshEngines();
+        await app.changeSettings({ language: code }).then(() => app.refreshEngines()).catch(app.report);
       });
       const speech = chosen("model." + lang, engines.speech, engines.recommended.speech);
       const engine = app.prefs.get("engine") || "local";
@@ -133,8 +132,8 @@ export function createSettings(app) {
         check("network-switch", "Allow the internet", network, (on) => app.changeSettings({ network: on }).catch(app.report),
           "Off by default. While off, nothing leaves this computer: a download or service asks first."),
         h("p", { class: "muted" }, "The AI models themselves can never reach the internet, whatever this says."),
-        service("speech", "Writing down speech in the cloud", [["openai", "OpenAI-compatible"]], "Your recordings go to this service, which also sees your IP address."),
-        service("assistant", "Instructions in the cloud", [["openai", "OpenAI-compatible"], ["anthropic", "Anthropic"]], "Your instruction and the text around the cursor go to this service, which also sees your IP address."),
+        service("speech", "Writing down speech in the cloud", [["openai", "OpenAI-compatible"]], "Your recordings and the list of names go to this service, which also sees your IP address."),
+        service("assistant", "Instructions in the cloud", [["openai", "OpenAI-compatible"], ["anthropic", "Anthropic"]], "What you say, the passage to be changed or the text around the cursor, and the title go to this service, which also sees your IP address."),
       ];
     },
 
@@ -161,7 +160,7 @@ export function createSettings(app) {
         rich && row("Size of normal text", select("docsize", [...new Set([...SIZES, s.size])].sort((a, b) => a - b).map((n) => [String(n), n + " pt"]), String(s.size), (v) => set("size")(+v))),
         row("Paper", select("page-size", PAGES, s.page, set("page"))),
         row("Direction", select("orientation", [["p", "Portrait"], ["l", "Landscape"]], s.landscape ? "l" : "p", (v) => set("landscape")(v === "l"))),
-        row("Language", select("doclang", app.languages.map((l) => [l.code, l.native]), s.lang, (v) => (set("lang")(v), app.refreshEngines()))),
+        row("Language", select("doclang", app.languages.map((l) => [l.code, l.native]), s.lang, (v) => (set("lang")(v), app.refreshEngines().catch(app.report)))),
         row("Names to spell right", h("input", { id: "names", type: "text", value: s.names || "", placeholder: "Comma separated", onchange: (e) => set("names")(e.target.value) }),
           "Character and place names. Used by models that take them."),
       ];

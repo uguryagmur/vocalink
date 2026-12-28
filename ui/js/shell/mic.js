@@ -1,7 +1,8 @@
 // The microphone at the bottom of the page, and reading aloud next to it.
 // The voice modules do the work; this shows what they say.
 
-import { $ } from "../core/dom.js";
+import { dialog } from "../core/dialogs.js";
+import { $, h } from "../core/dom.js";
 import { icon } from "../core/icons.js";
 
 const LABELS = { idle: "Click and speak", listening: "Listening… text appears when you pause", thinking: "Writing…" };
@@ -9,7 +10,6 @@ const LABELS = { idle: "Click and speak", listening: "Listening… text appears 
 export function createMic(app) {
   let state = "idle", paused = false;
   const mic = $("#dictate");
-  const waiting = [];
 
   function render() {
     // Writing down and finishing look like thinking.
@@ -43,7 +43,6 @@ export function createMic(app) {
     const now = `${state} ${app.dictation?.on}`;
     if (now !== drawn || !detail) render();
     drawn = now;
-    if (state === "idle") for (const done of waiting.splice(0)) done();
   });
   app.on("reading", (detail) => {
     paused = Boolean(detail?.paused);
@@ -63,17 +62,35 @@ export function createMic(app) {
   $("#next").onclick = () => app.run("read_next");
 
   app.voiceBusy = () => Boolean(app.dictation?.busy ?? (app.dictation?.on || state !== "idle"));
-  // Stops the voice and waits for words still on their way. False: some could
-  // not be written, which the user has to see before anything goes.
-  app.quietVoice = async () => {
+  // Shown while the last words of a document are written, with a way out.
+  async function writingDown(written) {
+    const title = "Writing down the last words…";
+    // Else the dialog would put the cursor back to before the new words.
+    const writing = $("#mount").contains(document.activeElement);
+    if (writing) document.activeElement.blur();
+    const done = await dialog({ title, className: "ask" }, (el, close) => {
+      el.append(h("h2", {}, title), h("p", {}, "Nothing is closed before they are in the document."),
+        h("div", { class: "buttons" }, h("button", { autofocus: true, onclick: () => close(false) }, "Cancel")));
+      written.then(close);
+    });
+    if (writing) app.editor.focus();
+    return done === true;
+  }
+
+  // Before a document is closed, removed or replaced: stops the voice and waits
+  // for its words (all words without an `id`). False: stay, because the user
+  // cancelled or a passage could not be written. `own`: the spoken instruction
+  // that is asking, which cannot wait for itself.
+  app.quietVoice = async (id, own) => {
     if (app.reading?.on) app.reading.stop();
-    if (!app.voiceBusy()) return true;
-    // An instruction is being carried out: waiting here would wait for itself.
-    const inside = state === "thinking";
-    if (app.dictation.on) await app.dictation.stop();
-    if (inside) return true;
-    if (app.dictation.finished) return app.dictation.finished();
-    if (state !== "idle") await new Promise((done) => waiting.push(done));
-    return true;
+    const voice = app.dictation;
+    if (!voice) return true;
+    await voice.stop();
+    if (own) {
+      if (!voice.pending(id, own.ticket)) return true;
+      app.message("You went on speaking, so the document stays open.", { kind: "error" });
+      return false;
+    }
+    return !voice.pending(id) || writingDown(voice.finished(id));
   };
 }
