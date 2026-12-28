@@ -112,6 +112,7 @@ export function createKeys(app) {
   const instruct = (on) => {
     if (held === on) return;
     held = on;
+    app.emit("instruction", on);
     app.run("toggle_dictation", { instruction: on });
   };
   addEventListener("keydown", (e) => {
@@ -127,8 +128,10 @@ export function createKeys(app) {
   // Every row of the list: {group, title, keys}.
   function rows() {
     const hold = { group: "Speaking and listening", title: "Hold: what you say is an instruction", keys: ["alt+shift+Space"] };
+    // shell/selbar.js
+    const bar = { group: "Editing", title: "Go to the bar at selected text", keys: ["alt+F10"] };
     const system = builtIn.map((b) => ({ ...b, keys: keysOf(b) }));
-    return [...shortcuts(), hold, ...system].filter((s) => keysLabel(s.keys).length);
+    return [...shortcuts(), hold, bar, ...system].filter((s) => keysLabel(s.keys).length);
   }
 
   // The list of all of them, under headings and with a field to search it.
