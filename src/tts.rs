@@ -150,7 +150,8 @@ mod tests {
     fn her_sentence_is_private_and_never_left_behind() {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        for program in ["/bin/false", "/no/such/program", "/bin/true"] {
+        // Found on the path: Linux and macOS keep these in different folders.
+        for program in ["false", "/no/such/program", "true"] {
             let scratch = super::Scratch::new().unwrap();
             let folder = scratch.0.clone();
             let input = scratch.file("say.txt", b"The secret chapter.").unwrap();
@@ -163,7 +164,7 @@ mod tests {
                 let _scratch = scratch;
                 super::record(std::process::Command::new(program), &output)
             };
-            assert_eq!(result.is_ok(), program == "/bin/true", "{program}");
+            assert_eq!(result.is_ok(), program == "true", "{program}");
             assert!(!folder.exists(), "{program}");
         }
     }
