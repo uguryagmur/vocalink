@@ -2,12 +2,13 @@
 
 use super::{App, Reply, Shared};
 use crate::{
-    models,
+    cloud, languages, models, net,
     speech::{
         commands::{self, Outcome},
         stt, tts,
     },
 };
+use anyhow::ensure;
 use axum::{
     body::Bytes,
     extract::{Query, State},
@@ -45,6 +46,9 @@ struct TranscribeQuery {
     /// "1" when a quotation is still open before the cursor.
     #[serde(default)]
     quote: String,
+    /// "1": the user was just asked about this one upload and agreed.
+    #[serde(default)]
+    once: String,
 }
 
 async fn transcribe(
@@ -54,14 +58,19 @@ async fn transcribe(
 ) -> Reply<Json<Value>> {
     // Stored before anything else can fail, so the words are never lost.
     let wav = app.store.save_audio(&q.doc, &body)?;
-    let lang = if q.lang == "tr" { "tr" } else { "en" }.to_string();
+    let language = languages::get(&q.lang);
+    if language.code != q.lang {
+        return Err(anyhow::anyhow!("this language is not known").into());
+    }
+    let lang = language.code.to_string();
     let names: Vec<String> = q
         .names
         .split(',')
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
         .collect();
-    let commands = q.commands != "0";
+    // Spoken punctuation has rules for these two; others rely on the model.
+    let commands = q.commands != "0" && matches!(language.code, "en" | "tr");
     let mut judge = None;
     let mut warning = None;
     if commands && !q.smart.is_empty() {
@@ -80,6 +89,7 @@ async fn transcribe(
                 String::new()
             }
         }
+        "cloud" => cloud_text(&app, q.once == "1", wav, body, &lang, names).await?,
         _ => {
             let model = local_model(&app, &q.model, &lang)?;
             app.stt.transcribe(model, wav, lang.clone(), names).await?
@@ -89,9 +99,10 @@ async fn transcribe(
     let text = without_noise(&text);
     if !commands || text.is_empty() {
         return Ok(Json(
-            json!({ "text": text, "action": null, "warning": warning }),
+            json!({ "text": text, "raw": text, "action": null, "warning": warning }),
         ));
     }
+    let raw = text.clone();
     let quote_open = q.quote == "1";
     let reply = tokio::task::spawn_blocking(move || {
         let outcome = commands::apply(&text, &lang, quote_open, &mut |doubt| {
@@ -114,10 +125,38 @@ async fn transcribe(
             Outcome::Text(text) => (text, None),
             Outcome::Undo => (String::new(), Some("undo")),
         };
-        json!({ "text": text, "action": action, "warning": warning })
+        json!({ "text": text, "raw": raw, "action": action, "warning": warning })
     })
     .await?;
     Ok(Json(reply))
+}
+
+/// The passage written down by the user's service on the internet. Silence is
+/// never sent there.
+async fn cloud_text(
+    app: &App,
+    once: bool,
+    wav: std::path::PathBuf,
+    audio: Bytes,
+    lang: &str,
+    names: Vec<String>,
+) -> anyhow::Result<String> {
+    let (service, key) = app.settings.service("speech");
+    let host = cloud::host(&service)?;
+    let permit = app.net.permit(&host, once)?;
+    // Said before listening, so that it is said for silence too.
+    ensure!(
+        !key.is_empty() || net::loopback(&host),
+        "add your API key for {host} in the settings"
+    );
+    if !app.stt.has_speech(wav).await? {
+        return Ok(String::new());
+    }
+    let lang = lang.to_string();
+    tokio::task::spawn_blocking(move || {
+        cloud::transcribe(&permit, &service, &key, &audio, &lang, &names)
+    })
+    .await?
 }
 
 /// Words speech models put in brackets for sounds that are not speech.
