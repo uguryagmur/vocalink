@@ -479,6 +479,10 @@ export class Editor {
     return why;
   }
 
+  forgetUndone(before, after) {
+    if (this.#session) dictated.forgetUndone(this.#session, before, after);
+  }
+
   // After a passage was lost, "scratch that" must not reach past it.
   forgetDictated() {
     if (this.#session) this.#session.dictated = [];

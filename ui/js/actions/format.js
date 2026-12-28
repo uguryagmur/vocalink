@@ -108,7 +108,8 @@ action({
 for (const [id, title, keys, mark] of [
   ["bold", "Bold", ["mod+B"], "b"], ["italic", "Italic", ["mod+I"], "i"], ["underline", "Underline", ["mod+U"], "u"],
   ["strikethrough", "Strikethrough", ["mod+shift+X"], "s"],
-  ["subscript", "Subscript", ["mod+Equal"], "sub"], ["superscript", "Superscript", ["mod+shift+Equal"], "sup"],
+  // Word's Ctrl+= and Ctrl+Shift+= are the zoom of the browser and the window.
+  ["subscript", "Subscript", [], "sub"], ["superscript", "Superscript", [], "sup"],
 ]) {
   action({ id, title, keys, palette: true, when: open, edits: true, run: (app) => command(app, app.editor.toggleMark(mark), id) });
 }

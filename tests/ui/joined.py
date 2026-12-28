@@ -344,6 +344,16 @@ def test_card_keeps_the_words(open_page):
     p.close()
 
 
+def test_a_closed_offer_is_gone(open_page):
+    p = open_page()
+    new(p, "One. Two.")
+    hear(p, "Remove that previous sentence.", {"parts": [{"text": "Remove that previous sentence.", "maybe": [LAST]}], "calls": []})
+    p.click(".toast:has-text('was written') [aria-label='Close message']")
+    hear(p, "Yes, do it.")
+    equal("yes after closing the card is only words", p.texts(), ["One. Two. Remove that previous sentence. Yes, do it."])
+    p.close()
+
+
 def test_taking_back(open_page):
     p = open_page()
     a = new(p, "Alpha.", title="A")
@@ -533,7 +543,43 @@ def test_recording(open_page):
     p.click(".recording-job button:has-text('Cancel')")
     p.fake.ai.answer(p.fake.ai.held.pop(0), "Too late.")
     p.wait("document.querySelector('#toasts').textContent.includes('Stopped. What was written')")
-    equal("cancel keeps what was written and adds nothing", p.js("(id) => app.editor.blocks(id).length", id), 1)
+    kept = p.js("(id) => app.editor.blocks(id).map(b => b.runs[0].text)", id)
+    check("cancel keeps what was written and marks what is missing",
+          len(kept) == 2 and kept[1].startswith("[Not written down: 00:00:") and "Too late" not in kept[1], kept)
+
+    # Three failures in a row end it: the mark says how much is missing.
+    p.fake.ai.hold.discard("transcribe")
+    p.fake.ai.replies = [500, 500, 500]
+    drop(p, recording(), "Broken.wav")
+    asks(p, "Write down")
+    p.button("Write it down")
+    p.wait("document.querySelector('#toasts').textContent.includes('Writing down stopped')")
+    marks = p.texts()
+    check("the last mark reaches the end of the file", len(marks) == 3 and marks[2].split(" to ")[1] > marks[1].split(" to ")[1], marks)
+    p.errors.clear()
+
+    # While it is written down, leaving asks first.
+    p.fake.ai.hold.add("transcribe")
+    drop(p, recording(), "Leaving.wav")
+    asks(p, "Write down")
+    p.button("Write it down")
+    wait_held(p)
+    check("leaving the page would ask", p.js("app.voiceBusy() && !dispatchEvent(new Event('beforeunload', {cancelable: true}))"))
+    p.js("() => void app.run('quit')")
+    asks(p, "Stop writing down the recording?")
+    p.button("Cancel")
+    p.click(".recording-job button:has-text('Cancel')")
+    p.fake.ai.answer(p.fake.ai.held.pop(0), "Too late.")
+    p.wait("!app.recording")
+    p.fake.ai.hold.clear()
+
+    # A file that does not say how long it is may not be large.
+    p.js("async () => { const {offer} = await import('/js/voice/recordings.js'); "
+         "void offer(app, new File([new Uint8Array(201 << 20)], 'Huge.webm')).catch((e) => app.report(e)); }")
+    asks(p, "Write down “Huge.webm”?")
+    p.button("Write it down")
+    p.wait("document.querySelector('#toasts').textContent.includes('up to 2 hours')")
+    p.js("document.querySelector('#toasts').replaceChildren()")
 
     drop(p, wav([0.0] * (3000 * 7300), 3000), "Long.wav")
     asks(p, "Write down")

@@ -99,6 +99,7 @@ class Fake:
                        model("speech-light", "Light speech", 500_000_000, error_rate=6.0, note="Quick")]
         self.assistant = [model("helper-small", "Small helper", 1_500_000_000, error_rate=None)]
         self.downloaded, self.deleted = [], []
+        self.recommended = "helper-small"
         self.voice = True
 
     def all(self):
@@ -107,7 +108,7 @@ class Fake:
     def attach(self, context):
         context.route("**/api/engines?*", lambda r: r.fulfill(json={
             "speech": self.speech, "assistant": self.assistant,
-            "recommended": {"speech": "speech-best", "assistant": "helper-small"},
+            "recommended": {"speech": "speech-best", "assistant": self.recommended},
             "apple": {"available": False, "reason": "needs a Mac"}, "helper": {"available": True, "reason": None}, "hidden": 3}))
         context.route("**/api/models/*", self.model_route)
         context.route("**/api/voices?*", lambda r: r.fulfill(json=[{"name": "Test voice"}]))
@@ -910,6 +911,92 @@ def test_no_key_means_two_things(open_page):
         p.close()
 
 
+# What real keyboards need Shift (S), AltGr (G) or a Mac's Option (O) for:
+# "character code", the code being the key's place as KeyboardEvent.code names it.
+def places(text):
+    """"!1 @Q" -> [("!", "Digit1"), ("@", "KeyQ")]"""
+    out = []
+    for item in text.split():
+        char, code = item[0], item[1:]
+        out.append((char, "Digit" + code if code.isdigit() else "Key" + code if len(code) == 1 else code))
+    return out
+
+
+# Windows and Linux: with Shift, with AltGr, with both.
+PC = {
+    "US": ("!1 @2 #3 $4 %5 ^6 &7 *8 (9 )0 _Minus +Equal {BracketLeft }BracketRight |Backslash <Comma >Period ?Slash", "", ""),
+    "German": ('!1 "2 §3 $4 %5 &6 /7 (8 )9 =0 ?Minus ;Comma :Period _Slash *BracketRight', "²2 ³3 {7 [8 ]9 }0 \\Minus @Q €E ~BracketRight |IntlBackslash µM", ""),
+    "French": ("11 22 33 44 55 66 77 88 99 00 °Minus +Equal ?M .Comma /Period §Slash", "~2 #3 {4 [5 |6 `7 \\8 ^9 @0 ]Minus }Equal €E", ""),
+    "Spanish": ('!1 "2 ·3 $4 %5 &6 /7 (8 )9 =0 ?Minus ;Comma :Period _Slash', "\\Backquote |1 @2 #3 ~4 €E [BracketLeft ]BracketRight {Quote }Backslash", ""),
+    "Italian": ('!1 "2 £3 $4 %5 &6 /7 (8 )9 =0 ?Minus ^Equal ;Comma :Period', "€E [BracketLeft ]BracketRight @Semicolon #Quote", "{BracketLeft }BracketRight"),
+    "Turkish Q": ("!1 '2 ^3 +4 %5 &6 /7 (8 )9 =0 ?Minus _Equal", ">1 £2 #3 $4 ½5 {7 [8 ]9 }0 \\Minus |Equal @Q €E ₺T", ""),
+    "Turkish F": ("!1 \"2 ^3 $4 %5 &6 '7 (8 )9 =0 ?Minus _Equal", "»1 «2 #3 ¼4 {7 [8 ]9 }0 \\Minus |Equal @Q €E", ""),
+    "Nordic": ('!1 "2 #3 ¤4 %5 &6 /7 (8 )9 =0 ?Minus ;Comma :Period _Slash', "@2 £3 $4 €5 {7 [8 ]9 }0 \\Minus |IntlBackslash ~BracketRight", ""),
+}
+# Mac: with Option, with Option and Shift.
+APPLE = {
+    "US": ("¡1 ™2 £3 ¢4 ∞5 §6 ¶7 •8 ª9 º0", "⁄1 €2 ‹3 ›4 ﬁ5 ﬂ6 ‡7 °8 ·9 ‚0 ¯Comma ˘Period"),
+    "German": ("[5 ]6 |7 {8 }9 @L €E", "\\7"),
+    "French": ("{5 }Minus", "[5 ]Minus |L \\Period"),
+    "Spanish": ("|1 @2 #3 [BracketLeft ]BracketRight {Quote }Backslash \\Backquote", ""),
+    "Italian": ("[BracketLeft ]BracketRight @Semicolon #Quote", "{BracketLeft }BracketRight"),
+    "Turkish": ("{7 [8 ]9 }0 @Q", ""),
+    "Nordic": ("@2 $4 |7 [8 ]9", "\\7 {8 }9"),
+}
+# Ctrl (⌘) with plus, minus and 0 zooms: (key, code, Shift).
+ZOOM = [("0", "Digit0", False), ("+", "NumpadAdd", False), ("-", "NumpadSubtract", False),
+        # US
+        ("=", "Equal", False), ("+", "Equal", True), ("-", "Minus", False),
+        # German, Spanish, Italian
+        ("+", "BracketRight", False), ("-", "Slash", False),
+        # French, Turkish, Nordic
+        ("-", "Digit6", False), ("à", "Digit0", False), ("+", "Digit4", True), ("-", "Equal", False), ("+", "Minus", False)]
+
+
+def typed(mac, linux):
+    """Every way of typing those characters, as events: (what, event)."""
+    out = []
+    if mac:
+        for layout, (option, both) in APPLE.items():
+            for text, shift in ((option, False), (both, True)):
+                out += [(f"{layout} {c}", {"key": c, "code": code, "altKey": True, "shiftKey": shift}) for c, code in places(text)]
+        return out
+    for layout, (shifted, altgr, both) in PC.items():
+        out += [(f"{layout} {c}", {"key": c, "code": code, "shiftKey": True}) for c, code in places(shifted)]
+        for text, shift in ((altgr, False), (both, True)):
+            for c, code in places(text):
+                event = {"key": c, "code": code, "modifierAltGraph": True, "shiftKey": shift}
+                out.append((f"{layout} {c}", event if linux else {**event, "ctrlKey": True, "altKey": True}))
+    return out
+
+
+def test_keyboards_of_the_world(open_page):
+    taken = """(events) => events.filter(([what, init]) => !document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...init}))).map(([what]) => what)"""
+    for mac in (False, True):
+        p = open_page(mac=mac)
+        p.new_doc("x")
+        p.js("app.editor.focus()")
+        for word in ("0", "1"):
+            p.js("(w) => app.prefs.set('word_keys', w)", word)
+            for linux in ((False,) if mac else (False, True)):
+                name = f"{'Mac' if mac else 'Linux' if linux else 'Windows'}, Word's keys {word}"
+                equal(f"{name}: every character can be typed", p.js(taken, typed(mac, linux)), [])
+            zoom = [(f"{key} on {code}", {"key": key, "code": code, "shiftKey": shift, "metaKey" if mac else "ctrlKey": True})
+                    for key, code, shift in ZOOM]
+            equal(f"{'Mac' if mac else 'others'}, Word's keys {word}: the zoom stays the browser's", p.js(taken, zoom), [])
+        p.close()
+    # Where Shift and a number print "/" or "=", the list keys still work.
+    p = open_page()
+    for key, code, want in (("/", "Digit7", "number"), ("(", "Digit8", "bullet")):
+        p.new_doc("one")
+        p.press_event(key=key, code=code, ctrlKey=True, shiftKey=True)
+        equal(f"Ctrl+Shift with {key} on {code}", (p.blocks()[0].get("list") or {}).get("kind"), want)
+    p.key("F1")
+    check("F1 shows the shortcuts", p.is_visible("dialog.sheet"))
+    p.close()
+
+
 # Keys as a US keyboard sends them: what each does, checked on the document.
 def test_word_keys_in_every_kind(open_page):
     p = open_page()
@@ -925,7 +1012,6 @@ def test_word_keys_in_every_kind(open_page):
     run = lambda block: block["runs"][0]
     for key, want in (("Control+b", {"text": "one", "b": True}), ("Control+i", {"text": "one", "i": True}),
                       ("Control+u", {"text": "one", "u": True}), ("Control+Shift+X", {"text": "one", "s": True}),
-                      ("Control+Equal", {"text": "one", "v": "sub"}), ("Control+Shift+Equal", {"text": "one", "v": "sup"}),
                       ("Control+BracketRight", {"text": "one", "size": 13}), ("Control+Shift+A", {"text": "ONE two"}),
                       ("Shift+F3", {"text": "One two"}), ("Control+b F4", {"text": "one two"})):
         equal(f"rich {key}", run(press(key)[0]), want)
@@ -949,7 +1035,7 @@ def test_word_keys_in_every_kind(open_page):
         equal(f"markdown {key}", press(key, "markdown")[1], [want])
     for key, want in (("Control+Shift+Digit8", "- one two"), ("Shift+F3", "One two"), ("Control+Shift+Minus", "on‑e two")):
         equal(f"text {key}", press(key, "text")[1], [want])
-    for mode, keys in (("markdown", ("Control+u", "Control+Equal", "Control+e", "Control+m", "Control+Enter", "Control+BracketRight")),
+    for mode, keys in (("markdown", ("Control+u", "Control+e", "Control+m", "Control+Enter", "Control+BracketRight")),
                        ("text", ("Control+b", "Control+i", "Control+u", "Control+k", "Control+Shift+K", "Control+Shift+Digit7", "Control+Alt+1", "Control+Shift+C"))):
         for key in keys:
             text = press(key, mode)[1]
@@ -1142,7 +1228,7 @@ def test_shortcuts_on_a_mac(open_page):
     check("⌘⌥T works although ⌥ changes the letter", p.press_event(key="†", code="KeyT", metaKey=True, altKey=True))
     equal("title", p.blocks()[0]["style"], "title")
     check("⌥ alone types", not p.press_event(key="†", code="KeyT", altKey=True))
-    check("⌘⇧7 printing / is ⌘/", p.press_event(key="/", code="Digit7", metaKey=True, shiftKey=True))
+    check("⌘/", p.press_event(key="/", code="Slash", metaKey=True))
     check("and shows the shortcuts", p.is_visible("dialog.sheet"))
     p.key("Escape")
     for key, code, want in ((";", "Backslash", "0.9"), (":", "Slash", "1"), ("<", "Comma", "0.9"), (">", "Period", "1")):
@@ -1263,6 +1349,32 @@ def test_settings_models(open_page):
     p.select_option("#lang", "tr")
     p.wait("app.settings.language === 'tr'")
     equal("language of the document and the app", p.doc()["settings"]["lang"], "tr")
+    p.close()
+
+
+def test_model_advice(open_page):
+    p = open_page()
+    why = "Understands long instructions better than the others and answers in your language, but needs more memory."
+    p.fake.assistant = [{**model("helper-best", "Best helper", 3_000_000_000), "licence": "LFM Open License 1.0", "why": why},
+                        model("helper-small", "Small helper", 1_500_000_000, downloaded=True)]
+    p.fake.recommended = "helper-best"
+    p.reload()
+    p.ready()
+    hint = "A better assistant is available for your computer."
+    p.wait(f"document.querySelector('#toasts').textContent.includes({hint!r})")
+    p.click(".toast button:has-text('Show it')")
+    p.wait("Boolean(document.querySelector('.model[data-id=\\'helper-best\\']'))")
+    text = p.dialog()
+    check("why it is offered", why in text, text)
+    check("a licence that is not open is explained", "Not an open-source licence: free unless a company earns 10 million dollars a year or more." in text, text)
+    equal("open ones are not", text.count("Not an open-source"), 1)
+    for theme in ("light", "dark", "sepia"):
+        p.js("(t) => { app.prefs.set('theme', t); app.emit('settings') }", theme)
+        p.shot(f"{theme}-model-advice")
+    p.reload()
+    p.ready()
+    p.wait("Boolean(app.engines)")
+    check("said once", hint not in p.toasts(), p.toasts())
     p.close()
 
 

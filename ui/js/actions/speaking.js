@@ -8,10 +8,11 @@ const { list, action } = subject();
 
 action({
   id: "read_aloud",
-  would: ({ target }) => (target ? `Read ${named(target)} aloud` : "Read aloud"), title: "Read aloud from here", keys: ["mod+4"], word: ["alt+shift+4"], palette: true, when: open,
+  would: ({ target }) => (target ? `Read ${named(target)} aloud` : "Read aloud"), title: "Read aloud from here", keys: ["mod+4"], word: ["alt+shift+4"], wordMac: ["ctrl+shift+4"], palette: true, when: open,
   voice: { description: "Read part of the text to the user.", parameters: onTarget() },
   variants: ["sentence", "paragraph", "chapter", "here", "selection"].flatMap((scope, i) => scope === "here" ? [] :
-    [{ title: `Read aloud: ${scope}`, keys: ["mod+" + (i + 1)], word: ["alt+shift+" + (i + 1)], args: { scope } }]),
+    // ⌥ types [ ] | \\ on many Mac keyboards, so there it is ⌃.
+    [{ title: `Read aloud: ${scope}`, keys: ["mod+" + (i + 1)], word: ["alt+shift+" + (i + 1)], wordMac: ["ctrl+shift+" + (i + 1)], args: { scope } }]),
   revert: (app) => () => app.reading.stop(),
   run: async (app, { target, scope = "here" }, voice) => {
     if (!app.reading) throw new Error("Reading aloud is not available.");
@@ -71,8 +72,8 @@ action({ id: "read_next", title: "Next sentence while reading", keys: ["alt+Arro
 
 action({ id: "read_previous", title: "Previous sentence while reading", keys: ["alt+ArrowUp"], palette: true, when: reading, run: (app) => void app.reading.skip(-1) || "" });
 
-action({ id: "read_faster", title: "Faster voice", keys: ["mod+shift+Period"], word: ["alt+shift+Period"], palette: true, run: (app) => rate(app, 0.1) });
+action({ id: "read_faster", title: "Faster voice", keys: ["mod+shift+Period"], word: ["alt+shift+Period"], wordMac: ["ctrl+shift+Period"], palette: true, run: (app) => rate(app, 0.1) });
 
-action({ id: "read_slower", title: "Slower voice", keys: ["mod+shift+Comma"], word: ["alt+shift+Comma"], palette: true, run: (app) => rate(app, -0.1) });
+action({ id: "read_slower", title: "Slower voice", keys: ["mod+shift+Comma"], word: ["alt+shift+Comma"], wordMac: ["ctrl+shift+Comma"], palette: true, run: (app) => rate(app, -0.1) });
 
 export default list;

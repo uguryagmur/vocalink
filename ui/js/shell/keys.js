@@ -48,9 +48,15 @@ function pressed(e) {
   if (!MAC && e.metaKey) return null;
   if (!MAC && e.ctrlKey && e.altKey && e.key.length === 1 && !/[a-z0-9]/i.test(e.key)) return null;
   let key = e.code, shift = e.shiftKey;
+  // With Shift a number key is that number, whatever the layout prints there:
+  // "/" or "=" on German, Turkish, Spanish, Italian and Nordic keyboards.
+  const number = (MAC ? e.metaKey : e.ctrlKey) && shift && /^Digit\d$/.test(e.code);
   // "/" is Shift+7 on a Turkish Q keyboard, and ⇧, and ⇧. print ; and : there.
   // "=" and "+" move around as much; Word means them by what is printed.
-  if (e.key === "/") [key, shift] = ["Slash", false];
+  if (number) key = e.code.at(-1);
+  // Ctrl+Minus is the zoom: where "-" is printed, not where US keyboards have it.
+  else if (e.key === "-" || e.key === "_") key = "Minus";
+  else if (e.key === "/") [key, shift] = ["Slash", false];
   else if (e.key === "=") [key, shift] = ["Equal", false];
   else if (e.key === "+") [key, shift] = ["Equal", true];
   else if (shift && e.key === ";") key = "Comma";

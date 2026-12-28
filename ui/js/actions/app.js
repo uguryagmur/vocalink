@@ -9,7 +9,7 @@ const { list, action } = subject();
 for (const [id, title, keys, panel = id, word] of [
   ["palette", "All actions", ["mod+K"], undefined, ["mod+shift+K"]], ["library", "Library: all your documents"], ["sidebar", "Show or hide the sidebar", ["mod+Backslash"]], ["versions", "Earlier versions"],
   ["settings", "Settings", ["mod+Comma"]], ["models", "Language and AI models", undefined, "settings/models"],
-  ["shortcuts", "Keyboard shortcuts", ["mod+Slash"]], ["setup", "Set up VocalInk"],
+  ["shortcuts", "Keyboard shortcuts", ["mod+Slash", "F1"]], ["setup", "Set up VocalInk"],
 ]) {
   action({ id, title, keys, ...(word ? { word } : {}), palette: true, run: (app) => void app.show(panel) || "" });
 }

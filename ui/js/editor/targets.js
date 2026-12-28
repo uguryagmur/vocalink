@@ -4,6 +4,7 @@
 import { Fragment, Slice, TextSelection } from "../../vendor/prosemirror.js";
 import { schema } from "./schema.js";
 import { inline, paragraph } from "./convert.js";
+import { diff } from "../core/diff.js";
 import { changeCase } from "./format.js";
 import { setList, setListSource } from "./lists.js";
 import { inlinePairs, lines } from "./markdown.js";
@@ -184,10 +185,9 @@ export function remove(session, state, target) {
 }
 
 // Text as paragraphs: in rich text an empty line starts one and a single break
-// is a line break; otherwise every line is its own.
-function toSlice(mode, text, attrs, marks) {
-  const list = text.split(mode === "rich" ? /\n{2,}|\u2029/ : /\n|\u2029/)
-    .map((part) => paragraph(mode === "rich" ? inline(part, marks) : part ? schema.text(part) : null, attrs));
+// is a line break; otherwise every line is its own. `attrs`: of each paragraph.
+function toSlice(mode, parts, attrs, marks) {
+  const list = parts.map((part, i) => paragraph(mode === "rich" ? inline(part, marks) : part ? schema.text(part) : null, attrs(i)));
   return new Slice(Fragment.from(list), 1, 1);
 }
 
@@ -199,13 +199,56 @@ const commonMarks = (doc, from, to) => {
   return marks || [];
 };
 
-// Puts other words in place of what was found; the paragraph keeps its style.
+// The characters of [from, to] as one text, and where each of them stands.
+function characters(doc, from, to) {
+  let text = "", blocks = 0;
+  const at = [];
+  const add = (some, pos, marks) => {
+    for (let i = 0; i < some.length; i++) at.push({ pos: pos + i, marks });
+    text += some;
+  };
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isTextblock && blocks++) {
+      text += "\n\n";
+      at.push(null, null);
+    }
+    if (node.isText) add(node.text.slice(Math.max(0, from - pos), to - pos), Math.max(from, pos), node.marks);
+    else if (node.isLeaf) add(node.type.spec.leafText(node), pos, node.marks);
+  });
+  return { text, at };
+}
+
+// Words that were there before keep their bold, italic, links and so on.
+function keepMarks(tr, old, from, to, lang) {
+  const fresh = characters(tr.doc, from, to);
+  let i = 0, j = 0;
+  for (const { kind, text } of diff(old.text, fresh.text, lang)) {
+    if (kind === "same") {
+      for (let k = 0; k < text.length; k++) {
+        const was = old.at[i + k], is = fresh.at[j + k];
+        if (!was || !is) continue;
+        tr.removeMark(is.pos, is.pos + 1);
+        for (const mark of was.marks) tr.addMark(is.pos, is.pos + 1, mark);
+      }
+    }
+    if (kind !== "ins") i += text.length;
+    if (kind !== "del") j += text.length;
+  }
+}
+
+// Puts other words in place of what was found. With as many paragraphs as
+// before each keeps its style; otherwise all take the first one's.
 export function replace(session, state, target, text) {
   const found = find(session, state, target);
   if (target.containing && target.which === "all" && found.length > 1) throw new Error("Choose one passage to change.");
   const { from, to } = withMarks(state.doc, session.mode, found[0].from, found.at(-1).to);
-  const { attrs } = state.doc.resolve(from).parent;
-  const tr = state.tr.replace(from, to, toSlice(session.mode, text, attrs, commonMarks(state.doc, from, to)));
+  const rich = session.mode === "rich";
+  const written = text.split(rich ? /\n{2,}|\u2029/ : /\n|\u2029/);
+  const before = parts(state.doc, from, to).map((p) => p.node).filter((node) => node.content.size);
+  const first = state.doc.resolve(from).parent.attrs;
+  const attrs = (i) => (rich && before.length === written.length ? before[i].attrs : first);
+  const tr = state.tr.replace(from, to, toSlice(session.mode, written, attrs, commonMarks(state.doc, from, to)));
+  if (rich) keepMarks(tr, characters(state.doc, from, to), from, tr.mapping.map(to), session.lang);
   return { tr, said: named(target.unit, found.length) };
 }
 

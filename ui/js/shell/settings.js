@@ -72,12 +72,29 @@ export function createSettings(app) {
     return (ready.find((m) => m.id === wanted) || ready.find((m) => m.id === recommended) || ready[0])?.id || "";
   };
 
+  // Said once for each model: a better one than the assistant in use is
+  // recommended for this computer now.
+  function suggest() {
+    const { engines } = app;
+    if (!engines?.recommended.assistant || !engines.helper.available || !app.settings?.setup_done) return;
+    const best = engines.recommended.assistant;
+    const used = chosen("assistant", engines.assistant, best);
+    // The program lists the best first. "off" and "cloud" are not in the list.
+    const rank = (id) => engines.assistant.findIndex((m) => m.id === id);
+    if (rank(used) <= rank(best) || app.prefs.get("suggested") === best) return;
+    app.prefs.set("suggested", best);
+    app.message("A better assistant is available for your computer.", {
+      kind: "info", sticky: true, actions: [{ label: "Show it", run: () => show("models") }],
+    });
+  }
+  app.on("engines", suggest);
+
   function modelItem(m, key, used, recommended) {
     const busy = app.voiceBusy();
     return h("li", { class: "model", "data-id": m.id },
       h("div", { class: "about" },
         h("b", {}, m.name), m.id === recommended && h("span", { class: "badge" }, "Recommended"),
-        h("small", {}, models.facts(m)), m.note && h("small", {}, m.note), m.error && h("small", { class: "bad" }, m.error)),
+        h("small", {}, models.facts(m)), models.explain(m), m.error && h("small", { class: "bad" }, m.error)),
       h("div", { class: "actions" },
         m.downloaded
           ? [used === m.id ? h("span", { class: "badge used" }, "In use") : h("button", { onclick: () => pref(key, m.id) }, "Use"),

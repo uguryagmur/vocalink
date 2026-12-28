@@ -32,8 +32,13 @@ action({
   voice: { description: "Change existing text as told: rephrase, shorten, translate, correct.", parameters: onTarget({ instruction: text }) },
   // Shown first, so there is nothing to ask before; then only the offer goes.
   confirm: (app, args) => (reviews(app) ? "" : asks("Rewrite")(app, args)),
-  revert: (app) => (reviews(app) ? () => app.assistant.dropReview() : undefined),
-  run: async (app, { target, instruction }, voice) => {
+  revert: (app, args) => (reviews(app) ? () => {
+    // Used: its own card takes it back.
+    if (args.used && !stateOf(app).doc.eq(args.used)) throw new Error("the new wording is in use. Take that back first.");
+    app.assistant.dropReview(args);
+  } : undefined),
+  run: async (app, args, voice) => {
+    const { target, instruction } = args;
     const id = app.docs.current.id;
     const found = span(app, target);
     const marked = app.editor.edit((tr) => withMarks(tr.doc, app.docs.current.mode, found.from, found.to));
@@ -43,7 +48,7 @@ action({
       throw new Error("The text changed while I was working, so nothing was replaced. Please ask again.");
     }
     if (reviews(app)) {
-      app.assistant.review({ docId: id, range: marked, old, written: written.trim(), instruction, said: voice });
+      app.assistant.review({ docId: id, range: marked, old, written: written.trim(), instruction, said: voice, args });
       return "Have a look at the new wording: use it or keep the old";
     }
     app.editor.select(marked);

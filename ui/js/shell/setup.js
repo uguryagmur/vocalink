@@ -76,7 +76,7 @@ export function createSetup(app) {
       const card = (kind, m) => h("label", { class: "choice" },
         h("input", { type: "radio", name: kind, value: m.id, checked: picked[kind] === m.id, onchange: () => ((picked[kind] = m.id), render()) }),
         h("span", {}, h("b", {}, m.name), m.id === engines.recommended[kind] && h("span", { class: "badge" }, "Recommended"),
-          m.downloaded && h("span", { class: "badge used" }, "Already here"), h("small", {}, models.facts(m)), m.note && h("small", {}, m.note)));
+          m.downloaded && h("span", { class: "badge used" }, "Already here"), h("small", {}, models.facts(m)), models.explain(m)));
 
       function group(kind, title, list, none) {
         const main = list.filter((m) => m.id === picked[kind]);
