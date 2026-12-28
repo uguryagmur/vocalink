@@ -25,6 +25,11 @@ jobs:
       - name: Build VocalInk.app
         run: STRICT=1 ./mac/build-app.sh
 
+      - name: Both AI helpers cannot reach the network
+        run: |
+          dist/VocalInk.app/Contents/MacOS/vocalink stt-worker --probe
+          dist/VocalInk.app/Contents/MacOS/vocalink-judge --probe
+
       - name: The app starts and its window runs the editor
         run: |
           open dist/VocalInk.app
@@ -49,31 +54,80 @@ jobs:
           mkdir -p models
           curl -sfL -o models/whisper-small-Q8_0.gguf \
             https://huggingface.co/handy-computer/whisper-small-gguf/resolve/main/whisper-small-Q8_0.gguf
+          say -o doubt.wav --data-format=LEI16@16000 "We lived there for a long period of time."
           say -o hello.wav --data-format=LEI16@16000 "The quick brown fox jumps over the lazy dog."
           sandbox-exec -p '(version 1)(allow default)(deny network*)' \
             dist/VocalInk.app/Contents/MacOS/vocalink transcribe --models models whisper-small en hello.wav | tee out.txt
           grep -qi 'brown fox' out.txt
 
-      - name: Reading aloud with the Mac's voices
+      # The default command model, if the program lists one.
+      - name: Get the command model
+        run: |
+          repo=$(sed -n 's/.*repo: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
+          file=$(sed -n 's/.*file: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
+          id=$(sed -n 's/.*id: "\([^"]*\)".*/\1/p' src/command_models.rs | head -n 1)
+          if [ -z "$id" ]; then
+            echo "::warning::src/command_models.rs lists no model, so the command helper is not run"
+          else
+            curl -sfL -o "models/$file" "https://huggingface.co/$repo/resolve/main/$file"
+            echo "SMART=$id" >> "$GITHUB_ENV"
+          fi
+
+      # No sandbox-exec here: the running program has to cut its helpers off itself.
+      - name: The running program writes speech down through its sandboxed helpers
         run: |
           app=dist/VocalInk.app/Contents/MacOS/vocalink
-          "$app" --browser --no-open --port 8740 --data ci-data --models models &
+          "$app" --browser --no-open --port 8740 --data ci-data --models models > server.log 2>&1 &
+          server=$!
           for i in $(seq 30); do curl -s localhost:8740/api/ping && break; sleep 1; done
-          echo; curl -s 'localhost:8740/api/voices?lang=en' | head -c 300; echo
+          echo
+          id=$(curl -sf -H 'x-vocalink: 1' -H 'content-type: application/json' -d '{"title":"ci"}' localhost:8740/api/docs |
+            python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
+          echo "DOC=$id" >> "$GITHUB_ENV"
+          say_to() {
+            curl -sS -m 600 -H 'x-vocalink: 1' --data-binary "@$1" \
+              "localhost:8740/api/transcribe?doc=$id&engine=local&model=whisper-small&lang=en&smart=${SMART:-}"
+          }
+          say_to hello.wav | tee local.json; echo
+          grep -qi 'brown fox' local.json || { cat server.log; exit 1; }
+          if [ -n "${SMART:-}" ]; then
+            say_to doubt.wav | tee judged.json; echo
+            python3 -c 'import json; r = json.load(open("judged.json")); assert r.get("warning", "missing") is None, r'
+            pgrep -P "$server" -f vocalink-judge || { echo "the command helper is not running"; cat server.log; exit 1; }
+          fi
+          echo "--- network sockets of the app and its helpers:"
+          pgrep -P "$server" -f stt-worker
+          pids=$( { echo "$server"; pgrep -P "$server"; } | paste -sd, -)
+          lsof -nP -a -p "$pids" -i
+          if lsof -nP -a -p "$pids" -i | tail -n +2 | grep -vE '(127\.0\.0\.1|\[::1\]):[0-9]+( |->(127\.0\.0\.1|\[::1\]))'; then
+            echo "a socket leaves this computer"; exit 1
+          fi
+
+      - name: Reading aloud with the Mac's voices
+        run: |
+          voices=$(curl -sf 'localhost:8740/api/voices?lang=en')
+          echo "$voices" | head -c 300; echo
+          # An empty list would mean `say` does not work inside its sandbox.
+          test "$voices" != "[]" || { cat server.log; exit 1; }
           echo "Turkish voices: $(curl -s 'localhost:8740/api/voices?lang=tr')"
           curl -sf -H 'x-vocalink: 1' -H 'content-type: application/json' \
             -d '{"text":"She waited by the window.","lang":"en","voice":"","rate":1}' \
             -o spoken.wav localhost:8740/api/speak
           afinfo spoken.wav | grep -E 'duration|Data format'
 
+      # Its failure does not fail the build, but is shown on the run's page: it
+      # runs without network, so Apple's language data has to be there already.
       - name: Apple dictation (needs Apple's language data, so it may fail here)
         continue-on-error: true
         run: |
-          id=$(curl -s -H 'x-vocalink: 1' -H 'content-type: application/json' -d '{"title":"ci"}' localhost:8740/api/docs |
-            python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
           curl -s -m 200 -H 'x-vocalink: 1' --data-binary @hello.wav \
-            "localhost:8740/api/transcribe?doc=$id&engine=apple&lang=en" | tee apple.json
-          echo; grep -qi 'brown fox' apple.json
+            "localhost:8740/api/transcribe?doc=$DOC&engine=apple&lang=en" | tee apple.json
+          echo
+          if ! grep -qi 'brown fox' apple.json; then
+            echo "::warning title=Apple dictation did not work::$(head -c 300 apple.json)"
+            cat server.log
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
