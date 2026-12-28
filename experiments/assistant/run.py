@@ -3,9 +3,12 @@
 
     run.py decide MODEL.gguf cases_tune.tsv [--kv q8] [--margin M] [--sweep] [--show]
     run.py write MODEL.gguf write_cases.tsv
-    run.py filter cases_tune.tsv cases_heldout.tsv      (no model)
 
 Run whatever loads a model under `flock /tmp/vocalink-heavy.lock`.
+
+tools.json is made from ui/js/actions.js (`tests/ui/voice.py --write-tools`), and
+which passages the page sends to the model at all (ui/js/voice/intent.js) is
+checked against these cases by `tests/ui/voice.py filter`.
 
 A case is: language, what was heard, what is wanted, optionally the text before
 the cursor. "-" is dictation. Otherwise calls separated by ";", each a tool name
@@ -226,55 +229,9 @@ def write(args):
     helper.close()
 
 
-# The test the page could make before it asks the model: a passage is sent only
-# when it is short, or it has one of these word starts. Per language family.
-LONG = 25
-STEMS = {
-    "en": "delet remov eras get_rid scratch chang replac rewrit write add compos make "
-    "put turn center centre align move select go take jump undo redo read stop save "
-    "open close start new switch find search how what who why where can could would "
-    "will translat fix shorten cut bold italic underlin",
-    "de": "lösch entfern streich mach schreib ersetz änder setz lies lese hör speicher "
-    "öffne schließ füg verschieb markier formulier wie was wer",
-    "es": "borr elimin quit deshaz haz pon escrib reescrib cambi léeme lee para guarda "
-    "abre cierra mueve selecciona cuánt qué quién",
-    "fr": "supprim efface annul mets met écri réécri remplac chang lis arrête "
-    "enregistr ouvre ferme déplac sélectionn combien que qui",
-    "tr": "sil kaldır yap yaz değiştir kısalt ekle al oku bırak durdur kapat kaydet aç "
-    "geç ortala taşı seç git bul say kaç kim ne",
-}
-
-
-def might_be_instruction(lang, heard):
-    words = [w.strip(".,!?;:\"'“”„«»¿¡") for w in heard.casefold().split()]
-    if len(words) > LONG:
-        return False
-    stems = [s.replace("_", " ") for s in STEMS.get(lang, "").split()]
-    joined = " " + " ".join(words)
-    return any(f" {stem}" in joined for stem in stems)
-
-
-def short_enough(lang, heard):
-    return len(heard.split()) <= LONG
-
-
-def prefilter(args):
-    all_cases = list(cases([args.model, *args.files]))
-    for name, test in (("at most %d words" % LONG, short_enough),
-                       ("and a command word", might_be_instruction)):
-        print(f"{name}: lang, instructions missed, story passages not sent")
-        for lang in ["en", "de", "es", "fr", "tr"]:
-            mine = [c for c in all_cases if c[0] == lang]
-            yes = [c for c in mine if c[2] != "-"]
-            no = [c for c in mine if c[2] == "-"]
-            missed = [c[1] for c in yes if not test(lang, c[1])]
-            spared = sum(1 for c in no if not test(lang, c[1]))
-            print(f"  {lang}: {len(missed)}/{len(yes)}, {spared}/{len(no)}  {missed}")
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("what", choices=["decide", "write", "filter"])
+    parser.add_argument("what", choices=["decide", "write"])
     parser.add_argument("model")
     parser.add_argument("files", nargs="+")
     parser.add_argument("--helper", default=str(HELPER))
@@ -283,7 +240,7 @@ def main():
     parser.add_argument("--sweep", action="store_true")
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
-    {"decide": decide, "write": write, "filter": prefilter}[args.what](args)
+    {"decide": decide, "write": write}[args.what](args)
 
 
 if __name__ == "__main__":
