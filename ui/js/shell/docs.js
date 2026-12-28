@@ -5,6 +5,8 @@ import { dialog } from "../core/dialogs.js";
 import { h } from "../core/dom.js";
 
 const SOON = 700, RETRY = 3000;
+// Files that are written down rather than opened.
+const SOUND = /\.(wav|mp3|m4a|ogg|oga|opus|flac|aac|weba)$/i;
 
 export function createDocs(app) {
   // id -> { doc, changes, saved, timer, chain }
@@ -261,6 +263,12 @@ export function createDocs(app) {
   async function upload(files) {
     for (const file of files) {
       try {
+        if (SOUND.test(file.name) || file.type.startsWith("audio/")) {
+          const sound = await import("../voice/recordings.js");
+          // Not waited for: a long one must not hold up the other files.
+          void sound.offer(app, file).catch((e) => app.message(`${file.name}: ${e.message}`, { kind: "error" }));
+          continue;
+        }
         const answer = await app.api(`/api/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
         await arrived(answer.docs);
         notes(answer.notes);

@@ -23,6 +23,16 @@ pub struct Values {
     pub cloud: Cloud,
     /// How many days a recording is kept once its words are written; 0 for ever.
     pub recordings: u32,
+    /// The user's own voice commands, in the order they were made.
+    pub phrases: Vec<Phrase>,
+}
+
+/// "When I say `say`, write `write`."
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Phrase {
+    pub say: String,
+    pub write: String,
 }
 
 /// What `recordings` may be.
@@ -36,6 +46,7 @@ impl Default for Values {
             setup_done: false,
             cloud: Cloud::default(),
             recordings: 1,
+            phrases: Vec::new(),
         }
     }
 }

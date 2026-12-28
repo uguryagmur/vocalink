@@ -306,6 +306,38 @@ fn a_recording_is_renamed_once_its_words_are_handed_back() {
 }
 
 #[test]
+fn the_users_own_voice_commands_are_kept_within_limits() {
+    let server = Server::start();
+    assert_eq!(server.get("/api/settings").json()["phrases"], json!([]));
+    let change = |list: Value| {
+        let body = json!({ "phrases": list }).to_string();
+        server.request("PATCH", "/api/settings", body.as_bytes())
+    };
+    let own = json!({ "say": " my sign off ", "write": "Kind regards,\r\n\r\nAyşe " });
+    let kept = json!([{ "say": "my sign off", "write": "Kind regards,\n\nAyşe" }]);
+    assert_eq!(change(json!([own])).json()["phrases"], kept);
+
+    let one = |say: &str, write: String| json!({ "say": say, "write": write });
+    for refused in [
+        json!([one("", "text".into())]),
+        json!([one("…", "text".into())]),
+        json!([one("say", "  ".into())]),
+        json!([one(&"a".repeat(101), "text".into())]),
+        json!([one("say", "a".repeat(5001))]),
+        json!([one("Say", "one".into()), one("say", "two".into())]),
+        json!((0..101)
+            .map(|i| one(&format!("say {i}"), "x".into()))
+            .collect::<Vec<_>>()),
+    ] {
+        assert_ne!(change(refused).status, 200);
+    }
+    // Refused lists change nothing, and other changes leave them.
+    server.request("PATCH", "/api/settings", b"{\"recordings\":7}");
+    assert_eq!(server.get("/api/settings").json()["phrases"], kept);
+    assert_eq!(change(json!([])).json()["phrases"], json!([]));
+}
+
+#[test]
 fn how_long_recordings_stay_is_a_setting() {
     let server = Server::start();
     assert_eq!(server.get("/api/settings").json()["recordings"], 1);

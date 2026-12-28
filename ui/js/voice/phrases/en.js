@@ -33,3 +33,8 @@ export const fixed = [
   [/^(?:make|put) (?:that|this|it) (?:in |into )?(uppercase|capitals|all caps|lowercase|title case|sentence case)$/,
     (m, that) => call("change_case", { target: that, to: CASES[m[1]] })],
 ];
+
+// Answers to what the page offers; each is a passage of its own.
+export const answers = {
+  use: /^((yes )?use it( please)?)$/, keep: /^(keep the old( one| text)?)$/, again: /^(try again)$/, yes: /^(yes do it|yes please do)$/,
+};

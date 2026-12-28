@@ -24,3 +24,8 @@ export const fixed = [
   [/^bunu (madde işaretli|numaralı) liste yap$/, (m, that) => call("list", { target: that, kind: m[1] === "numaralı" ? "numbers" : "bullets" })],
   [/^bunu (büyük|küçük) harf(?:lerle)? yap$/, (m, that) => call("change_case", { target: that, to: m[1] === "büyük" ? "capitals" : "small" })],
 ];
+
+// Answers to what the page offers; each is a passage of its own.
+export const answers = {
+  use: /^(bunu kullan)$/, keep: /^(eskisi kalsın)$/, again: /^(tekrar dene)$/, yes: /^(evet yap)$/,
+};

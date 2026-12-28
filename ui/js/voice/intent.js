@@ -2,6 +2,7 @@
 // dictation is not slowed by the model, and knows the plainest instructions
 // without one. A language is added by a file in phrases/ and a line here.
 
+import { split } from "../editor/sentences.js";
 import * as de from "./phrases/de.js";
 import * as en from "./phrases/en.js";
 import * as es from "./phrases/es.js";
@@ -23,6 +24,23 @@ export function could(lang, heard) {
   const stems = PHRASES[lang]?.stems;
   const joined = " " + said.join(" ");
   return !stems || stems.some((stem) => joined.includes(" " + stem));
+}
+
+// Whether the model is asked about a passage: when one of its sentences could be
+// an instruction, however long the whole of it is. Without a phrase file there
+// is nothing to go by, so only a short passage is asked about.
+export function worthAsking(lang, heard) {
+  if (!PHRASES[lang]?.stems) return could(lang, heard);
+  return heard.split(/[\n\u2029]/).some((line) => split(line, lang).some(([from, to]) => {
+    const one = line.slice(from, to);
+    return wake(one) !== null || could(lang, one);
+  }));
+}
+
+// "use", "keep", "again" or "yes": an answer to what the page offers.
+export function answer(lang, heard) {
+  const said = words(lang, heard).join(" ");
+  return Object.entries(PHRASES[lang]?.answers || {}).find(([, pattern]) => pattern.test(said))?.[0] || null;
 }
 
 // The calls of an instruction that is unmistakable, or null. The passage must be
