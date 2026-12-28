@@ -8,15 +8,15 @@
 use crate::{
     doc::{Doc, FileHome, Home},
     fault::{Fault, CHANGED_ON_DISK, CONFLICT, NO_FILE},
-    formats::{self, Format},
+    formats::{self, Format, Saved},
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{ErrorKind, Read as _, Write},
+    io::{ErrorKind, Read as _, Seek as _, Write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -36,6 +36,14 @@ pub struct Store {
     /// What the list shows, so that it does not read every book every time;
     /// valid while the document's file has this time and size.
     listed: Mutex<HashMap<PathBuf, (SystemTime, u64, DocInfo)>>,
+    pending: Mutex<Pending>,
+}
+
+/// What was opened from outside the page and it has not been told yet.
+#[derive(Debug, Default, Serialize)]
+pub struct Pending {
+    pub docs: Vec<String>,
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,8 +106,9 @@ fn read_file(path: &Path) -> Result<Vec<u8>> {
 
 /// Writes a file of the user's so that it is never left half written: a new file
 /// next to it, then renamed over it. Permissions and symlinks stay. Where the
-/// folder allows no new file, the file is written in place.
-pub fn write_file(path: &Path, data: &[u8]) -> Result<()> {
+/// folder allows no new file, the file is written in place: `keep` is given the
+/// old bytes first, and they are put back when the writing fails.
+pub fn write_file(path: &Path, data: &[u8], keep: &dyn Fn(&[u8]) -> Result<()>) -> Result<()> {
     let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
     let target = match is_link {
         true => fs::canonicalize(path)
@@ -141,16 +150,54 @@ pub fn write_file(path: &Path, data: &[u8]) -> Result<()> {
     match replaced {
         Ok(()) => Ok(()),
         Err(e) if refused(&e) && old.is_some() => {
+            let before = read_file(&target)?;
+            keep(&before)?;
             let mut file = fs::OpenOptions::new()
                 .write(true)
                 .open(&target)
                 .with_context(cannot)?;
-            file.write_all(data).with_context(cannot)?;
-            file.set_len(data.len() as u64).with_context(cannot)?;
-            file.sync_all().with_context(cannot)
+            let mut put = |bytes: &[u8]| {
+                file.rewind()?;
+                file.write_all(bytes)?;
+                file.set_len(bytes.len() as u64)?;
+                file.sync_all()
+            };
+            let Err(e) = put(data) else {
+                return Ok(());
+            };
+            let state = match put(&before) {
+                Ok(()) => "it is as it was",
+                Err(_) => "what was there is kept in the originals folder of VocalInk",
+            };
+            Err(e).with_context(|| format!("{}; {state}", cannot()))
         }
         Err(e) => Err(e).with_context(cannot),
     }
+}
+
+/// For a new file: when the old one cannot be built on, a plain copy.
+fn new_copy(format: &Format, doc: &Doc, base: Option<&[u8]>) -> Result<Saved> {
+    match (format.save)(doc, base) {
+        Err(e) if base.is_some() => {
+            eprintln!("a plain copy instead: {e:#}");
+            let mut saved = (format.save)(doc, None)?;
+            let note = "the original layout could not be reused, so this is a plain copy";
+            saved.notes.push(note.into());
+            Ok(saved)
+        }
+        saved => saved,
+    }
+}
+
+/// Over the user's file: built on what was there, or not at all.
+fn over_file(format: &Format, doc: &Doc, base: Option<&[u8]>) -> Result<Saved> {
+    (format.save)(doc, base).map_err(|e| {
+        if base.is_none() {
+            return e;
+        }
+        eprintln!("not saved over the file: {e:#}");
+        anyhow!("saving would lose parts of this file, so it was left as it is; use Save As to write a new one")
+    })
 }
 
 /// A title as a file name.
@@ -238,6 +285,7 @@ impl Store {
             lock: Mutex::new(()),
             files: Mutex::new(()),
             listed: Mutex::new(HashMap::new()),
+            pending: Mutex::default(),
         })
     }
 
@@ -545,7 +593,7 @@ impl Store {
         };
         let format = format_of(&home.format)?;
         let base = self.base(&doc, format)?;
-        let saved = (format.save)(&doc, base.as_deref())?;
+        let saved = over_file(format, &doc, base.as_deref())?;
         // Gone or moved away: it is simply written again.
         if home.path.exists() {
             let there = read_file(&home.path)?;
@@ -582,7 +630,12 @@ impl Store {
         }
         anyhow::ensure!(path.to_str().is_some(), "please choose another file name");
         let base = self.base(&doc, format)?;
-        let saved = (format.save)(&doc, base.as_deref())?;
+        let own = matches!(&doc.home, Home::File(f)
+            if fs::canonicalize(&path).is_ok_and(|p| p == f.path));
+        let saved = match own {
+            true => over_file(format, &doc, base.as_deref())?,
+            false => new_copy(format, &doc, base.as_deref())?,
+        };
         if path.exists() {
             let name = path.to_string_lossy();
             self.save_original(&read_file(&path)?, &ending(format, &name))?;
@@ -601,7 +654,10 @@ impl Store {
     }
 
     fn write_home(&self, doc: &Doc, format: &Format, path: PathBuf, bytes: &[u8]) -> Result<Home> {
-        write_file(&path, bytes)?;
+        let extension = ending(format, &path.to_string_lossy());
+        write_file(&path, bytes, &|old| {
+            self.save_original(old, &extension).map(drop)
+        })?;
         write_atomic(&self.last_written(&doc.id, format)?, bytes)?;
         let home = Home::File(FileHome {
             path: fs::canonicalize(&path)?,
@@ -617,7 +673,7 @@ impl Store {
         let format = format_of(format)?;
         let doc = self.load(id)?;
         let base = self.base(&doc, format)?;
-        let saved = (format.save)(&doc, base.as_deref())?;
+        let saved = new_copy(format, &doc, base.as_deref())?;
         fs::create_dir_all(dir)?;
         let name = file_name(&doc.title);
         let extension = format.extensions[0];
@@ -640,29 +696,29 @@ impl Store {
         unreachable!()
     }
 
-    /// Documents opened from outside the page, for it to show. Kept on disk,
-    /// because a second start of the program may add to them.
-    pub fn add_pending(&self, id: &str) -> Result<()> {
-        check_id(id)?;
-        let mut file = fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(self.root.join("pending"))?;
-        writeln!(file, "{id}")?;
-        Ok(())
+    /// Opens files named from outside the page, which then asks for them and
+    /// for what there is to say about them.
+    pub fn open_pending(&self, paths: &[PathBuf]) {
+        for path in paths {
+            let opened = self.open_file(path);
+            let mut pending = lock(&self.pending);
+            match opened {
+                Ok((doc, notes)) => {
+                    pending.docs.push(doc.id);
+                    pending.notes.extend(notes);
+                }
+                Err(e) => {
+                    eprintln!("cannot open {}: {e:#}", path.display());
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    pending.notes.push(format!("{name}: {e:#}"));
+                }
+            }
+        }
     }
 
     /// Each is told once.
-    pub fn take_pending(&self) -> Result<Vec<String>> {
-        let _guard = lock(&self.lock);
-        let path = self.root.join("pending");
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e.into()),
-        };
-        fs::remove_file(path)?;
-        Ok(text.lines().map(String::from).collect())
+    pub fn take_pending(&self) -> Pending {
+        std::mem::take(&mut lock(&self.pending))
     }
 
     /// Keeps the original recording, so no dictation is lost if recognition fails.
@@ -744,7 +800,7 @@ mod tests {
         fs::write(&file, b"old").unwrap();
         set(&file, 0o640);
         symlink(&file, &link).unwrap();
-        write_file(&link, b"new").unwrap();
+        write_file(&link, b"new", &|_| Ok(())).unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(
             (fs::read(&file).unwrap(), mode(&file)),
@@ -757,12 +813,18 @@ mod tests {
         let inside = closed.join("b.txt");
         fs::write(&inside, b"a longer old text").unwrap();
         set(&closed, 0o500);
-        write_file(&inside, b"short").unwrap();
+        let kept = std::cell::RefCell::new(Vec::new());
+        write_file(&inside, b"short", &|old| {
+            *kept.borrow_mut() = old.to_vec();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(*kept.borrow(), b"a longer old text");
         assert_eq!(fs::read(&inside).unwrap(), b"short");
         set(&closed, 0o700);
 
         set(&file, 0o440);
-        assert!(write_file(&file, b"no").is_err());
+        assert!(write_file(&file, b"no", &|_| Ok(())).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"new");
         assert_eq!(
             fs::read_dir(&dir)
@@ -772,6 +834,41 @@ mod tests {
                 .count(),
             0
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The disk is full halfway through a write in place. A limit on the size
+    /// of files stands for that; it holds for a whole process, so the test
+    /// runs itself again with it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_write_in_place_leaves_the_old_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(file) = std::env::var("VOCALINK_TEST_FULL") {
+            let error = write_file(Path::new(&file), &[b'n'; 100_000], &|_| Ok(())).unwrap_err();
+            assert!(format!("{error:#}").contains("as it was"), "{error:#}");
+            return;
+        }
+        let (_store, dir) = temp();
+        let closed = dir.join("closed");
+        fs::create_dir(&closed).unwrap();
+        let file = closed.join("b.txt");
+        fs::write(&file, b"the old words").unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+        let ran = std::process::Command::new("sh")
+            .args(["-c", "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "store::tests::a_failed_write_in_place_leaves_the_old_bytes",
+            ])
+            .env("VOCALINK_TEST_FULL", &file)
+            .output()
+            .unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+        assert_eq!(fs::read(&file).unwrap(), b"the old words");
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -29,9 +29,22 @@ document's home is, so a crash loses nothing.
 ## HTTP API
 
 On `localhost`, for the page only. Every request needs the cookie that the page
-got when it was opened with the program's secret; every request that is not a GET
+got when it was opened with `?k=`; every request that is not a GET
 also needs the header `x-vocalink: 1`. Errors are
 `{"error": text for the user, "code": null | "offline" | "conflict" | "changed_on_disk" | "no_file"}`.
+
+`?k=` takes the program's secret (new at every start, kept in the file `session`
+of the data folder, readable by the user only; for scripts and tests) or a
+one-time code, good once within two minutes. A browser is only ever started with
+a code, because other accounts can read its command line.
+
+A second start of the program writes nothing: with the secret as its cookie it
+asks the running one.
+
+| Request | Answer |
+|---|---|
+| `POST /api/code` | `{code}`, a new one-time code |
+| `POST /api/files/hand` `[absolute path]` | `{}`; opens the files, which then wait in `pending` |
 
 ### Documents and files (`src/web/docs.rs`, `src/web/files.rs`)
 
@@ -47,8 +60,9 @@ also needs the header `x-vocalink: 1`. Errors are
 | `GET /api/docs/{id}/versions`, `POST /api/docs/{id}/versions/{v}` | timestamps, newest first; restore one |
 | `GET /api/formats` | `[{id, name, extensions, mode, available, reason}]` |
 | `POST /api/files/open` | shows the computer's dialog: `{docs, notes}`, `{cancelled: true}` or `{dialog: false}` when there is none |
+| `GET /api/files/pending` | `{docs: [id], notes}`: what was opened from outside the page, each told once |
 | `POST /api/files/upload?name=x.md` file | `{docs: [doc], notes}`; a draft, because the page cannot know the path |
-| `POST /api/docs/{id}/save` `{force?}` | `{home, notes}`; writes the document's file. `no_file` without one; `changed_on_disk` when another program changed it, unless `force` |
+| `POST /api/docs/{id}/save` `{force?}` | `{home, notes}`; writes the document's file. `no_file` without one; `changed_on_disk` when another program changed it, unless `force`. Refused, saying to use Save As, when the file cannot be built on without losing parts of it |
 | `POST /api/docs/{id}/reload` | `{doc, notes}`; takes over what another program wrote into the file, the text here becomes a version |
 | `POST /api/docs/{id}/save-as` `{format}` | shows the dialog: `{home, notes}`, `{cancelled: true}` or `{dialog: false}` |
 | `POST /api/docs/{id}/export?format=md` | `{path, notes}`; a new file in Downloads, the document keeps its home |
@@ -83,6 +97,10 @@ anything downloaded so that it can be deleted. `hidden` counts the rest.
 | `POST /api/assistant/prepare` `{model, tools}` | `{}`; loads the model and reads the tools, which takes up to 45 s without a graphics chip. The page asks for it when dictation starts |
 | `POST /api/assistant/write` `{instruction, text, lang, model, context, once?}` | `{text}`; new text for a passage the user asked to change |
 | `GET /api/voices?lang=`, `POST /api/speak` `{text, lang, voice, rate}` | voices; a WAV |
+
+With `engine=apple`, Apple's language data may be missing. It is downloaded only
+with the network switch on or `once=1`; otherwise 403 `offline`, and the page
+asks, naming the host `Apple`.
 
 `model` is a model id or `cloud`. `tools` is `[{name, description, parameters}]`
 with `parameters` as a JSON schema, made by the page from its actions. `context`

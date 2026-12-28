@@ -65,7 +65,7 @@ pub fn transcribe(
     // Not every service takes a prompt; the names are only a hint.
     if !names.is_empty()
         && matches!(reply.status, 400 | 422)
-        && reply.error_message().contains("prompt")
+        && reply.error_message("").contains("prompt")
     {
         fields.pop();
         reply = send(&fields)?;
@@ -209,10 +209,7 @@ impl<'a> Call<'a> {
         if (200..300).contains(&reply.status) {
             return serde_json::from_slice(&reply.body).map_err(|_| anyhow!(self.not_usable()));
         }
-        let mut said = reply.error_message();
-        if !self.key.is_empty() {
-            said = said.replace(self.key, "…");
-        }
+        let said = reply.error_message(self.key);
         let lower = said.to_lowercase();
         let says = |words: &[&str]| words.iter().any(|w| lower.contains(w));
         match reply.status {

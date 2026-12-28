@@ -322,6 +322,17 @@ fn errors_are_said_plainly_and_without_the_key() {
     }
 }
 
+/// The text of a service is cut short; a key across the cut must not show.
+#[test]
+fn a_key_across_the_cut_is_not_shown_in_part() {
+    let message = format!("{}{KEY} and more", "x".repeat(295));
+    let fake = Fake::new(&[(418, json!({ "error": { "message": message } }))]);
+    let error = ask(&fake.service("openai", "m"), KEY).unwrap_err();
+    let error = format!("{error:#}");
+    assert!(error.contains("refused the request"), "{error}");
+    assert!(!error.contains(&KEY[..4]), "{error}");
+}
+
 #[test]
 fn what_is_missing_is_said_before_anything_is_sent() {
     let fake = Fake::new(&[]);

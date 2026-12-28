@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for the browser: notes the address it was started with.
+echo "$1" >>"$HOME/opened"

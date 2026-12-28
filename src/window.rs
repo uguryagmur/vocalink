@@ -21,8 +21,6 @@ enum Signal {
     Print,
     Exit,
     Dialog(Request),
-    /// Files were opened and the page should look for them.
-    Opened,
 }
 
 /// Menu entries that the page carries out: its own name for each, the title and
@@ -198,7 +196,6 @@ pub fn run(
             eprintln!("cannot reach the page: {e}");
         }
     };
-    let opened = event_loop.create_proxy();
     event_loop.run(move |event, _, control_flow| {
         // Owned by the loop so that they live as long as it does.
         let (runtime, _menu, window) = (&runtime, &menu, &window);
@@ -220,16 +217,9 @@ pub fn run(
             Event::Opened { urls } => {
                 let files: Vec<PathBuf> =
                     urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
-                let (open, opened) = (open.clone(), opened.clone());
-                runtime.spawn_blocking(move || {
-                    open(files);
-                    let _ = opened.send_event(Signal::Opened);
-                });
-            }
-            Event::UserEvent(Signal::Opened) => {
-                if let Err(e) = webview.evaluate_script("window.vocalink?.opened?.()") {
-                    eprintln!("cannot reach the page: {e}");
-                }
+                let open = open.clone();
+                // The page looks for them by itself.
+                runtime.spawn_blocking(move || open(files));
             }
             Event::UserEvent(Signal::Dialog(request)) => show(request, window, runtime),
             Event::UserEvent(Signal::Print) => {

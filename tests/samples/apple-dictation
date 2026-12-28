@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for mac/apple-dictation.swift: Apple's language data is there once a
+# run was allowed to download it. Exit code 3 says that it is missing.
+data="$(dirname "$0")/language-data"
+if [ "$1" = --download ]; then
+    : >"$data"
+fi
+[ -f "$data" ] || exit 3
+echo "the helper heard this"

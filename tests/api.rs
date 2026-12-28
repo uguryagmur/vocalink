@@ -394,3 +394,148 @@ fn a_real_passage_goes_through_the_worker() {
     let r = transcribe(&server, &doc, &format!("model={id}"), &audio);
     assert_eq!(r.status, 400);
 }
+
+/// Other accounts can read the command line of a browser, so it must not hold
+/// the secret, only a code that is good once.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_browser_is_started_with_a_code_that_works_once() {
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Command, Stdio};
+    let dir = Temp::new();
+    let opener = dir.0.join("xdg-open");
+    let samples = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples");
+    std::os::unix::fs::symlink(Path::new(samples).join("xdg-open"), &opener).unwrap();
+    let path = format!("{}:{}", dir.0.display(), std::env::var("PATH").unwrap());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let command = || {
+        let mut command = Command::new(BIN);
+        command
+            .args(["--browser", "--port", &port.to_string(), "--data"])
+            .arg(dir.0.join("data"))
+            .env("PATH", &path)
+            .env("HOME", &dir.0)
+            .stdout(Stdio::piped());
+        command
+    };
+    let mut server = command().spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(server.stdout.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let secret = std::fs::read_to_string(dir.0.join("data/session")).unwrap();
+    let opened = |count: usize| loop {
+        let text = std::fs::read_to_string(dir.0.join("opened")).unwrap_or_default();
+        if text.lines().count() >= count && text.ends_with('\n') {
+            break text.lines().last().unwrap().to_string();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let first = opened(1);
+    assert!(command().status().unwrap().success());
+    let second = opened(2);
+    let host = format!("Host: localhost:{port}");
+    for url in [first, second] {
+        assert!(!url.contains(&secret), "{url}");
+        let path = url
+            .strip_prefix(&format!("http://localhost:{port}"))
+            .unwrap();
+        let get = || send(port, "GET", path, &[&host], b"").head;
+        assert!(get().contains(&format!("vocalink-{port}={secret}")));
+        assert!(!get().contains("set-cookie"), "good only once");
+    }
+    // The lasting secret still opens the page, for scripts.
+    let page = send(port, "GET", &format!("/?k={secret}"), &[&host], b"");
+    assert!(page.head.contains("set-cookie"));
+    // Asking for a code takes the secret.
+    let headers = [host.as_str(), "x-vocalink: 1"];
+    assert_eq!(send(port, "POST", "/api/code", &headers, b"").status, 403);
+    let _ = server.kill();
+    let _ = server.wait();
+}
+
+/// A folder with `data/docs` in it is the library only for the program built
+/// in that folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn data_next_to_the_current_folder_is_used_only_in_the_source() {
+    use std::io::{BufRead as _, BufReader};
+    use std::process::{Command, Stdio};
+    let says = |program: &Path, folder: &Path| {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut server = Command::new(program)
+            .args(["--browser", "--no-open", "--port", &port.to_string()])
+            .current_dir(folder)
+            .env("HOME", folder.join("home"))
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(server.stdout.as_mut().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let _ = server.kill();
+        let _ = server.wait();
+        line
+    };
+    let dir = Temp::new();
+    std::fs::create_dir_all(dir.0.join("data/docs")).unwrap();
+    std::fs::create_dir(dir.0.join("home")).unwrap();
+    let home = format!("(documents in {})", dir.0.join("home/VocalInk").display());
+    let line = says(Path::new(BIN), &dir.0);
+    assert!(line.contains(&home), "{line}");
+    // The folder of the source, as `run.sh` starts it.
+    let source = Path::new(env!("CARGO_TARGET_TMPDIR")).join("checkout");
+    let _ = std::fs::remove_dir_all(&source);
+    std::fs::create_dir_all(source.join("target/release")).unwrap();
+    std::fs::create_dir_all(source.join("data/docs")).unwrap();
+    std::fs::write(source.join("Cargo.toml"), "").unwrap();
+    let program = source.join("target/release/vocalink");
+    std::fs::hard_link(BIN, &program).unwrap();
+    let line = says(&program, &source);
+    assert!(line.contains("(documents in data)"), "{line}");
+    std::fs::remove_dir_all(source).unwrap();
+}
+
+/// Apple's language data comes from the internet: only with leave.
+#[cfg(target_os = "linux")]
+#[test]
+fn apples_language_data_is_downloaded_only_with_leave() {
+    let Some(audio) = speech("Yesterday my sister walked to the market.") else {
+        eprintln!("SKIPPED: espeak-ng is not installed");
+        return;
+    };
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("apple");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("vocalink");
+    std::fs::hard_link(BIN, &program).unwrap();
+    let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples/apple-dictation");
+    std::os::unix::fs::symlink(helper, folder.join("apple-dictation")).unwrap();
+    let server = Server::start_program(&program, &[]);
+    let doc = new_doc(&server, "Said");
+
+    let id = doc["id"].as_str().unwrap();
+    let query = format!("/api/transcribe?doc={id}&engine=apple&lang=en&commands=0");
+    let ask = |path: &str| server.request("POST", path, &audio);
+    let refused = ask(&query);
+    let body = refused.json();
+    assert_eq!((refused.status, &body["code"]), (403, &json!("offline")));
+    assert!(body["error"].as_str().unwrap().contains("Apple"), "{body}");
+    assert!(!folder.join("language-data").exists());
+
+    let allowed = ask(&format!("{query}&once=1"));
+    assert_eq!(allowed.json()["text"], "the helper heard this");
+    // Once it is there, nothing has to be asked.
+    let again = ask(&query);
+    assert_eq!(again.json()["text"], "the helper heard this");
+    std::fs::remove_dir_all(folder).unwrap();
+}

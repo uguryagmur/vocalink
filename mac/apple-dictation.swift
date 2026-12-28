@@ -1,5 +1,7 @@
 // Transcribes one WAV file with Apple's on-device dictation (macOS 26 or later).
-// usage: apple-dictation FILE.wav LOCALE [NAME...]   — prints the text.
+// usage: apple-dictation [--download] FILE.wav LOCALE [NAME...]   — prints the text.
+// Without --download it never fetches anything: it exits with 3 when Apple's
+// language data is missing, and the app asks the user.
 import AVFoundation
 import Speech
 
@@ -19,11 +21,13 @@ struct AppleDictation {
     }
 
     static func run() async throws {
-        let args = CommandLine.arguments
-        guard args.count >= 3 else { throw Problem(description: "usage: apple-dictation FILE LOCALE [NAME...]") }
-        let wanted = Locale(identifier: args[2])
+        var args = Array(CommandLine.arguments.dropFirst())
+        let download = args.first == "--download"
+        if download { args.removeFirst() }
+        guard args.count >= 2 else { throw Problem(description: "usage: apple-dictation [--download] FILE LOCALE [NAME...]") }
+        let wanted = Locale(identifier: args[1])
         guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: wanted) else {
-            throw Problem(description: "Apple dictation does not support \(args[2]) on this Mac")
+            throw Problem(description: "Apple dictation does not support \(args[1]) on this Mac")
         }
         let preset = DictationTranscriber.Preset.longDictation
         let transcriber = DictationTranscriber(
@@ -33,12 +37,13 @@ struct AppleDictation {
             reportingOptions: preset.reportingOptions,
             attributeOptions: preset.attributeOptions
         )
-        // Downloads Apple's language data the first time; free and kept by the system.
+        // Apple's language data, needed once; free and kept by the system.
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            guard download else { exit(3) }
             try await request.downloadAndInstall()
         }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let names = Array(args.dropFirst(3))
+        let names = Array(args.dropFirst(2))
         if !names.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = names
@@ -48,7 +53,7 @@ struct AppleDictation {
         async let text: String = transcriber.results.reduce(into: "") { text, result in
             if result.isFinal { text += String(result.text.characters) }
         }
-        let file = try AVAudioFile(forReading: URL(fileURLWithPath: args[1]))
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: args[0]))
         if let last = try await analyzer.analyzeSequence(from: file) {
             try await analyzer.finalizeAndFinish(through: last)
         } else {

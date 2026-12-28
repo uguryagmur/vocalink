@@ -16,6 +16,10 @@ const USAGE: &str = "usage:
   vocalink models                                (every model on offer, as JSON)
   vocalink stt-worker [--models DIR] [--probe]   (used by the app itself)";
 
+/// The longest a running program may take over files handed to it; a converted
+/// one is slow.
+const OPENING: Duration = Duration::from_secs(600);
+
 /// The file with the running program's secret, in the data folder.
 const SESSION: &str = "session";
 
@@ -40,7 +44,9 @@ fn args() -> Result<Args> {
             Some(home.join("Library/Application Support/VocalInk/models")),
             Some(home.join("Downloads")),
         )
-    } else if Path::new("data/docs").is_dir() {
+    } else if Path::new("data/docs").is_dir()
+        && source_checkout(Path::new("."), &std::env::current_exe()?)
+    {
         // The folder of the source, where it was before there were packages.
         (PathBuf::from("data"), None, None)
     } else {
@@ -79,19 +85,86 @@ fn args() -> Result<Args> {
     Ok(a)
 }
 
+/// `./data` is used only in the source folder this program was built in: any
+/// other folder with a `data/docs` in it may hold someone else's books and
+/// settings.
+fn source_checkout(folder: &Path, program: &Path) -> bool {
+    folder.join("Cargo.toml").is_file()
+        && folder
+            .join("target")
+            .canonicalize()
+            .is_ok_and(|target| program.starts_with(target))
+}
+
+/// One request to the program that has the port; its whole answer.
+fn ask_running(
+    port: u16,
+    line: &str,
+    headers: &str,
+    body: &str,
+    patience: Duration,
+) -> std::io::Result<String> {
+    let mut s = TcpStream::connect(("127.0.0.1", port))?;
+    s.set_read_timeout(Some(patience))?;
+    write!(
+        s,
+        "{line} HTTP/1.1\r\nHost: localhost:{port}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    let mut out = String::new();
+    s.read_to_string(&mut out)?;
+    Ok(out)
+}
+
 fn already_running(port: u16) -> bool {
-    let ping = || -> std::io::Result<String> {
-        let mut s = TcpStream::connect(("127.0.0.1", port))?;
-        s.set_read_timeout(Some(Duration::from_secs(2)))?;
-        write!(
-            s,
-            "GET /api/ping HTTP/1.1\r\nHost: localhost:{port}\r\nConnection: close\r\n\r\n"
-        )?;
-        let mut out = String::new();
-        s.read_to_string(&mut out)?;
-        Ok(out)
+    ask_running(port, "GET /api/ping", "", "", Duration::from_secs(2))
+        .is_ok_and(|r| r.ends_with("vocalink"))
+}
+
+/// A POST to the running VocalInk, showing the secret it left for us.
+fn tell_running(a: &Args, path: &str, body: &str) -> Result<serde_json::Value> {
+    let key = std::fs::read_to_string(a.data.join(SESSION)).unwrap_or_default();
+    let headers = format!(
+        "x-vocalink: 1\r\nCookie: vocalink-{}={}\r\nContent-Type: application/json\r\n",
+        a.port,
+        key.trim()
+    );
+    let reply = ask_running(a.port, &format!("POST {path}"), &headers, body, OPENING)?;
+    let (head, body) = reply.split_once("\r\n\r\n").context("no answer")?;
+    if !head.starts_with("HTTP/1.1 200") {
+        bail!("the running VocalInk refused; is it using another folder?");
+    }
+    Ok(serde_json::from_str(body)?)
+}
+
+/// What a second start does: the running program opens the files, and a browser
+/// is opened at it. Nothing is written here.
+fn join_running(a: &Args, url: &str, own_window: bool) -> Result<()> {
+    let handed = if a.rest.is_empty() {
+        Ok(())
+    } else {
+        // It runs in another folder, so it needs whole paths.
+        let paths: std::io::Result<Vec<_>> = a.rest.iter().map(std::path::absolute).collect();
+        serde_json::to_string(&paths?)
+            .map_err(anyhow::Error::from)
+            .and_then(|body| tell_running(a, "/api/files/hand", &body))
+            .map(drop)
+            .context("the running VocalInk did not take the file; open it from there")
     };
-    ping().is_ok_and(|r| r.ends_with("vocalink"))
+    if a.open && !own_window {
+        match tell_running(a, "/api/code", "") {
+            Ok(reply) => {
+                let code = reply["code"].as_str().unwrap_or_default();
+                open_browser(&format!("{url}/?k={code}"));
+            }
+            // A browser that was here before still gets in.
+            Err(e) => {
+                eprintln!("{e:#}");
+                open_browser(url);
+            }
+        }
+    }
+    handed
 }
 
 fn open_browser(url: &str) {
@@ -126,19 +199,6 @@ fn main() -> Result<()> {
         // Anything else is a file to open.
         Some(option) if option.starts_with('-') => bail!(USAGE),
         Some(_) => serve(a),
-    }
-}
-
-/// Opens files named on the command line or by the system; the page asks for
-/// them.
-fn open_files(store: &store::Store, files: &[PathBuf]) {
-    for file in files {
-        let opened = store
-            .open_file(file)
-            .and_then(|(doc, _)| store.add_pending(&doc.id));
-        if let Err(e) = opened {
-            eprintln!("cannot open {}: {e:#}", file.display());
-        }
     }
 }
 
@@ -190,13 +250,6 @@ fn offline() -> Result<()> {
     Ok(())
 }
 
-/// 128 random bits as text.
-fn secret() -> Result<String> {
-    let mut bytes = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
 fn transcribe(a: Args) -> Result<()> {
     let [_, id, lang, files @ ..] = a.rest.as_slice() else {
         bail!(USAGE);
@@ -228,24 +281,17 @@ fn serve(a: Args) -> Result<()> {
         Ok(l) => l,
         Err(e) if already_running(a.port) => {
             println!("VocalInk is already running at {url} ({e})");
-            if !a.rest.is_empty() {
-                open_files(&store::Store::open(&a.data)?, &paths(&a.rest));
-            }
-            if a.open && !own_window {
-                let key = std::fs::read_to_string(a.data.join(SESSION)).unwrap_or_default();
-                open_browser(&format!("{url}/?k={key}"));
-            }
-            return Ok(());
+            return join_running(&a, &url, own_window);
         }
         Err(e) => return Err(e).context(format!("port {} is taken", a.port)),
     };
-    let token = secret()?;
+    let token = web::secret()?;
     let store = store::Store::open(&a.data)?;
     // For a second start, which opens the browser at this running program. The
     // folder can only be read by the user.
     store::write_atomic(&a.data.join(SESSION), token.as_bytes())?;
     let settings = settings::Settings::open(&a.data);
-    open_files(&store, &paths(&a.rest));
+    store.open_pending(&paths(&a.rest));
     // The window's dialogs are answered by the thread that draws it.
     #[cfg(target_os = "macos")]
     let (window_dialogs, requests) = dialogs::Window::new();
@@ -268,10 +314,15 @@ fn serve(a: Args) -> Result<()> {
         port: a.port,
         exports: a.exports,
         token: token.clone(),
+        codes: Default::default(),
         quit: Default::default(),
     });
-    let page = format!("{url}/?k={token}");
-    println!("VocalInk: {page}   (documents in {})", a.data.display());
+    println!(
+        "VocalInk: {url}/?k={token}   (documents in {})",
+        a.data.display()
+    );
+    // The browser's address can be read by others: a code that works once.
+    let page = format!("{url}/?k={}", app.codes.issue()?);
     let quit = app.clone();
     #[cfg(target_os = "macos")]
     let opener = app.clone();
@@ -288,7 +339,7 @@ fn serve(a: Args) -> Result<()> {
     };
     #[cfg(target_os = "macos")]
     if own_window {
-        let open = move |files: Vec<PathBuf>| open_files(&opener.store, &files);
+        let open = move |files: Vec<PathBuf>| opener.store.open_pending(&files);
         return vocalink::window::run(runtime, server, url, page, requests, Arc::new(open));
     }
     if a.open {
@@ -296,4 +347,21 @@ fn serve(a: Args) -> Result<()> {
     }
     runtime.block_on(server)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_source_folder_of_the_program_has_its_data_next_to_it() {
+        let dir = std::env::temp_dir().join(format!("vocalink-src-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("target/release")).unwrap();
+        let program = dir.canonicalize().unwrap().join("target/release/vocalink");
+        assert!(!source_checkout(&dir, &program), "no Cargo.toml");
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        assert!(source_checkout(&dir, &program));
+        assert!(!source_checkout(&dir, Path::new("/usr/bin/vocalink")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

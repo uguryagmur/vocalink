@@ -346,22 +346,79 @@ fn a_second_start_hands_its_files_over() {
     let server = start();
     let file = server.data().join("story.txt");
     fs::write(&file, b"Once.\n").unwrap();
+    // The second start writes no library: the folder it is given only holds
+    // the secret of the running one, and stays that way.
+    let other = server.data().join("other");
+    fs::create_dir(&other).unwrap();
+    fs::copy(server.data().join("data/session"), other.join("session")).unwrap();
     let status = Command::new(BIN)
         .args(["--browser", "--no-open", "--port", &server.port.to_string()])
         .arg("--data")
-        .arg(server.data().join("data"))
+        .arg(&other)
         .arg("story.txt")
         .current_dir(server.data())
         .status()
         .unwrap();
     assert!(status.success());
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
     let docs = ok(server.get("/api/files/pending"))["docs"].clone();
     let doc = ok(server.get(&format!("/api/docs/{}", docs[0].as_str().unwrap())));
     assert_eq!(
         (text(&doc).as_str(), &doc["home"]["kind"]),
         ("Once.", &json!("file"))
     );
-    assert_eq!(ok(server.get("/api/files/pending")), json!({ "docs": [] }));
+    let none = json!({ "docs": [], "notes": [] });
+    assert_eq!(ok(server.get("/api/files/pending")), none);
+
+    // Changed by another program and opened again from outside: the page is
+    // told where the text it had went.
+    fs::write(&file, b"Twice.\n").unwrap();
+    let paths = json!([file, server.data().join("none.txt")]);
+    ok(post(&server, "/api/files/hand", paths));
+    let pending = ok(server.get("/api/files/pending"));
+    let notes = pending["notes"].to_string();
+    assert!(notes.contains("kept in the versions"), "{notes}");
+    assert!(notes.contains("none.txt: "), "{notes}");
+}
+
+#[test]
+fn a_word_file_that_cannot_be_built_on_is_left_alone() {
+    let server = start();
+    // Word's names under another prefix than usual: read, but not rebuilt.
+    let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let xml = format!(
+        r#"<x:document xmlns:x="{ns}"><x:body><x:p><x:r><x:t>Kept.</x:t></x:r></x:p></x:body></x:document>"#
+    );
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file(
+        "word/document.xml",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    std::io::Write::write_all(&mut zip, xml.as_bytes()).unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let file = server.data().join("odd.docx");
+    fs::write(&file, &bytes).unwrap();
+    let mut doc = open(&server, &file);
+    type_after(&mut doc, "Kept.", " More.");
+    put(&server, &doc);
+
+    let refused = |response: Response| {
+        assert_eq!(response.status, 400);
+        let error = response.json()["error"].to_string();
+        assert!(error.contains("Save As"), "{error}");
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+    };
+    refused(save(&server, &doc));
+    let save_as = format!("/api/docs/{}/save-as", id(&doc));
+    answer(&server, &file);
+    refused(post(&server, &save_as, json!({ "format": "docx" })));
+
+    let new = server.data().join("new.docx");
+    answer(&server, &new);
+    let reply = ok(post(&server, &save_as, json!({ "format": "docx" })));
+    assert!(reply["notes"].to_string().contains("plain copy"), "{reply}");
+    ok(save(&server, &doc));
 }
 
 #[cfg(target_os = "linux")]

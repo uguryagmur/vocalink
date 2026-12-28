@@ -182,19 +182,41 @@ fn push(out: &mut Vec<Run>, base: &Run, text: &str) {
     }
 }
 
+/// Emphasis and links inside each other; deeper marks stay as typed.
+const DEEPEST: usize = 16;
+
+/// What one paragraph may still cost. Every `[` or `*` that is never closed is
+/// searched for to the end of the paragraph, which for a long one full of them
+/// would take hours. Ordinary text stays far below the budget; past it, the
+/// marks stay as typed.
+struct Budget(usize);
+
+impl Budget {
+    fn new(length: usize) -> Budget {
+        Budget(100_000 + 64 * length)
+    }
+
+    fn spend(&mut self, steps: usize) -> Option<()> {
+        self.0 = self.0.checked_sub(steps)?;
+        Some(())
+    }
+}
+
 /// How many times `chars[at]` stands there in a row.
 fn repeat(chars: &[char], at: usize) -> usize {
     chars[at..].iter().take_while(|&&c| c == chars[at]).count()
 }
 
 /// Where the emphasis opened by `n` times `mark` ends.
-fn closer(chars: &[char], from: usize, mark: char, n: usize) -> Option<usize> {
+fn closer(chars: &[char], from: usize, mark: char, n: usize, budget: &mut Budget) -> Option<usize> {
     let mut i = from;
     while i < chars.len() {
+        budget.spend(1)?;
         match chars[i] {
             '\\' => i += 2,
             c if c == mark => {
                 let len = repeat(chars, i);
+                budget.spend(len)?;
                 let after = chars.get(i + len);
                 let fits = (len == n || len == 3)
                     && i > from
@@ -213,10 +235,11 @@ fn closer(chars: &[char], from: usize, mark: char, n: usize) -> Option<usize> {
     None
 }
 
-fn find(chars: &[char], from: usize, what: char) -> Option<usize> {
+fn find(chars: &[char], from: usize, what: char, budget: &mut Budget) -> Option<usize> {
     let mut depth = 0;
     let mut i = from;
     while i < chars.len() {
+        budget.spend(1)?;
         match chars[i] {
             '\\' => i += 1,
             c if c == what && depth == 0 => return Some(i),
@@ -229,8 +252,27 @@ fn find(chars: &[char], from: usize, what: char) -> Option<usize> {
     None
 }
 
+/// Where code opened by `n` backticks ends: the last `n` of the first run that
+/// has as many.
+fn code_end(chars: &[char], from: usize, n: usize, budget: &mut Budget) -> Option<usize> {
+    let mut i = from;
+    while i < chars.len() {
+        let len = if chars[i] == '`' { repeat(chars, i) } else { 1 };
+        budget.spend(len)?;
+        if chars[i] == '`' && len >= n {
+            return Some(i + len - n);
+        }
+        i += len;
+    }
+    None
+}
+
 /// The runs of a paragraph: emphasis, code, and links written out.
-fn spans(chars: &[char], base: &Run, out: &mut Vec<Run>) {
+fn spans(chars: &[char], base: &Run, depth: usize, budget: &mut Budget, out: &mut Vec<Run>) {
+    if depth > DEEPEST {
+        push(out, base, &chars.iter().collect::<String>());
+        return;
+    }
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -243,8 +285,7 @@ fn spans(chars: &[char], base: &Run, out: &mut Vec<Run>) {
             }
             '`' => {
                 let n = repeat(chars, i);
-                let end = (i + n..chars.len()).find(|&j| chars[j] == '`' && repeat(chars, j) == n);
-                if let Some(end) = end {
+                if let Some(end) = code_end(chars, i + n, n, budget) {
                     let code = Run {
                         font: Some(CODE_FONT.into()),
                         ..base.clone()
@@ -260,12 +301,12 @@ fn spans(chars: &[char], base: &Run, out: &mut Vec<Run>) {
             '[' | '!' => {
                 let open = if c == '!' { i + 1 } else { i };
                 if chars.get(open) == Some(&'[') {
-                    let link = find(chars, open + 1, ']')
+                    let link = find(chars, open + 1, ']', budget)
                         .filter(|&end| chars.get(end + 1) == Some(&'('))
-                        .and_then(|end| Some((end, find(chars, end + 2, ')')?)));
+                        .and_then(|end| Some((end, find(chars, end + 2, ')', budget)?)));
                     if let Some((end, close)) = link {
                         let words = &chars[open + 1..end];
-                        spans(words, base, out);
+                        spans(words, base, depth + 1, budget, out);
                         let url: String = chars[end + 2..close].iter().collect();
                         if url != words.iter().collect::<String>() {
                             push(out, base, &format!(" ({url})"));
@@ -276,7 +317,7 @@ fn spans(chars: &[char], base: &Run, out: &mut Vec<Run>) {
                 }
             }
             '<' => {
-                if let Some(end) = find(chars, i + 1, '>') {
+                if let Some(end) = find(chars, i + 1, '>', budget) {
                     let inside: String = chars[i + 1..end].iter().collect();
                     if inside.contains(':') && !inside.contains(char::is_whitespace) {
                         push(out, base, &inside);
@@ -291,11 +332,12 @@ fn spans(chars: &[char], base: &Run, out: &mut Vec<Run>) {
                 let opens = n <= 3
                     && chars.get(i + n).is_some_and(|c| !c.is_whitespace())
                     && (c == '*' || !word_before);
-                if let Some(end) = opens.then(|| closer(chars, i + n, c, n)).flatten() {
+                let end = opens.then(|| closer(chars, i + n, c, n, budget));
+                if let Some(end) = end.flatten() {
                     let mut look = base.clone();
                     look.b |= n >= 2;
                     look.i |= n != 2;
-                    spans(&chars[i + n..end], &look, out);
+                    spans(&chars[i + n..end], &look, depth + 1, budget, out);
                     i = end + n;
                     continue;
                 }
@@ -313,7 +355,8 @@ fn spans(chars: &[char], base: &Run, out: &mut Vec<Run>) {
 fn paragraph(style: &str, source: &str) -> Block {
     let mut runs = Vec::new();
     let chars: Vec<char> = source.chars().collect();
-    spans(&chars, &Run::default(), &mut runs);
+    let mut budget = Budget::new(chars.len());
+    spans(&chars, &Run::default(), 0, &mut budget, &mut runs);
     Block {
         style: style.into(),
         align: None,
@@ -485,6 +528,45 @@ mod tests {
                 "p:# not a heading",
             ]
         );
+    }
+
+    /// Without the limits these take hours or overflow the stack.
+    #[test]
+    fn a_hostile_line_is_turned_into_paragraphs_quickly() {
+        const SIZE: usize = 1 << 20;
+        let fill = |part: &str| part.repeat(SIZE / part.len());
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let nested = |open: &str, close: &str| {
+                let n = SIZE / (open.len() + close.len());
+                format!("{}a{}", open.repeat(n), close.repeat(n))
+            };
+            let ticks: String = (1..1400).map(|n| "`".repeat(n) + " ").collect();
+            for text in [
+                fill("["),
+                fill("*a "),
+                fill("_a "),
+                fill("`"),
+                ticks,
+                fill("<"),
+                fill("![a]("),
+                nested("[", "](x)"),
+                nested("*a ", " b*"),
+            ] {
+                // The word in front, so that no line is taken for a code fence.
+                assert!(!to_blocks(&[format!("x {text}")]).is_empty());
+            }
+            let _ = done.send(());
+        });
+        let limit = std::time::Duration::from_secs(60);
+        finished
+            .recv_timeout(limit)
+            .expect("too slow, or it failed");
+    }
+
+    #[test]
+    fn code_ends_at_the_first_run_long_enough() {
+        assert_eq!(show(&to_blocks(&lines("`a`` b"))), ["p:a` b"]);
     }
 
     #[test]

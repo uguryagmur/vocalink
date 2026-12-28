@@ -52,6 +52,7 @@ impl Server {
             port,
             exports: dir.0.clone(),
             token: "secret".into(),
+            codes: Default::default(),
             quit: Default::default(),
         });
         runtime.spawn(async move { axum::serve(listener, web::router(app)).await });

@@ -16,6 +16,7 @@ use std::{
     fmt::Write as _,
     io::{Cursor, Read, Write},
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
@@ -37,6 +38,75 @@ pub const FORMAT: Format = Format {
 };
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+// Far more than any real manuscript has: a few kilobytes of a crafted file
+// could otherwise overflow the stack or use up the memory.
+/// Elements inside each other. The XML library and the reader below call
+/// themselves once for each level.
+const DEEPEST: usize = 256;
+/// Links, content controls and the like around one another.
+const MOST_WRAPS: usize = 16;
+/// Characters and kept elements together.
+const MOST_ATOMS: usize = 5_000_000;
+const MOST_KEPT: usize = 50_000;
+const MOST_PARAGRAPHS: usize = 200_000;
+/// Bytes of one run's formatting; it is repeated when the file is written.
+const LONGEST_PROPS: usize = 8 << 10;
+/// Word allows 31 characters.
+const LONGEST_FONT: usize = 128;
+
+fn too_deep(xml: &str) -> bool {
+    let bytes = xml.as_bytes();
+    let after = |from: usize, end: &str| {
+        let found = xml[from..].find(end);
+        found.map_or(xml.len(), |n| from + n + end.len())
+    };
+    let (mut i, mut depth) = (0, 0usize);
+    while let Some(at) = xml[i..].find('<').map(|n| i + n) {
+        let rest = &xml[at..];
+        i = if rest.starts_with("<!--") {
+            after(at + 4, "-->")
+        } else if rest.starts_with("<![CDATA[") {
+            after(at + 9, "]]>")
+        } else if rest.starts_with("<?") {
+            after(at + 2, "?>")
+        } else if rest.starts_with("</") {
+            depth = depth.saturating_sub(1);
+            at + 2
+        } else if rest.starts_with("<!") {
+            at + 2
+        } else {
+            // A start tag; `>` may also stand inside an attribute's quotes.
+            let (mut end, mut quote) = (at + 1, None);
+            while end < bytes.len() {
+                match (quote, bytes[end]) {
+                    (None, b'>') => break,
+                    (None, q @ (b'"' | b'\'')) => quote = Some(q),
+                    (Some(q), c) if q == c => quote = None,
+                    _ => {}
+                }
+                end += 1;
+            }
+            if bytes[end - 1] != b'/' {
+                depth += 1;
+                if depth > DEEPEST {
+                    return true;
+                }
+            }
+            end
+        };
+    }
+    false
+}
+
+/// Every XML part of a file is read through here.
+fn parse_xml(xml: &str) -> Result<roxmltree::Document<'_>> {
+    anyhow::ensure!(
+        !too_deep(xml),
+        "this Word file is nested too deeply; it may be damaged"
+    );
+    Ok(roxmltree::Document::parse(xml)?)
+}
 
 /// Order of `<w:pPr>` children that Word insists on.
 const PPR: &[&str] = &[
@@ -356,7 +426,10 @@ fn apply_props(base: &Run, props: Option<Node>) -> Run {
         {
             run.size = Some(size / 2.0);
         }
-        if let Some(font) = child(p, "rFonts").and_then(|f| f.attribute((W, "ascii"))) {
+        if let Some(font) = child(p, "rFonts")
+            .and_then(|f| f.attribute((W, "ascii")))
+            .filter(|f| f.len() <= LONGEST_FONT)
+        {
             run.font = Some(font.to_string());
         }
     }
@@ -379,7 +452,7 @@ fn parts(zip: &mut ZipArchive<Cursor<&[u8]>>) -> (String, String) {
     let main = read_part(zip, "_rels/.rels")
         .ok()
         .and_then(|rels| {
-            let xml = roxmltree::Document::parse(&rels).ok()?;
+            let xml = parse_xml(&rels).ok()?;
             xml.root_element().children().find_map(|r| {
                 r.attribute("Type")?.ends_with("/officeDocument").then(|| {
                     r.attribute("Target")
@@ -413,11 +486,13 @@ enum Piece {
     },
 }
 
+/// One character or kept element. What a whole run or wrapper shares is shared:
+/// a copy for every character would use up the memory.
 struct Atom {
     piece: Piece,
-    format: Run,
-    props: Props,
-    wraps: Wraps,
+    format: Rc<Run>,
+    props: Rc<Props>,
+    wraps: Rc<Wraps>,
 }
 
 struct Para {
@@ -459,27 +534,44 @@ struct Reader<'x> {
     looks: HashMap<String, Run>,
     kept: BTreeSet<&'static str>,
     paras: Vec<Para>,
+    atoms: usize,
+    opaque: usize,
+    /// More than the limits above: the file is not opened.
+    too_much: bool,
 }
 
 impl Reader<'_> {
+    fn add(&mut self, out: &mut Vec<Atom>, atom: Atom) {
+        self.atoms += 1;
+        self.opaque += usize::from(matches!(atom.piece, Piece::Opaque { .. }));
+        self.too_much |= self.atoms > MOST_ATOMS || self.opaque > MOST_KEPT;
+        if !self.too_much {
+            out.push(atom);
+        }
+    }
+
     /// The start tag of an element, as written in the file.
     fn open_tag(&self, node: Node) -> String {
         let text = &self.xml[node.range()];
         text[..text.find('>').map_or(0, |i| i + 1)].to_string()
     }
 
-    fn atoms(&mut self, node: Node, base: &Run, wraps: &Wraps, out: &mut Vec<Atom>) {
+    fn atoms(&mut self, node: Node, base: &Run, wraps: &Rc<Wraps>, out: &mut Vec<Atom>) {
+        self.too_much |= wraps.len() > MOST_WRAPS;
+        if self.too_much {
+            return;
+        }
         for c in node.children().filter(Node::is_element) {
             let opaque = |xml: Range<usize>| Atom {
                 piece: Piece::Opaque { xml, in_run: false },
-                format: Run::default(),
-                props: Props::new(),
+                format: Rc::default(),
+                props: Rc::default(),
                 wraps: wraps.clone(),
             };
             let wrapped = |open: String, close: &'static str| {
-                let mut wraps = wraps.clone();
-                wraps.push((open, close));
-                wraps
+                let mut inner = Wraps::clone(wraps);
+                inner.push((open.into(), close));
+                Rc::new(inner)
             };
             match c.tag_name().name() {
                 "r" => self.run(c, base, wraps, out),
@@ -505,22 +597,26 @@ impl Reader<'_> {
                         let inner = wrapped(open, "</w:sdtContent></w:sdt>");
                         self.atoms(content, base, &inner, out);
                     }
-                    None => out.push(opaque(c.range())),
+                    None => self.add(out, opaque(c.range())),
                 },
                 "del" | "moveFrom" => {
                     self.kept.insert("tracked changes");
-                    out.push(opaque(c.range()));
+                    self.add(out, opaque(c.range()));
                 }
                 "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd"
-                | "oMath" | "oMathPara" => out.push(opaque(c.range())),
+                | "oMath" | "oMathPara" => self.add(out, opaque(c.range())),
                 // Moved text, smart tags and the like.
                 _ => self.atoms(c, base, wraps, out),
             }
         }
     }
 
-    fn run(&mut self, r: Node, base: &Run, wraps: &Wraps, out: &mut Vec<Atom>) {
+    fn run(&mut self, r: Node, base: &Run, wraps: &Rc<Wraps>, out: &mut Vec<Atom>) {
         let props = child(r, "rPr");
+        if props.is_some_and(|p| p.range().len() > LONGEST_PROPS) {
+            self.too_much = true;
+            return;
+        }
         let mut start = base.clone();
         if let Some(look) = props
             .and_then(|p| child(p, "rStyle"))
@@ -543,15 +639,15 @@ impl Reader<'_> {
                 self.kept.insert("hidden text (shown here)");
             }
         }
-        let props = props_of(props, self.xml);
-        let mut push = |piece| {
-            out.push(Atom {
-                piece,
-                format: format.clone(),
-                props: props.clone(),
-                wraps: wraps.clone(),
-            })
+        let format = Rc::new(format);
+        let props = Rc::new(props_of(props, self.xml));
+        let atom = |piece| Atom {
+            piece,
+            format: format.clone(),
+            props: props.clone(),
+            wraps: wraps.clone(),
         };
+        let mut push = |reader: &mut Self, piece| reader.add(out, atom(piece));
         for part in r.children().filter(Node::is_element) {
             let kind = part.attribute((W, "type"));
             match part.tag_name().name() {
@@ -559,12 +655,12 @@ impl Reader<'_> {
                     .text()
                     .unwrap_or("")
                     .chars()
-                    .for_each(|c| push(Piece::Char(c))),
-                "tab" => push(Piece::Char('\t')),
-                "noBreakHyphen" => push(Piece::Char('\u{2011}')),
-                "cr" => push(Piece::Char('\n')),
-                "br" if kind == Some("page") => push(Piece::Char('\u{c}')),
-                "br" if kind != Some("column") => push(Piece::Char('\n')),
+                    .for_each(|c| push(self, Piece::Char(c))),
+                "tab" => push(self, Piece::Char('\t')),
+                "noBreakHyphen" => push(self, Piece::Char('\u{2011}')),
+                "cr" => push(self, Piece::Char('\n')),
+                "br" if kind == Some("page") => push(self, Piece::Char('\u{c}')),
+                "br" if kind != Some("column") => push(self, Piece::Char('\n')),
                 "rPr" | "lastRenderedPageBreak" => {}
                 other => {
                     self.kept.extend(match other {
@@ -577,16 +673,18 @@ impl Reader<'_> {
                         "sym" => Some("special symbols"),
                         _ => None,
                     });
-                    push(Piece::Opaque {
-                        xml: part.range(),
-                        in_run: true,
-                    });
+                    let xml = part.range();
+                    push(self, Piece::Opaque { xml, in_run: true });
                 }
             }
         }
     }
 
     fn paragraphs(&mut self, node: Node, top: usize, cell: Option<usize>) {
+        self.too_much |= self.paras.len() >= MOST_PARAGRAPHS;
+        if self.too_much {
+            return;
+        }
         match node.tag_name().name() {
             "p" => {
                 let props = child(node, "pPr");
@@ -614,7 +712,7 @@ impl Reader<'_> {
                     };
                 }
                 let mut atoms = Vec::new();
-                self.atoms(node, &base, &Vec::new(), &mut atoms);
+                self.atoms(node, &base, &Rc::default(), &mut atoms);
                 let mut runs: Vec<Run> = Vec::new();
                 for atom in &atoms {
                     let Piece::Char(c) = atom.piece else {
@@ -624,7 +722,7 @@ impl Reader<'_> {
                         Some(last) if key(last) == key(&atom.format) => last.text.push(c),
                         _ => runs.push(Run {
                             text: c.into(),
-                            ..atom.format.clone()
+                            ..Run::clone(&atom.format)
                         }),
                     }
                 }
@@ -675,9 +773,12 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
         looks: HashMap::new(),
         kept: BTreeSet::new(),
         paras: Vec::new(),
+        atoms: 0,
+        opaque: 0,
+        too_much: false,
     };
     let mut style_ids = HashMap::new();
-    if let Ok(xml) = roxmltree::Document::parse(styles_xml) {
+    if let Ok(xml) = parse_xml(styles_xml) {
         let root = xml.root_element();
         let defaults = child(root, "docDefaults")
             .and_then(|d| child(d, "rPrDefault"))
@@ -711,7 +812,7 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
         settings.size = base.size.unwrap_or(settings.size);
     }
 
-    let xml = roxmltree::Document::parse(body_xml).context("the Word file is damaged")?;
+    let xml = parse_xml(body_xml).context("the Word file is damaged")?;
     let body = child(xml.root_element(), "body").context("the Word file has no text")?;
     let mut tops = Vec::new();
     let mut section = None;
@@ -743,6 +844,10 @@ fn parse(body_xml: &str, styles_xml: &str) -> Result<Parsed> {
         });
         reader.paragraphs(node, tops.len() - 1, None);
     }
+    anyhow::ensure!(
+        !reader.too_much,
+        "this Word file is too large or unusual for VocalInk to open"
+    );
     let outer = &body_xml[body.range()];
     let start = body.range().start + outer.find('>').context("empty body")? + 1;
     let end = body.range().start + outer.rfind("</").context("the Word file has no text")?;
@@ -840,13 +945,13 @@ fn shape(block: &Block, s: &Settings) -> Shape {
 }
 
 /// A tag that surrounds runs (hyperlink, content control, field, insertion).
-type Wraps = Vec<(String, &'static str)>;
+type Wraps = Vec<(Rc<str>, &'static str)>;
 
 /// One character or kept element on its way into the new file.
 #[derive(Clone)]
 struct Out {
-    wraps: Wraps,
-    props: Props,
+    wraps: Rc<Wraps>,
+    props: Rc<Props>,
     content: Result<char, Range<usize>>,
     in_run: bool,
 }
@@ -877,13 +982,14 @@ struct OutPara {
     pieces: Vec<Out>,
 }
 
-fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<String>) -> String {
+fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<Rc<str>>) -> String {
     let mut out = String::new();
-    let mut open: Wraps = Vec::new();
+    let mut open: Rc<Wraps> = Rc::default();
     // Closing tags of the wrappers that were actually written.
     let mut closers: Vec<Option<&'static str>> = Vec::new();
     let mut text = String::new();
     let mut text_props = String::new();
+    let mut shared: Option<&Rc<Props>> = None;
     let flush = |out: &mut String, text: &mut String, props: &str| {
         if !text.is_empty() {
             out.push_str("<w:r>");
@@ -894,15 +1000,19 @@ fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<String>) -> String {
         }
     };
     for piece in pieces {
-        let props = props_xml("rPr", piece.props.clone(), RPR);
-        let changes = piece.wraps != open;
-        if changes || props != text_props || piece.content.is_err() {
+        // Written out only when they are another run's than the last piece's.
+        let props = (!shared.is_some_and(|p| Rc::ptr_eq(p, &piece.props)))
+            .then(|| props_xml("rPr", Props::clone(&piece.props), RPR))
+            .filter(|props| *props != text_props);
+        shared = Some(&piece.props);
+        let changes = !Rc::ptr_eq(&piece.wraps, &open) && piece.wraps != open;
+        if changes || props.is_some() || piece.content.is_err() {
             flush(&mut out, &mut text, &text_props);
         }
         if changes {
             let same = open
                 .iter()
-                .zip(&piece.wraps)
+                .zip(piece.wraps.iter())
                 .take_while(|(a, b)| a == b)
                 .count();
             for close in closers.drain(same..).rev().flatten() {
@@ -919,7 +1029,9 @@ fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<String>) -> String {
             }
             open = piece.wraps.clone();
         }
-        text_props = props;
+        if let Some(props) = props {
+            text_props = props;
+        }
         match &piece.content {
             Ok(c) => text.push(*c),
             Err(range) if piece.in_run => {
@@ -961,7 +1073,7 @@ fn new_props(
     base: &Run,
     s: &Settings,
 ) -> Props {
-    let mut props = near.map(|a| a.props.clone()).unwrap_or_default();
+    let mut props = near.map(|a| Props::clone(&a.props)).unwrap_or_default();
     if !inside {
         props.retain(|(n, _)| !UNSEEN.contains(&n.as_str()));
     }
@@ -1237,6 +1349,8 @@ impl Builder<'_> {
             let (n, a) = from[i];
             parsed.paras[n].atoms.get(a)
         };
+        // Made once for each stretch of typed text that shares it.
+        let mut typed: Option<(*const Atom, bool, *const Run, Rc<Props>)> = None;
         // Whether the paragraph being built already holds original characters.
         let mut started = false;
 
@@ -1326,7 +1440,7 @@ impl Builder<'_> {
                 let wraps = match (twin, before, after) {
                     (Some(t), ..) => t.wraps.clone(),
                     (_, Some(a), Some(z)) if a.wraps == z.wraps => a.wraps.clone(),
-                    _ => Vec::new(),
+                    _ => Rc::default(),
                 };
                 // A new paragraph takes after the text around it.
                 let letter = |a: &&Atom| matches!(a.piece, Piece::Char(_));
@@ -1343,9 +1457,22 @@ impl Builder<'_> {
                     .filter(|p| p.block.style == block.style)
                     .map(|p| p.base.clone())
                     .unwrap_or_default();
+                let key = near.map_or(std::ptr::null(), std::ptr::from_ref);
+                let props = match &typed {
+                    Some((n, i, r, props))
+                        if (*n, *i, *r) == (key, inside, std::ptr::from_ref(run)) =>
+                    {
+                        props.clone()
+                    }
+                    _ => {
+                        let props = Rc::new(new_props(near, inside, run, &block.style, &base, s));
+                        typed = Some((key, inside, run, props.clone()));
+                        props
+                    }
+                };
                 self.pieces.push(Out {
                     wraps,
-                    props: new_props(near, inside, run, &block.style, &base, s),
+                    props,
                     content: Ok(c),
                     in_run: true,
                 });
@@ -1535,7 +1662,7 @@ fn rebuild(doc: &Doc, parsed: &Parsed) -> Body {
 /// The original styles, plus any heading style it lacks and a changed font or
 /// size for normal text.
 fn updated_styles(original: &str, doc: &Doc, parsed: &Parsed) -> Option<String> {
-    let xml = roxmltree::Document::parse(original).ok()?;
+    let xml = parse_xml(original).ok()?;
     let root = xml.root_element();
     if root.lookup_prefix(W) != Some("w") {
         return None;
@@ -1627,10 +1754,7 @@ fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     let body_xml = read_part(&mut zip, &main)?;
     let styles = read_part(&mut zip, &styles_name).unwrap_or_default();
     let parsed = parse(&body_xml, &styles)?;
-    let prefix_ok = roxmltree::Document::parse(&body_xml)?
-        .root_element()
-        .lookup_prefix(W)
-        == Some("w");
+    let prefix_ok = parse_xml(&body_xml)?.root_element().lookup_prefix(W) == Some("w");
     anyhow::ensure!(prefix_ok, "unusual namespace prefix");
 
     let body = rebuild(doc, &parsed);
@@ -1640,7 +1764,7 @@ fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
         body.xml,
         &body_xml[parsed.body.end..]
     );
-    roxmltree::Document::parse(&document).context("the rebuilt file would be damaged")?;
+    parse_xml(&document).context("the rebuilt file would be damaged")?;
     let new_styles = updated_styles(&styles, doc, &parsed);
     let headings = doc.blocks.iter().any(|b| style_id(&b.style).is_some());
     let missing = headings && zip.index_for_name(&styles_name).is_none();
@@ -1680,21 +1804,72 @@ fn write_over(doc: &Doc, original: &[u8]) -> Result<(Vec<u8>, Vec<String>)> {
     ))
 }
 
-/// The Word file for `doc`, and anything she should know about it.
+/// The Word file for `doc`, and anything she should know about it. With an
+/// `original` it is built on that or not at all: a plain copy in its place
+/// would silently lose what the editor does not show.
 pub fn write(doc: &Doc, original: Option<&[u8]>) -> Result<(Vec<u8>, Vec<String>)> {
-    let Some(original) = original else {
-        return Ok((write_new(doc)?, Vec::new()));
-    };
-    write_over(doc, original).or_else(|e| {
-        eprintln!("cannot build on the original Word file: {e:#}");
-        let note = "the original layout could not be reused, so this is a plain copy";
-        Ok((write_new(doc)?, vec![note.to_string()]))
-    })
+    match original {
+        Some(original) => {
+            write_over(doc, original).context("the original Word file cannot be built on")
+        }
+        None => Ok((write_new(doc)?, Vec::new())),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Word file whose body is `body`.
+    fn package(body: &str) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("word/document.xml", SimpleFileOptions::default())
+            .unwrap();
+        write!(
+            zip,
+            r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#
+        )
+        .unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn crafted_files_are_refused_before_they_exhaust_anything() {
+        let nested = |tag: &str, n: usize, inside: &str| {
+            format!(
+                "{}{inside}{}",
+                format!("<w:{tag}>").repeat(n),
+                format!("</w:{tag}>").repeat(n)
+            )
+        };
+        let font = "f".repeat(100_000);
+        let styled = format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="{font}"/></w:rPr><w:t>{}</w:t></w:r></w:p>"#,
+            "a".repeat(100_000)
+        );
+        let marks = format!("<w:p>{}</w:p>", "<w:bookmarkEnd/>".repeat(MOST_KEPT + 1));
+        for (body, why) in [
+            (nested("x", 100_000, ""), "nested too deeply"),
+            // Quotes and comments hide nothing from the count.
+            ("<w:x a='/>'>".repeat(300), "nested too deeply"),
+            (styled, "too large or unusual"),
+            (marks, "too large or unusual"),
+            (
+                nested("p", 1, &nested("ins", MOST_WRAPS + 2, "")),
+                "too large or unusual",
+            ),
+        ] {
+            let error = read(&package(&body), "t").unwrap_err();
+            assert!(format!("{error:#}").contains(why), "{why}: {error:#}");
+        }
+        let fine = nested("x", 200, "<!-- <a><a> --><w:y/>") + "<w:p/>";
+        assert!(read(&package(&fine), "t").is_ok());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_built_on_is_not_replaced_by_a_plain_copy() {
+        assert!(write(&Doc::default(), Some(b"not a Word file")).is_err());
+    }
 
     fn run(text: &str) -> Run {
         Run {

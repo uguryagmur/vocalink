@@ -186,8 +186,9 @@ pub struct Reply {
 }
 
 impl Reply {
-    /// What the service says went wrong, in the places services put it.
-    pub fn error_message(&self) -> String {
+    /// What the service says went wrong, in the places services put it, without
+    /// `secret`: masked before the text is cut, or part of it could stay.
+    pub fn error_message(&self, secret: &str) -> String {
         let Ok(body) = serde_json::from_slice::<Value>(&self.body) else {
             return String::new();
         };
@@ -203,7 +204,11 @@ impl Reply {
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(" ");
-        format!("{text} {code}").trim().chars().take(300).collect()
+        let mut said = format!("{text} {code}");
+        if !secret.is_empty() {
+            said = said.replace(secret, "…");
+        }
+        said.trim().chars().take(300).collect()
     }
 }
 

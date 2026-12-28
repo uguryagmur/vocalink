@@ -8,7 +8,7 @@ use crate::{
         stt, tts,
     },
 };
-use anyhow::ensure;
+use anyhow::{anyhow, ensure};
 use axum::{
     body::Bytes,
     extract::{Query, State},
@@ -60,7 +60,7 @@ async fn transcribe(
     let wav = app.store.save_audio(&q.doc, &body)?;
     let language = languages::get(&q.lang);
     if language.code != q.lang {
-        return Err(anyhow::anyhow!("this language is not known").into());
+        return Err(anyhow!("this language is not known").into());
     }
     let lang = language.code.to_string();
     let names: Vec<String> = q
@@ -83,8 +83,23 @@ async fn transcribe(
         "apple" => {
             if app.stt.has_speech(wav.clone()).await? {
                 let lang = lang.clone();
-                tokio::task::spawn_blocking(move || stt::apple_transcribe(&wav, &lang, &names))
-                    .await??
+                // Apple's language data is downloaded only with leave, as
+                // everything from the internet is.
+                let leave = app.net.permit("Apple", q.once == "1");
+                let download = leave.is_ok();
+                let heard = tokio::task::spawn_blocking(move || {
+                    stt::apple_transcribe(&wav, &lang, &names, download)
+                })
+                .await??;
+                match heard {
+                    Some(text) => text,
+                    None => {
+                        let why = leave
+                            .err()
+                            .unwrap_or_else(|| anyhow!("Apple's language data is missing"));
+                        return Err(why.into());
+                    }
+                }
             } else {
                 String::new()
             }

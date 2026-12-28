@@ -82,7 +82,8 @@ fn save(format: &str, name: &str, doc: &Doc, original: Option<&[u8]>) -> Result<
     // Building on the old file keeps what the editor does not show.
     let base = original
         .filter(|bytes| !bytes.is_empty())
-        .and_then(|bytes| convert(bytes, format, "docx").ok());
+        .map(|bytes| convert(bytes, format, "docx"))
+        .transpose()?;
     let (word, mut notes) = docx::write(&markdown::as_rich(doc), base.as_deref())?;
     notes.push(format!(
         "saved as {name}: some layout, footnotes or pictures may be lost"

@@ -97,6 +97,11 @@ impl Server {
 
     /// With these environment variables.
     pub fn start_with(variables: &[(&str, &str)]) -> Server {
+        Server::start_program(Path::new(BIN), variables)
+    }
+
+    /// A copy of the program, with other programs next to it.
+    pub fn start_program(program: &Path, variables: &[(&str, &str)]) -> Server {
         let dir = Temp::new();
         std::fs::create_dir_all(dir.0.join("models")).unwrap();
         for _ in 0..5 {
@@ -105,7 +110,7 @@ impl Server {
                 .local_addr()
                 .unwrap()
                 .port();
-            let mut child = Command::new(BIN)
+            let mut child = Command::new(program)
                 .args(["--browser", "--no-open", "--port", &port.to_string()])
                 .arg("--data")
                 .arg(dir.0.join("data"))
@@ -149,7 +154,7 @@ impl Server {
     pub fn request(&self, method: &str, path: &str, body: &[u8]) -> Response {
         let host = format!("Host: localhost:{}", self.port);
         let mut headers = vec![host.as_str(), "x-vocalink: 1", &self.cookie];
-        if body.first() == Some(&b'{') {
+        if matches!(body.first(), Some(b'{' | b'[')) {
             headers.push("Content-Type: application/json");
         }
         send(self.port, method, path, &headers, body)

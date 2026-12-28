@@ -20,7 +20,11 @@ use axum::{
     Json, Router,
 };
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::{
+    io::Read as _,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
@@ -37,10 +41,44 @@ pub struct App {
     pub exports: std::path::PathBuf,
     /// Only a page that was opened with this secret may use the API.
     pub token: String,
+    pub codes: Codes,
     pub quit: tokio::sync::Notify,
 }
 
 type Shared = State<Arc<App>>;
+
+/// How long a code that opens the page is good for.
+const CODE_LIVES: Duration = Duration::from_secs(120);
+
+/// 128 random bits as text.
+pub fn secret() -> std::io::Result<String> {
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// One-time codes that open the page. The address a browser is started with
+/// can be read by other accounts on the computer (the list of processes), so
+/// the lasting secret is never in it.
+#[derive(Default)]
+pub struct Codes(Mutex<Vec<(String, Instant)>>);
+
+impl Codes {
+    pub fn issue(&self) -> std::io::Result<String> {
+        let code = secret()?;
+        let mut codes = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        codes.push((code.clone(), Instant::now()));
+        Ok(code)
+    }
+
+    /// Whether `code` is good at `now`; it is not again.
+    fn take(&self, code: &str, now: Instant) -> bool {
+        let mut codes = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        codes.retain(|(_, made)| now.duration_since(*made) < CODE_LIVES);
+        let found = codes.iter().position(|(c, _)| c == code);
+        found.map(|i| codes.remove(i)).is_some()
+    }
+}
 
 struct Error(anyhow::Error);
 impl<E: Into<anyhow::Error>> From<E> for Error {
@@ -85,7 +123,8 @@ async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
     let cookie = format!("vocalink-{}={}", app.port, app.token);
     let uri = request.uri();
     let path = uri.path();
-    if uri.query() == Some(format!("k={}", app.token).as_str()) {
+    let key = uri.query().and_then(|q| q.strip_prefix("k="));
+    if key.is_some_and(|k| k == app.token || app.codes.take(k, Instant::now())) {
         grant = Some(format!("{cookie}; HttpOnly; SameSite=Strict; Path=/"));
     } else if path.starts_with("/api/")
         && path != "/api/ping"
@@ -133,6 +172,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/ping", get(|| async { "vocalink" }))
         .route("/api/quit", post(quit))
+        .route("/api/code", post(code))
         .merge(assistant::routes())
         .merge(docs::routes())
         .merge(files::routes())
@@ -145,6 +185,11 @@ pub fn router(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
+/// For a second start, which shows the secret and opens a browser here.
+async fn code(State(app): Shared) -> Reply<Json<Value>> {
+    Ok(Json(json!({ "code": app.codes.issue()? })))
+}
+
 async fn quit(State(app): Shared) -> Json<Value> {
     app.quit.notify_one();
     Json(json!({}))
@@ -153,7 +198,7 @@ async fn quit(State(app): Shared) -> Json<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read as _, Write as _};
+    use std::io::Write as _;
 
     fn status(port: u16, line: &str, headers: &str) -> String {
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -165,6 +210,18 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out.split(' ').nth(1).unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn a_code_opens_the_page_once_and_not_for_long() {
+        let codes = Codes::default();
+        let (now, later) = (Instant::now(), Instant::now() + CODE_LIVES);
+        let code = codes.issue().unwrap();
+        assert!(!codes.take("guess", now));
+        assert!(codes.take(&code, now));
+        assert!(!codes.take(&code, now));
+        let code = codes.issue().unwrap();
+        assert!(!codes.take(&code, later + Duration::from_secs(1)));
     }
 
     #[test]
@@ -186,6 +243,7 @@ mod tests {
             port,
             exports: dir.clone(),
             token: "secret".into(),
+            codes: Default::default(),
             quit: Default::default(),
         });
         runtime.spawn(async move { axum::serve(listener, router(app)).await });

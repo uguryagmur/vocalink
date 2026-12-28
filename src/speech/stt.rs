@@ -107,11 +107,8 @@ pub fn decode_wav(bytes: &[u8]) -> Result<Vec<f32>> {
     Ok(samples)
 }
 
-/// The Swift helper sits next to our executable.
+/// The Swift helper sits next to our executable; only the Mac app has one.
 pub fn apple_helper() -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
     let path = std::env::current_exe()
         .ok()?
         .with_file_name("apple-dictation");
@@ -128,10 +125,21 @@ pub fn apple_status() -> Result<(), &'static str> {
     }
 }
 
-pub fn apple_transcribe(wav: &Path, lang: &str, names: &[String]) -> Result<String> {
+/// The helper's exit code when Apple's language data is not there and it was
+/// not told to download it.
+const DATA_MISSING: i32 = 3;
+
+/// `None` when the data is missing and `download` does not allow fetching it.
+pub fn apple_transcribe(
+    wav: &Path,
+    lang: &str,
+    names: &[String],
+    download: bool,
+) -> Result<Option<String>> {
     let helper = apple_helper().context("Apple dictation is not available here")?;
     let locale = languages::get(lang).locale;
     let mut child = offline_command(helper)
+        .args(download.then_some("--download"))
         .arg(wav)
         .arg(locale)
         .args(names)
@@ -150,11 +158,16 @@ pub fn apple_transcribe(wav: &Path, lang: &str, names: &[String]) -> Result<Stri
         std::thread::sleep(Duration::from_millis(50));
     }
     let out = child.wait_with_output()?;
+    if out.status.code() == Some(DATA_MISSING) {
+        return Ok(None);
+    }
     if !out.status.success() {
         bail!(
             "Apple dictation: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(Some(
+        String::from_utf8_lossy(&out.stdout).trim().to_string(),
+    ))
 }

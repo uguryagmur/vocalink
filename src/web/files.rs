@@ -23,6 +23,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/files/open", post(open))
         .route("/api/files/upload", post(upload))
         .route("/api/files/pending", get(pending))
+        .route("/api/files/hand", post(hand))
         .route("/api/docs/{id}/reload", post(reload))
         .route("/api/docs/{id}/save", post(save))
         .route("/api/docs/{id}/save-as", post(save_as))
@@ -111,8 +112,19 @@ async fn upload(State(app): Shared, Query(q): Query<Upload>, body: Bytes) -> Rep
     Ok(Json(json!({ "docs": [doc], "notes": notes })))
 }
 
-async fn pending(State(app): Shared) -> Reply<Json<Value>> {
-    Ok(Json(json!({ "docs": app.store.take_pending()? })))
+async fn pending(State(app): Shared) -> Json<Value> {
+    Json(json!(app.store.take_pending()))
+}
+
+/// A second start of the program hands over the files it was given, so that
+/// only this one writes the library.
+async fn hand(State(app): Shared, Json(paths): Json<Vec<PathBuf>>) -> Reply<Json<Value>> {
+    blocking(app, move |app| {
+        app.store.open_pending(&paths);
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize, Default)]
