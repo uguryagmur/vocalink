@@ -6,11 +6,17 @@ import { hostOf, throughNetwork } from "./network.js";
 import { encodeWav, RATE } from "./wav.js";
 
 const SILENCE_MS = 900, MAX_MS = 25000, MIN_VOICE_MS = 120;
+// How long a passage waits to hear whether the one before opened a quotation.
+const QUOTE_MS = 3000;
 
 export function createDictation(app) {
   let recording = null, starting = null, queue = Promise.resolve(), tickets = 0;
   // ticket -> document of each passage not yet written; the documents of those lost.
   const waiting = new Map(), lost = [];
+  // ticket -> what was heard, of those written down but not yet in their document;
+  // and the writing down of the passage cut last.
+  const unwritten = new Map();
+  let heard = Promise.resolve();
   // What the user would not send, to be tried again.
   const unsent = [];
   // Raised by stop(), so that a microphone still being opened is let go.
@@ -169,8 +175,8 @@ export function createDictation(app) {
     const { docId, lang, engine: used, names, commands, smart } = passage;
     const params = {
       doc: docId, lang, engine: used, model: await passage.model, names, commands, smart,
-      // Asked only now: the passage before this one may have opened a quotation.
-      quote: docId === app.docs.current?.id && app.editor.quoteOpen() ? 1 : 0,
+      // Asked only now: a passage before this one may have opened a quotation.
+      quote: quoteOpen(docId, passage.ticket) ? 1 : 0,
     };
     const post = (once) => {
       // Said yes for one file: not asked again for each passage of it.
@@ -183,21 +189,43 @@ export function createDictation(app) {
     return throughNetwork(app, "speech", (host) => `Your recording and your list of names are sent to ${host}, which writes it down.`, post);
   }
 
+  // Whether a quotation is open where passage `ticket` will go: on the page, or
+  // by words that are still on their way there.
+  function quoteOpen(docId, ticket) {
+    let open = docId === app.docs.current?.id && app.editor.quoteOpen();
+    for (const [before, { doc, text }] of unwritten) {
+      if (before < ticket && doc === docId && /[“”]/.test(text)) open = text.lastIndexOf("“") > text.lastIndexOf("”");
+    }
+    return open;
+  }
+
   function missed(passage) {
     lost.push(passage.docId);
     // "Scratch that" must not reach past a passage that is missing.
     app.editor.forgetDictated();
   }
 
-  // Passages are written one at a time, so the text stays in spoken order.
+  // Each passage is sent to be written down, and by that stored, as soon as it is
+  // cut: the assistant may take minutes over the one before. Only what is done
+  // with the words waits its turn, so the text stays in spoken order.
   function send(wav, passage) {
     const ticket = ++tickets;
     waiting.set(ticket, passage.docId);
+    passage.ticket = ticket;
+    // Not for long: what is not stored yet is lost with the page. A service on
+    // the internet may first ask the user, so there they go one at a time.
+    const turn = passage.engine === "local" ? Promise.race([heard, new Promise((go) => setTimeout(go, QUOTE_MS))]) : heard;
+    const written = turn.then(async () => {
+      const audio = await wav;
+      const reply = await transcribe(audio, passage);
+      if (reply) unwritten.set(ticket, { doc: passage.docId, text: reply.text });
+      return { audio, reply };
+    });
+    heard = written.catch(() => {}); // said when its turn comes
     queue = queue.then(async () => {
       try {
         emit();
-        const audio = await wav;
-        const reply = await transcribe(audio, passage);
+        const { audio, reply } = await written;
         if (!reply) {
           missed(passage);
           const host = passage.engine === "apple" ? "Apple" : hostOf(app, "speech");
@@ -216,6 +244,7 @@ export function createDictation(app) {
         say(`Could not write one passage (${e.message}). ` + (e.status ? "Its recording is kept in the audio folder." : "Please say it again."));
       } finally {
         waiting.delete(ticket);
+        unwritten.delete(ticket);
         emit();
       }
     });
@@ -237,6 +266,12 @@ export function createDictation(app) {
     // Words of this document (of any without one) are still on their way.
     // `except`: the passage that is asking.
     pending,
+    // Runs `job` after the passages spoken so far, before any spoken later.
+    inTurn(job) {
+      const done = queue.then(job);
+      queue = done.catch(() => {}); // the caller's to say
+      return done;
+    },
     // Resolves when they are done: false when one could not be written meanwhile.
     async finished(id) {
       const from = lost.length;

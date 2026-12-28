@@ -32,6 +32,17 @@ fn a_small_computer_is_offered_small_models() {
 }
 
 #[test]
+fn an_assistant_says_how_often_it_was_right() {
+    let server = Server::start_with(&[("VOCALINK_MEMORY_GB", "16")]);
+    let engines = server.get("/api/engines?lang=en").json();
+    let assistants = engines["assistant"].as_array().unwrap();
+    let of = |id| assistants.iter().find(|m| m["id"] == id).unwrap();
+    assert_eq!(of("gemma-4-e4b")["right"], 89);
+    assert_eq!(of("gemma-4-e4b")["retired"], false);
+    assert_eq!(of("gemma-4-e2b")["right"], 79);
+}
+
+#[test]
 fn the_language_decides_which_speech_models_are_offered() {
     let server = Server::start_with(&[("VOCALINK_MEMORY_GB", "16")]);
     let turkish = server.get("/api/engines?lang=tr").json();

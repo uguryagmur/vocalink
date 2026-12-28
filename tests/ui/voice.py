@@ -520,6 +520,9 @@ def test_parts_alignment(open_page):
              "yes comma she did period delete the last comma", "Yes, she did. Delete the last,", ["Yes, she did.", [LAST]])):
         got = steps(parts, raw, text)
         equal(name, [s.get("text", s.get("calls")) for s in got], want)
+    got = p.js("async ([a, b]) => (await import('/js/voice/parts.js')).steps(a, b, b, 'ja')",
+               [[heard("最後の文を消して。", LAST), said("「行こう」")], "最後の文を消して。「行こう」"])
+    equal("a Japanese opening quote goes with what follows", [s.get("text", s.get("calls")) for s in got], [[LAST], "「行こう」"])
     equal("parts that are not what was sent are refused", steps([said("other words")], "he left", "He left."), None)
     equal("so are words that cannot be matched", steps([delete, said("x")], "delete the last sentence x", "Something else."), None)
     p.close()
@@ -885,6 +888,97 @@ def test_offers_that_must_not_lose(open_page):
     p.close()
 
 
+def test_cards_wait_their_turn(open_page):
+    p = open_page()
+    p.open("One.")
+    p.fake.hold.add("assistant")
+    p.js("() => { window.job = app.assistant.handle({docId: editor.current, lang: 'en', text: 'Delete it.', raw: 'Delete it.'}); return 0 }")
+    p.wait(lambda: p.fake.held)
+    p.js("editor.replaceText({find: 'One', with: 'Uno'})")
+    p.fake.hold.clear()
+    p.fake.held.pop().fulfill(json=answer(heard("Delete it.", LAST)))
+    p.js("job")
+    # A passage is on its way when the button is pressed: it is written first.
+    p.fake.hold.add("transcribe")
+    speak_until(p, 1)
+    p.js("app.dictation.stop()")
+    p.js("() => { window.pressed = log.messages.at(-1).actions.find(a => a.label === 'Do it now').run(); return 0 }")
+    p.wait_for_timeout(300)
+    equal("the button waits for the words on their way", p.texts(), ["Uno."])
+    p.fake.hold.clear()
+    p.fake.answer(p.fake.held.pop(0), "Newer words.")
+    p.js("pressed")
+    equal("and Do it now leaves a page that changed since its card", p.texts(), ["Uno. Newer words."])
+    check("saying why", "changed since" in p.messages()[-1], p.messages())
+    p.close()
+
+
+def test_a_noise_keeps_the_offer(open_page):
+    p = open_page()
+    p.open("One. Two.")
+    p.hear("Remove that previous sentence.", answer(doubt("Remove that previous sentence.", LAST)))
+    p.hear("")
+    p.hear(".")
+    p.hear("Yes, do it.")
+    equal("a cough does not take the offer away", p.texts()[0].startswith("One. Two. Remove"), False)
+    p.close()
+
+
+def test_every_doubt_is_offered(open_page):
+    p = open_page()
+    first = call("delete", target=target("word", containing="Two"))
+    p.open("One.")
+    p.hear("Cut Two. Cut it.", answer(doubt("Cut Two.", first), doubt("Cut it.", LAST)))
+    offers = lambda: p.js("log.messages.filter(m => !m.closed && m.actions.some(a => a.label.startsWith('Do it'))).map(m => m.text)")
+    equal("the first of two doubts is offered first", offers(), ["“Cut Two.” was written."])
+    p.press(p.js("log.messages.at(-1).actions[0].label"))
+    equal("and the second after it", offers(), ["“Cut it.” was written."])
+    p.close()
+
+
+def test_offer_after_a_new_document(open_page):
+    p = open_page()
+    add = call("insert_text", text="Done.")
+    both = answer(heard("Start a new one.", call("new_document")), doubt("Add the word.", add))
+    for how in ("button", "voice"):
+        p.open("One.")
+        p.hear("Start a new one. Add the word.", both)
+        new = p.js("editor.current")
+        if how == "button":
+            p.press(p.js("log.messages.findLast(m => m.actions[0]?.label.startsWith('Do it')).actions[0].label"))
+        else:
+            p.hear("Yes, do it.")
+        equal(f"after “new document”, by {how}, it is done there", [p.js("editor.current") == new, p.texts()], [True, ["Done."]])
+    p.close()
+
+
+def test_passages_are_sent_as_cut(open_page):
+    p = open_page()
+    p.open()
+    p.fake.hold.add("assistant")
+    p.fake.replies = ["Delete the “last", "Second passage."]
+    p.js("app.dictation.start()")
+    # Stored by the server while the model still thinks about the first.
+    p.wait(lambda: p.fake.held and len(p.fake.queries) >= 2, timeout=30)
+    equal("an open quotation of the passage before is known", [q["quote"] for q in p.fake.queries[:2]], ["0", "1"])
+    equal("nothing is written out of turn", p.texts(), [""])
+    p.js("app.dictation.stop()")
+    p.fake.hold.clear()
+    p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
+    check("all written", p.js("app.dictation.finished()"))
+    check("in the order spoken", p.texts()[0].startswith("Delete the “last Second passage."), p.texts())
+    p.close()
+
+
+def test_japanese_has_no_spaces(open_page):
+    p = open_page()
+    p.open(lang="en")
+    for words in ("彼は帰った。", "雨が降った。", "「行こう」", "と言った、", "それから。"):
+        p.js("(w) => editor.insertDictated(w)", words)
+    equal("no space after full-width punctuation", p.texts(), ["彼は帰った。雨が降った。「行こう」と言った、それから。"])
+    p.close()
+
+
 # ------------------------------------------------------------------ the user's own commands
 
 def test_own_commands(open_page):
@@ -976,7 +1070,7 @@ def test_order_and_switching(open_page):
     p.js("app.dictation.start()")
     p.wait(lambda: p.fake.held, timeout=30)
     p.wait_for_timeout(4000)  # more passages are spoken while the model thinks
-    equal("later passages wait while the model thinks", [len(p.fake.queries), p.texts()], [1, [""]])
+    equal("later passages are not written while the model thinks", [len(p.fake.queries) > 1, p.texts()], [True, [""]])
     p.js("app.dictation.stop()")
     p.fake.hold.clear()
     p.fake.held.pop().fulfill(json={"calls": [], "warning": None})

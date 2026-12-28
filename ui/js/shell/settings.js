@@ -72,16 +72,20 @@ export function createSettings(app) {
     return (ready.find((m) => m.id === wanted) || ready.find((m) => m.id === recommended) || ready[0])?.id || "";
   };
 
-  // Said once for each model: a better one than the assistant in use is
-  // recommended for this computer now.
+  // Said once for each model: the assistant recommended for this computer now
+  // measured better than the one in use.
   function suggest() {
     const { engines } = app;
     if (!engines?.recommended.assistant || !engines.helper.available || !app.settings?.setup_done) return;
     const best = engines.recommended.assistant;
     const used = chosen("assistant", engines.assistant, best);
-    // The program lists the best first. "off" and "cloud" are not in the list.
-    const rank = (id) => engines.assistant.findIndex((m) => m.id === id);
-    if (rank(used) <= rank(best) || app.prefs.get("suggested") === best) return;
+    // "off" and "cloud" are not in the list.
+    const [mine, other] = [used, best].map((id) => engines.assistant.find((m) => m.id === id));
+    if (!mine || mine === other || app.prefs.get("suggested") === best) return;
+    // Never on a guess: both measured, and clearly apart. A model that is no
+    // longer offered and was never measured (Qwen 3.5 2B) is far behind.
+    const better = mine.right == null ? mine.retired : other?.right - mine.right >= 3;
+    if (!better) return;
     app.prefs.set("suggested", best);
     app.message("A better assistant is available for your computer.", {
       kind: "info", sticky: true, actions: [{ label: "Show it", run: () => show("models") }],

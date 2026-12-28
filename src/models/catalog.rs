@@ -46,6 +46,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // The light one for Japanese, Korean, Vietnamese and Greek.
     ModelSpec {
@@ -81,6 +82,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // The best for Russian and Romanian.
     ModelSpec {
@@ -114,6 +116,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // The best for Ukrainian, and the small one that can be told names.
     ModelSpec {
@@ -147,6 +150,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // The only one good enough for Czech.
     ModelSpec {
@@ -183,6 +187,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // The light one for Turkish, the Nordic languages and many more.
     ModelSpec {
@@ -225,6 +230,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // The best for Turkish, Norwegian, Swedish and Finnish. Kept at Q5_K_M, the
     // file people already have: Q8_0, which the rates are from, is only 0.02
@@ -270,6 +276,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // The best for Hindi, Chinese and Indonesian.
     ModelSpec {
@@ -308,6 +315,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // Retired: others are more accurate at the same size. Its languages stay
     // what they were, so that it goes on working for who has it.
@@ -331,6 +339,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: true,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     ModelSpec {
         id: "whisper-small",
@@ -352,6 +361,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: true,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
     // Assistants. The first one that fits is recommended, so a bigger one stands
     // first only when it was better at telling an instruction from the story
@@ -379,6 +389,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 16,
+        right: Some(89),
     },
     // Slower than E4B and not better at telling them apart.
     ModelSpec {
@@ -401,6 +412,8 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: true,
         from_gb: 32,
+        // The held-out run is still going.
+        right: None,
     },
     // Memory: file + KV cache + 1 GB. The second file is a table read from disk
     // as needed, not held in memory.
@@ -431,6 +444,8 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: true,
         from_gb: 48,
+        // The held-out run is still going.
+        right: None,
     },
     // The most careful one, but slow without a graphics chip.
     ModelSpec {
@@ -453,6 +468,8 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 24,
+        // The held-out run is still going.
+        right: None,
     },
     // Retired: slower than Gemma 4 E4B and not better. Who has it keeps it.
     ModelSpec {
@@ -475,6 +492,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: true,
         needs_gpu: false,
         from_gb: 16,
+        right: Some(88),
     },
     // The recommendation for 8 GB.
     ModelSpec {
@@ -497,6 +515,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        right: Some(79),
     },
     // Retired: finds far fewer instructions than Gemma 4 E2B.
     ModelSpec {
@@ -519,5 +538,6 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: true,
         needs_gpu: false,
         from_gb: 0,
+        right: None,
     },
 ];

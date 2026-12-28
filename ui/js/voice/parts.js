@@ -6,7 +6,7 @@
 import { common } from "../core/diff.js";
 
 const WORD = /[\p{L}\p{N}]+/gu;
-const OPENERS = "“‘«(\\[{";
+const OPENERS = "“‘«(\\[{「『（【《〈";
 const bare = (s) => s.replace(/\s/g, "");
 
 // Whether the parts are what was sent, in order and without gaps.
