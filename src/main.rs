@@ -382,11 +382,9 @@ fn list_models() -> Result<()> {
 fn offline(models: &Path) -> Result<()> {
     // On Windows the helper may read only what it is shown; the folder may be
     // the usual one, which the command line does not name.
+    // Nor may it write, so what it would put there is put there first.
     #[cfg(windows)]
-    if let Err(e) = std::fs::create_dir_all(models)
-        .map_err(anyhow::Error::from)
-        .and_then(|()| sandbox::allow_read(models))
-    {
+    if let Err(e) = stt::place_detector(models).and_then(|_| sandbox::allow_read(models)) {
         eprintln!("{e:#}");
     }
     #[cfg(not(windows))]

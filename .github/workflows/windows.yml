@@ -43,6 +43,8 @@ jobs:
         run: cargo test --release --workspace --no-fail-fast -- --nocapture
 
       - name: Clippy
+        # Also when a test failed: one run, all there is to know.
+        if: ${{ !cancelled() }}
         env:
           TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
         run: |
