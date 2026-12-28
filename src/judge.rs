@@ -132,6 +132,8 @@ mod tests {
         for (name, body) in [
             ("refuses", r#"echo '{"error":"no network cut"}'; exit 1"#),
             ("dies", r#"echo '{"ready":true}'"#),
+            // As macOS 27 did to helpers it did not like.
+            ("vanishes", "kill -9 $$"),
             ("hangs", r#"echo '{"ready":true}'; exec sleep 20"#),
             (
                 "confused",
@@ -139,7 +141,10 @@ mod tests {
             ),
         ] {
             let (judge, script) = fake(name, body);
-            assert!(judge.ask(&script, &DOUBT).is_err(), "{name}");
+            let error = judge.ask(&script, &DOUBT).unwrap_err();
+            if name == "vanishes" {
+                assert!(format!("{error:#}").contains("signal: 9"), "{error:#}");
+            }
             assert!(judge.loaded.lock().unwrap().is_none(), "{name}");
             remove(&script);
         }

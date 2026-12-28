@@ -21,14 +21,17 @@ use std::{
 /// For a helper that is given the manuscript or her voice but cannot cut itself
 /// off: on a Mac it is started inside a sandbox without network.
 pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
-    if cfg!(target_os = "macos") {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
         let mut cmd = Command::new("/usr/bin/sandbox-exec");
-        cmd.args(["-p", "(version 1)(allow default)(deny network*)"])
+        cmd.arg("-p")
+            .arg(OsStr::from_bytes(crate::sandbox::NO_NETWORK.to_bytes()))
             .arg(program);
         cmd
-    } else {
-        Command::new(program)
     }
+    #[cfg(not(target_os = "macos"))]
+    Command::new(program)
 }
 
 /// A running child that is asked one thing at a time. Dropping it kills it.
@@ -61,11 +64,25 @@ impl Helper {
             stdin,
             lines,
         };
-        let hello = helper.receive(timeout)?;
+        let hello = helper.receive(timeout).map_err(|e| helper.explain(e))?;
         if hello["ready"] != true {
             bail!("{}", hello["error"].as_str().unwrap_or("it did not start"));
         }
         Ok(helper)
+    }
+
+    /// Adds how the program ended, such as "signal: 9", when it is gone: that
+    /// is what tells a crash from a refusal by the operating system.
+    fn explain(&mut self, error: anyhow::Error) -> anyhow::Error {
+        // Its output closes a moment before the system reports its end.
+        for _ in 0..20 {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return anyhow!("{error} ({status})"),
+                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
+        error
     }
 
     pub fn alive(&mut self) -> bool {

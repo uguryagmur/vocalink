@@ -1,6 +1,9 @@
 //! Cuts a process off from the network. The AI workers call this before they
 //! load a model, so nothing they hold can be sent anywhere. The operating system
 //! enforces it: a library that tried to connect would simply be refused.
+//!
+//! On a Mac the rule is given as profile text. Apple's named profiles
+//! ("no-network") are gone: macOS 27 kills the process that asks for one.
 
 use anyhow::{bail, Result};
 use std::{
@@ -8,6 +11,10 @@ use std::{
     net::{SocketAddr, TcpStream, UdpSocket},
     time::Duration,
 };
+
+/// The macOS sandbox rule for a process without network, as profile text.
+#[cfg(target_os = "macos")]
+pub const NO_NETWORK: &std::ffi::CStr = c"(version 1)(allow default)(deny network*)";
 
 /// Forbids every new internet socket, for all threads of this process.
 #[cfg(target_os = "linux")]
@@ -45,8 +52,8 @@ pub fn cut_network() -> Result<()> {
         fn sandbox_init(profile: *const c_char, flags: u64, error: *mut *mut c_char) -> c_int;
     }
     let mut error = std::ptr::null_mut();
-    // Apple's named profile "no-network" (flag 1: the profile is a name).
-    if unsafe { sandbox_init(c"no-network".as_ptr(), 1, &mut error) } != 0 {
+    // Flag 0: the string is the profile itself, not the name of one.
+    if unsafe { sandbox_init(NO_NETWORK.as_ptr(), 0, &mut error) } != 0 {
         let why = if error.is_null() {
             String::new()
         } else {

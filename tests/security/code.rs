@@ -75,6 +75,34 @@ fn the_only_outside_address_is_the_model_download() {
     );
 }
 
+/// macOS 27 kills a process that asks for one of Apple's named profiles, which
+/// stopped every dictation. The rule has to be given as profile text.
+#[test]
+fn no_named_sandbox_profile_is_used() {
+    let mut files = sources("src", ".rs");
+    files.extend(sources("llm/src", ".rs"));
+    files.extend(sources("mac", ".sh"));
+    for (name, text) in &files {
+        // Comments may name them to explain why not.
+        let code: String = text
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect();
+        for profile in [
+            "\"no-network\"",
+            "\"no-internet\"",
+            "\"no-write\"",
+            "\"no-write-except-temporary\"",
+            "\"pure-computation\"",
+            "sandbox-exec -n",
+        ] {
+            assert!(!code.contains(profile), "{name} uses {profile}");
+        }
+    }
+    let sandbox = &files.iter().find(|(n, _)| n == "src/sandbox.rs").unwrap().1;
+    assert!(sandbox.contains("sandbox_init(NO_NETWORK.as_ptr(), 0,"));
+}
+
 #[test]
 fn nothing_else_uses_the_network() {
     let mut files = sources("src", ".rs");
