@@ -48,31 +48,28 @@ def speech_like(rate=48000):
 # ------------------------------------------------------------------ server
 
 def free_port():
-    for port in range(8811, 8820):
-        with socket.socket() as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                s.bind(("127.0.0.1", port))
-                return port
-            except OSError:
-                pass
-    raise SystemExit("FAIL no free port in 8811-8819")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
-def start_server(tmp, port):
-    log = open(tmp / "server.log", "w")
-    server = subprocess.Popen(
-        [BINARY, "--port", str(port), "--data", tmp / "data", "--models", tmp / "models", "--no-open"],
-        stdout=log, stderr=subprocess.STDOUT)
-    for _ in range(150):
-        if server.poll() is not None:
-            break
-        try:
-            urllib.request.urlopen(f"http://localhost:{port}/api/ping", timeout=1)
-            return server
-        except OSError:
-            time.sleep(0.2)
-    server.kill()
+def start_server(tmp):
+    for _ in range(5):
+        # Another program may take the port in between: then it says so and ends.
+        port = free_port()
+        with open(tmp / "server.log", "w") as log:
+            server = subprocess.Popen(
+                [BINARY, "--port", str(port), "--data", tmp / "data", "--models", tmp / "models", "--no-open"],
+                stdout=log, stderr=subprocess.STDOUT)
+        for _ in range(150):
+            # Only our own server counts: its first line says it has the port.
+            if (tmp / "server.log").read_text().startswith("VocalInk: http"):
+                return server, port
+            if server.poll() is not None:
+                break
+            time.sleep(0.1)
+        server.kill()
+        server.wait()
     raise SystemExit("FAIL server did not start:\n" + (tmp / "server.log").read_text())
 
 
@@ -912,10 +909,15 @@ def test_turkish_keyboard(open_page):
 def main():
     if not BINARY.exists():
         raise SystemExit(f"FAIL build first: {BINARY} is missing")
-    tests = [f for n, f in globals().items() if n.startswith("test_") and (not sys.argv[1:] or n[5:] in sys.argv[1:])]
+    names = [a for a in sys.argv[1:] if "/" not in a]
+    tests = [f for n, f in globals().items() if n.startswith("test_") and (not names or n[5:] in names)]
+    # "2/3": the second of three equal parts, so that parts can run side by side.
+    for part in [a for a in sys.argv[1:] if "/" in a]:
+        i, n = map(int, part.split("/"))
+        tests = tests[i - 1::n]
     tmp = Path(tempfile.mkdtemp(prefix="vocalink-ui-"))
-    port = free_port()
-    server = start_server(tmp, port)
+    server, port = start_server(tmp)
+    key = (tmp / "data" / "session").read_text()
     try:
         (tmp / "mic.wav").write_bytes(speech_like())
         with sync_playwright() as pw:
@@ -927,7 +929,7 @@ def main():
                 opened = []
 
                 def open_page(**options):
-                    opened.append(Page(browser, f"http://localhost:{port}", **options))
+                    opened.append(Page(browser, f"http://localhost:{port}/?k={key}", **options))
                     return opened[-1]
 
                 try:

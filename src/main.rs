@@ -1,19 +1,3 @@
-mod command_models;
-mod commands;
-mod doc;
-mod docx;
-mod judge;
-mod models;
-mod sandbox;
-mod store;
-mod stt;
-mod threads;
-mod tts;
-mod web;
-#[cfg(target_os = "macos")]
-mod window;
-mod worker;
-
 use anyhow::{bail, Context, Result};
 use std::{
     io::{Read, Write},
@@ -22,11 +6,18 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use vocalink::{
+    assistant, dialogs, models, net, sandbox, settings, speech::stt, store, web, worker,
+};
 
 const USAGE: &str = "usage:
   vocalink [--port N] [--data DIR] [--models DIR] [--browser] [--no-open]
   vocalink transcribe [--models DIR] MODEL-ID LANG FILE.wav...   (prints file, ms, text)
+  vocalink models                                (every model on offer, as JSON)
   vocalink stt-worker [--models DIR] [--probe]   (used by the app itself)";
+
+/// The file with the running program's secret, in the data folder.
+const SESSION: &str = "session";
 
 struct Args {
     port: u16,
@@ -114,6 +105,7 @@ fn main() -> Result<()> {
     let a = args()?;
     match a.rest.first().map(String::as_str) {
         None => serve(a),
+        Some("models") => list_models(),
         Some("transcribe") => {
             offline()?;
             transcribe(a)
@@ -129,6 +121,26 @@ fn main() -> Result<()> {
         }
         Some(_) => bail!(USAGE),
     }
+}
+
+/// Every model as JSON, for the tests and scripts.
+fn list_models() -> Result<()> {
+    let list: Vec<_> = models::CATALOG
+        .iter()
+        .map(|m| {
+            let files: Vec<_> = m
+                .files
+                .iter()
+                .map(|f| serde_json::json!({ "path": f.path, "name": f.name(), "bytes": f.bytes, "sha256": f.sha256 }))
+                .collect();
+            serde_json::json!({
+                "id": m.id, "name": m.name, "repo": m.repo, "files": files, "memory": m.memory,
+                "purpose": if m.purpose == models::Purpose::Speech { "speech" } else { "assistant" },
+            })
+        })
+        .collect();
+    println!("{}", serde_json::to_string_pretty(&list)?);
+    Ok(())
 }
 
 /// For the processes that load a model: no network from here on, or no start.
@@ -178,24 +190,34 @@ fn serve(a: Args) -> Result<()> {
         Err(e) if already_running(a.port) => {
             println!("VocalInk is already running at {url} ({e})");
             if a.open && !own_window {
-                open_browser(&url);
+                let key = std::fs::read_to_string(a.data.join(SESSION)).unwrap_or_default();
+                open_browser(&format!("{url}/?k={key}"));
             }
             return Ok(());
         }
         Err(e) => return Err(e).context(format!("port {} is taken", a.port)),
     };
-    let token = if own_window { Some(secret()?) } else { None };
+    let token = secret()?;
+    let store = store::Store::open(&a.data)?;
+    // For a second start, which opens the browser at this running program. The
+    // folder can only be read by the user.
+    store::write_atomic(&a.data.join(SESSION), token.as_bytes())?;
+    let settings = settings::Settings::open(&a.data);
     let app = Arc::new(web::App {
-        store: store::Store::open(&a.data)?,
+        store,
+        net: net::Net::new(settings.get().network),
+        settings,
+        dialogs: Box::new(dialogs::None),
         stt: worker::Stt::start(a.models.clone()),
-        judge: judge::Judge::new(judge::program()),
+        assistant: assistant::Assistant::new(assistant::program()),
         models: models::Models::new(a.models),
         port: a.port,
         exports: a.exports,
         token: token.clone(),
         quit: Default::default(),
     });
-    println!("VocalInk: {url}   (documents in {})", a.data.display());
+    let page = format!("{url}/?k={token}");
+    println!("VocalInk: {page}   (documents in {})", a.data.display());
     let quit = app.clone();
     let router = web::router(app);
     let server = async move {
@@ -209,12 +231,11 @@ fn serve(a: Args) -> Result<()> {
             .await
     };
     #[cfg(target_os = "macos")]
-    if let Some(token) = &token {
-        let page = format!("{url}/?k={token}");
-        return window::run(runtime, server, url, page);
+    if own_window {
+        return vocalink::window::run(runtime, server, url, page);
     }
     if a.open {
-        open_browser(&url);
+        open_browser(&page);
     }
     runtime.block_on(server)?;
     Ok(())

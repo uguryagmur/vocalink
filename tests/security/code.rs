@@ -1,6 +1,7 @@
 //! Reads the source: the only address outside this computer is the model
 //! download, and only her pressing Download starts it.
 
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 
 fn root() -> &'static Path {
@@ -29,6 +30,44 @@ fn sources(dir: &str, extension: &str) -> Vec<(String, String)> {
     found
 }
 
+/// The page's own code. The editor library in `ui/vendor` has a test of its own.
+fn page(extension: &str) -> Vec<(String, String)> {
+    let mut files = sources("ui", extension);
+    files.retain(|(name, _)| !name.starts_with("ui/vendor/"));
+    files
+}
+
+/// The library is third-party code: it must not be able to reach out, and not
+/// change without anybody noticing.
+#[test]
+fn the_editor_library_is_the_reviewed_one() {
+    let path = root().join("ui/vendor/prosemirror.js");
+    let text = std::fs::read_to_string(path).unwrap();
+    for word in [
+        "fetch(",
+        "XMLHttpRequest",
+        "WebSocket",
+        "EventSource",
+        "sendBeacon",
+        "RTCPeerConnection",
+        "import(",
+        "eval(",
+        "new Function",
+        "window.open",
+    ] {
+        assert!(!text.contains(word), "the library contains {word}");
+    }
+    let sum: String = Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    // Made by tools/vendor-prosemirror.sh; look at the difference before changing.
+    assert_eq!(
+        sum,
+        "26d38e091483032fcdf2d6f60fa3566f3e5cb51f521d9aa6d84ebede547ca602"
+    );
+}
+
 /// Without the unit tests at the end of a file.
 fn shipped(text: &str) -> &str {
     let end = ["#[cfg(test)]", "#[cfg(all(test"]
@@ -42,9 +81,9 @@ fn shipped(text: &str) -> &str {
 fn the_only_outside_address_is_the_model_download() {
     let mut files = sources("src", ".rs");
     files.extend(sources("llm/src", ".rs"));
-    files.extend(sources("ui", ".js"));
-    files.extend(sources("ui", ".html"));
-    files.extend(sources("ui", ".css"));
+    files.extend(page(".js"));
+    files.extend(page(".html"));
+    files.extend(page(".css"));
     files.extend(sources("mac", ".swift"));
     files.extend(sources("mac", ".sh"));
     let mut downloads = Vec::new();
@@ -71,7 +110,7 @@ fn the_only_outside_address_is_the_model_download() {
     }
     assert_eq!(
         downloads,
-        ["src/models.rs: https://huggingface.co/{}/resolve/main/{}"]
+        ["src/models/download.rs: https://{HOST}/{}/resolve/main/{}"]
     );
 }
 
@@ -123,7 +162,8 @@ fn nothing_else_uses_the_network() {
             "\"wget\"",
         ] {
             let allowed: &[&str] = match word {
-                "ureq" => &["src/models.rs"],
+                // The one door: every connection needs a permit.
+                "ureq" => &["src/net.rs"],
                 "TcpStream" => &["src/main.rs", "src/sandbox.rs"],
                 "UdpSocket" => &["src/sandbox.rs"],
                 "TcpListener" => &["src/main.rs"],
@@ -160,6 +200,7 @@ fn no_unreviewed_dependency() {
         "roxmltree",
         "similar",
         "ureq",
+        "sha2",
         "transcribe-cpp",
         "wry",
         "tao",
@@ -197,26 +238,25 @@ fn only_the_download_route_starts_a_download() {
             code.match_indices(".download(")
                 .map(|(at, _)| (name.clone(), code[..at].to_string())),
         );
-        if name == "src/models.rs" {
-            // Its definition and the one call inside `download`.
-            assert_eq!(code.matches("fetch(").count(), 2);
-        }
     }
     assert_eq!(calls.len(), 1, "one caller of download()");
     let (name, before) = &calls[0];
-    assert_eq!(name, "src/web.rs");
+    assert_eq!(name, "src/web/models.rs");
     let function = &before[before.rfind("async fn ").unwrap()..];
     assert!(function.starts_with("async fn download_model("));
-    let web = std::fs::read_to_string(root().join("src/web.rs")).unwrap();
+    let web = std::fs::read_to_string(root().join("src/web/models.rs")).unwrap();
     assert_eq!(web.matches("download_model").count(), 2);
     assert!(web.contains("post(download_model)"));
+    // It asks the network switch first.
+    let permit = function.find("app.net.permit(HOST,").unwrap();
+    assert!(function[..permit].matches(".await").count() == 0);
 }
 
 #[test]
 fn the_page_loads_nothing_from_outside() {
-    let mut files = sources("ui", ".js");
-    files.extend(sources("ui", ".html"));
-    files.extend(sources("ui", ".css"));
+    let mut files = page(".js");
+    files.extend(page(".html"));
+    files.extend(page(".css"));
     for (name, text) in &files {
         for word in [
             "XMLHttpRequest",

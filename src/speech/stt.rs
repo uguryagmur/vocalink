@@ -13,7 +13,7 @@ use transcribe_cpp::{
 };
 
 /// Silero speech detector (MIT), small enough to build into the program.
-const VAD_MODEL: &[u8] = include_bytes!("../assets/silero-vad-v6.2-F32.gguf");
+const VAD_MODEL: &[u8] = include_bytes!("../../assets/silero-vad-v6.2-F32.gguf");
 
 /// Tells speech from clicks and room noise. Speech models invent sentences
 /// ("thanks for watching") when they are given those.

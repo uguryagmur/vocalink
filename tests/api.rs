@@ -77,6 +77,9 @@ fn only_the_local_page_may_ask() {
     let good = format!("Host: 127.0.0.1:{port}");
     let status = |method, path, headers: &[&str]| send(port, method, path, headers, b"").status;
 
+    // Another account on this computer reaches the port, but has no secret.
+    assert_eq!(status("GET", "/api/docs", &[&good]), 403);
+    let good = format!("{good}\r\n{}", server.cookie);
     let page = send(port, "GET", "/api/engines", &[&good], b"");
     assert_eq!(page.status, 200);
     assert!(page

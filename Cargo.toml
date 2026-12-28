@@ -3,6 +3,9 @@ name = "vocalink"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "GPL-3.0-or-later"
+description = "Write by talking, listen to what you wrote"
+repository = "https://github.com/uguryagmur/vocalink"
 
 [workspace]
 members = ["llm"]
@@ -19,6 +22,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
 similar = "2"
 ureq = "2"
+sha2 = "0.10"
 
 # Apple Silicon uses the GPU (Metal). Elsewhere the models run on the CPU.
 [target.'cfg(target_os = "macos")'.dependencies]

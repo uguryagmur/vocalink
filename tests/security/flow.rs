@@ -1,13 +1,14 @@
 //! The program started for a security test, and one full use of it: dictate,
 //! check a command, read aloud, save as Word and open it again.
 
-use crate::{command_models::COMMAND_MODELS, common::*, models::ModelSpec, models::CATALOG};
+use crate::common::*;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
+use vocalink::models::{ModelSpec, Purpose, CATALOG};
 
 /// Models that are already on the developer's machine; only read.
 const REAL_MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models");
@@ -15,14 +16,15 @@ const REAL_MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/models");
 /// Where real models are looked for: VOCALINK_MODELS, else the developer's.
 fn real(spec: &ModelSpec) -> Option<PathBuf> {
     let dir = std::env::var_os("VOCALINK_MODELS").unwrap_or_else(|| REAL_MODELS.into());
-    let file = std::fs::canonicalize(Path::new(&dir).join(spec.file)).ok()?;
-    let complete = std::fs::metadata(&file).ok()?.len() == spec.bytes;
+    let file = std::fs::canonicalize(Path::new(&dir).join(spec.files[0].name())).ok()?;
+    let complete = std::fs::metadata(&file).ok()?.len() == spec.bytes();
     complete.then_some(file)
 }
 
 pub struct App {
     pub child: Child,
     pub port: u16,
+    cookie: String,
     pub dir: Temp,
 }
 
@@ -54,8 +56,13 @@ impl App {
             BufReader::new(child.stdout.as_mut().unwrap())
                 .read_line(&mut line)
                 .unwrap();
-            if line.starts_with("VocalInk: http") {
-                return App { child, port, dir };
+            if let Some(cookie) = cookie(&line, port) {
+                return App {
+                    child,
+                    port,
+                    cookie,
+                    dir,
+                };
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -65,7 +72,7 @@ impl App {
 
     pub fn request(&self, method: &str, path: &str, body: &[u8]) -> Response {
         let host = format!("Host: localhost:{}", self.port);
-        let mut headers = vec![host.as_str(), "x-vocalink: 1"];
+        let mut headers = vec![host.as_str(), "x-vocalink: 1", &self.cookie];
         if body.first() == Some(&b'{') {
             headers.push("Content-Type: application/json");
         }
@@ -85,7 +92,7 @@ impl App {
 
     /// Makes a real model available to the program, as a link.
     fn link(&self, spec: &ModelSpec, file: &Path) {
-        let to = self.dir.0.join("models").join(spec.file);
+        let to = self.dir.0.join("models").join(spec.files[0].name());
         #[cfg(unix)]
         std::os::unix::fs::symlink(file, to).unwrap();
         #[cfg(not(unix))]
@@ -123,7 +130,10 @@ pub fn full_flow(app: &App, check: &mut dyn FnMut(&Done)) -> Done {
     .iter()
     .filter_map(|id| CATALOG.iter().find(|m| m.id == *id))
     .find_map(|m| Some((m, real(m)?)));
-    let command_model = COMMAND_MODELS.iter().find_map(|m| Some((m, real(m)?)));
+    let command_model = CATALOG
+        .iter()
+        .filter(|m| m.purpose == Purpose::Assistant && m.files.len() == 1)
+        .find_map(|m| Some((m, real(m)?)));
     // "period" is also an ordinary word, so the command helper is asked.
     let audio = speech("We lived there for a long period of time.");
 
@@ -136,8 +146,9 @@ pub fn full_flow(app: &App, check: &mut dyn FnMut(&Done)) -> Done {
             eprintln!("SKIPPED dictating words (no speech model or no espeak-ng): silence instead");
             let m = CATALOG.iter().find(|m| m.id == "whisper-small").unwrap();
             // A file of the right size counts as downloaded; silence never loads it.
-            let file = std::fs::File::create(app.dir.0.join("models").join(m.file)).unwrap();
-            file.set_len(m.bytes).unwrap();
+            let file =
+                std::fs::File::create(app.dir.0.join("models").join(m.files[0].name())).unwrap();
+            file.set_len(m.bytes()).unwrap();
             (m, wav(&[0; 16000]), false)
         }
     };
@@ -147,14 +158,7 @@ pub fn full_flow(app: &App, check: &mut dyn FnMut(&Done)) -> Done {
             m.id
         }
         None => {
-            eprintln!(
-                "SKIPPED the command check by a model: {}",
-                if COMMAND_MODELS.is_empty() {
-                    "src/command_models.rs lists none"
-                } else {
-                    "no command model file in the models folder"
-                }
-            );
+            eprintln!("SKIPPED the command check by a model: none in the models folder");
             ""
         }
     };

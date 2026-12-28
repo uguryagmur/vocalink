@@ -1,0 +1,183 @@
+# VocalInk: rules for everyone who changes it, people and AI agents
+
+VocalInk is a free, offline writing app: talk to write, listen to what you wrote.
+A Rust program serves a page to its own window (macOS) or the browser (Linux).
+Users are not technical: authors, lawyers, anybody. `docs/architecture.md` has
+the exact interfaces between the parts; read it before touching one.
+
+## Promises to the user
+
+These win over every feature. Each has a test; a change that needs to weaken one
+of those tests is wrong until the owner says otherwise.
+
+1. **Nothing leaves the computer unasked**: no text, no voice, no IP address. The
+   network switch is off by default. Whoever would see the IP address is named
+   before the first connection. No telemetry, no update check, no web fonts.
+2. **AI models cannot reach the internet.** They run in child processes that cut
+   themselves off before loading anything, and do not start if that fails.
+3. **No word is lost.** Recordings are stored before they are transcribed, changes
+   within a second, files with an untouched copy of the original. Delete means
+   trash.
+4. **A word of the text is never removed on weak evidence**, and everything a
+   voice command or the AI did is one Undo away, with "Write it instead" next to it.
+5. **AI changes text only when told to.** Dictation is never "improved" silently.
+6. **It stays free**: no servers, no paid services, GPL-3.0-or-later.
+
+## Structure
+
+    src/web/         HTTP: one file per area, each with its own routes()
+    src/formats/     file formats: one file each, one line in FORMATS
+    src/models/      catalog.rs (what exists), fit.rs (what suits), download.rs
+    src/speech/      stt.rs, tts.rs, commands.rs (spoken punctuation)
+    src/net.rs       the only door to the internet; gives out permits
+    src/cloud.rs     AI services with the user's own key, through net.rs
+    src/worker.rs    child processes; sandbox.rs cuts their network
+    src/assistant.rs client of the language model process (crate llm/)
+    src/store.rs     the library on disk; settings.rs; dialogs.rs; hardware.rs
+    ui/js/           the page: core/, editor/, voice/, shell/, actions.js
+    site/            the website (GitHub Pages)
+    experiments/     measurements behind decisions, with their data
+    tests/           see tests/README.md
+
+Dependencies point one way: `web` → everything else → `doc`, `fault`. Nothing
+below `web` knows HTTP; nothing outside `formats` knows a format; nothing outside
+`net.rs` uses an HTTP client; in the page only `core/api.js` calls `fetch`, and
+nothing in `editor/` knows the server.
+
+## Patterns
+
+- **One list, many uses.** Formats, models, languages and actions are tables.
+  Buttons, keys, palette, voice, tests and docs are made from them. Adding a thing
+  means adding an entry. If you need an `if id == "…"` elsewhere, the table lacks
+  a field.
+- **Fail closed, and say so.** No permit, no sandbox, a wrong checksum: refuse, with
+  one plain sentence that says what to do next.
+- **Errors**: `anyhow` everywhere; a `Fault` with a code only when the page must act
+  on it. No `unwrap` outside tests, except on locks and things checked just above.
+- **Blocking work** (models, files, programs) runs in `spawn_blocking` or a thread.
+- **New dependency**: only if writing it ourselves is worse. It must be free, run
+  without network, and be added to the reviewed list in `tests/security/code.rs`.
+- **Old data keeps opening.** New fields get `#[serde(default)]` with the old
+  meaning. Ids of formats, models and actions never change.
+- **Text for the user** is short, plain English, without jargon. Never "she" or
+  "her": the users are everybody.
+- Comments explain why, not what. Small files; split one near 600 lines.
+
+## The page
+
+- Plain modules, no framework, no build step, nothing loaded from outside.
+- All changes to a document go through `editor.edit()`: one call, one Undo step.
+- Colours, sizes and spacing come from the variables in `ui/css/theme.css`. Light,
+  dark and sepia must all work; so must keyboard only and reduced motion.
+- The writing comes first: controls stay out of the way until they are needed.
+
+## Adding a file format
+
+1. `src/formats/NAME.rs` with `pub const FORMAT: Format`. Choose the `mode`: `rich`
+   if it has styles, `markdown`/`text` if the characters are the document.
+2. One line in `FORMATS`. Dialogs, "save as", the website list and the general
+   round-trip tests pick it up from there.
+3. If another program does the work, go through `formats/convert.rs` (offline, with
+   a time limit) and explain in `available` what is missing.
+4. `save` returns notes for everything the format cannot hold. Tests: a real sample
+   file, a damaged one, and an empty one.
+
+A format that is only text needs just an extension in `formats/text.rs`.
+
+## Adding an action, also for the voice
+
+One `action({...})` in `ui/js/actions.js` or a file it imports. With `voice`, the
+assistant may use it: write the description for a small model (what it does, when
+to use it, one example) and keep the parameters few and typed. Give common
+instructions a pattern in `ui/js/voice/phrases/` so they work without a model. Add
+cases to `experiments/assistant/`: instructions that must run it, and story
+sentences that must not.
+
+Actions that reach outside the document (close, delete, save elsewhere) ask first
+when they come from the voice.
+
+## Adding a language
+
+`src/languages.rs`, only if a catalog model has an error rate of **10 % or less** on
+FLEURS for it. Add the rates to the catalog, a phrase file for the voice, and test
+the segmentation of sentences. Spoken punctuation (`speech/commands.rs`) exists for
+English and Turkish; other languages rely on the speech model's own punctuation.
+
+## Choosing and adding AI models
+
+The app shows only what suits the user's language **and** computer, best first.
+A model earns a place by being the best at something for someone: a language, a
+memory size, names, speed. Otherwise leave it out: a short list is a feature.
+
+**Where facts come from.** Speech: the `transcribe_cpp` block in the model cards of
+`huggingface.co/handy-computer` (FLEURS error rates measured on the converted file,
+not the vendor's own numbers). Assistant: our own cases in `experiments/`; published
+scores only choose what to try. Exact bytes and sha256: the `tree/main` API. Never
+from memory.
+
+**Must hold:** free licence that allows commercial use; its architecture exists in
+the bundled `transcribe-cpp` / `llama-cpp-2`; thinking can be switched off; it was
+loaded and tried at least once.
+
+**Memory.** A Mac's graphics chip may use about 2/3 of the memory (3/4 above
+36 GB); on other computers we use half. Speech model + assistant must fit into that
+together. Measure `memory` (`VmHWM` / `footprint`) while it works; if you cannot,
+use file size + 0.5 GB for speech, file size + KV cache + 1 GB for the assistant.
+
+| Memory | Speech | Assistant |
+|---|---|---|
+| 8 GB | light one of the language | none, or 2B |
+| 16 GB | best one of the language | 4B |
+| 24 GB | best | 9B |
+| 32 GB | best | mixture of experts around 26B (about 4B active) |
+| 48-128 GB | best | mixture of experts around 35B (about 3B active) |
+
+Prefer mixture-of-experts models on big computers: an answer has to come within
+about two seconds, and a dense 30B cannot do that. Without a graphics chip offer
+nothing above 9B.
+
+**Weight quantization.** Speech models: `Q8_0`. It equals F16 (within 0.02 points)
+and the files are small anyway; `Q4_K_M` costs up to 0.6 points and is not faster.
+Assistant: `Q4_K_M` or, better, a quantization-aware (QAT) or `UD-Q4_K_XL` file.
+Below 4 bits instructions suffer. Q6 or Q8 only where memory is plentiful and our
+cases show a gain.
+
+**KV-cache quantization.** Contexts here are short (4096 tokens), so the cache is
+small: 20-60 MB saved by `Q8_0` on the Qwen models. The default is therefore `F16`.
+Use `Q8` (keys and values, needs flash attention) only for a model whose cache is
+over 500 MB, after our cases gave the same score. Never `Q4`: it breaks
+reasoning. For models with sliding-window attention set `swa_full` to false, which
+saves more and costs nothing. Speech models manage their own cache.
+
+**Steps:** add the entry to `src/models/catalog.rs` with a comment naming the
+source; run `experiments/assistant` (assistant) or `vocalink transcribe` on a few
+sentences (speech); write the numbers down in the experiment's RESULTS.md; run
+`./test.sh`.
+
+## Working on it
+
+- `./run.sh` starts it, `./test.sh` runs every check. Run it before every commit to
+  `main`; new behaviour comes with a test that fails without it.
+- One subject per commit; the message says why. `main` always works.
+- Several agents at once: one git worktree each, files owned by one of them, the
+  contract in `docs/architecture.md` agreed first.
+- Release: raise the version in `Cargo.toml`, push a tag `vX.Y.Z`; GitHub builds the
+  apps and the website offers them.
+
+## Traps
+
+- macOS 27 kills a process that asks for a named sandbox profile ("no-network"). Only
+  profile text is allowed; CI cannot see this (no macOS 27 machine yet).
+- This is a SHA-256 git repository: `actions/checkout` cannot read it. The workflows
+  use `git clone`.
+- ggml's Metal backend can crash at exit; workers free the model, then `_exit`.
+- macOS menus take ⌘Z before the page sees it: undo is wired in `window.rs`.
+- Cookies are shared between ports of localhost; ours has the port in its name.
+- Cargo keeps test programs with old absolute paths when the folder is moved: touch
+  the test files.
+
+## Keeping this file true
+
+Change it in the same commit when you add a module, a pattern, a promise, a step or
+a trap. Remove what no longer holds. If code and this file disagree, find out which
+is wrong and fix that one. Keep it under 250 lines; details go to `docs/`.

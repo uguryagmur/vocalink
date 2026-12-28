@@ -41,6 +41,8 @@ impl Drop for Temp {
 pub struct Server {
     pub child: Child,
     pub port: u16,
+    /// The cookie of a page that was opened by the user.
+    pub cookie: String,
     pub dir: Temp,
 }
 
@@ -115,8 +117,13 @@ impl Server {
             BufReader::new(child.stdout.as_mut().unwrap())
                 .read_line(&mut line)
                 .unwrap();
-            if line.starts_with("VocalInk: http") {
-                return Server { child, port, dir };
+            if let Some(cookie) = cookie(&line, port) {
+                return Server {
+                    child,
+                    port,
+                    cookie,
+                    dir,
+                };
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -135,7 +142,7 @@ impl Server {
     /// A request as the page makes it.
     pub fn request(&self, method: &str, path: &str, body: &[u8]) -> Response {
         let host = format!("Host: localhost:{}", self.port);
-        let mut headers = vec![host.as_str(), "x-vocalink: 1"];
+        let mut headers = vec![host.as_str(), "x-vocalink: 1", &self.cookie];
         if body.first() == Some(&b'{') {
             headers.push("Content-Type: application/json");
         }
@@ -145,6 +152,17 @@ impl Server {
     pub fn get(&self, path: &str) -> Response {
         self.request("GET", path, b"")
     }
+}
+
+/// From the line "VocalInk: http://localhost:8737/?k=SECRET   (documents…".
+pub fn cookie(line: &str, port: u16) -> Option<String> {
+    let secret = line
+        .strip_prefix("VocalInk: http")?
+        .split_once("?k=")?
+        .1
+        .split_whitespace()
+        .next()?;
+    Some(format!("Cookie: vocalink-{port}={secret}"))
 }
 
 /// 16 kHz mono WAV.

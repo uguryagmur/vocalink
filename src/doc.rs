@@ -40,7 +40,7 @@ pub struct Settings {
     /// Key into [`page_twips`].
     pub page: String,
     pub landscape: bool,
-    /// Spoken language: "en" or "tr".
+    /// Spoken language, a code from `languages.rs`.
     pub lang: String,
     /// Character and place names, comma separated, to help recognition.
     pub names: String,
@@ -59,6 +59,45 @@ impl Default for Settings {
     }
 }
 
+/// How a document is edited.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Paragraphs with styles, like Word.
+    #[default]
+    Rich,
+    /// One block per line of Markdown source, shown rendered.
+    Markdown,
+    /// One block per line, shown as it is.
+    Text,
+}
+
+/// Where a document belongs, which decides what "unsaved" means for it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Home {
+    /// Kept by VocalInk itself: every change is saved at once. Documents from
+    /// before there were files have no `home` and belong here.
+    #[default]
+    Library,
+    /// New, and nobody has said yet where it should go.
+    Draft,
+    /// Edited here, written to this file when the user saves.
+    File(FileHome),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileHome {
+    pub path: std::path::PathBuf,
+    /// Id in `formats::FORMATS`.
+    pub format: String,
+    /// The document's revision that the file holds.
+    pub saved_rev: u64,
+    /// Checksum of the file as we last read or wrote it, to notice that
+    /// another program changed it.
+    pub sum: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Doc {
     #[serde(default)]
@@ -70,8 +109,12 @@ pub struct Doc {
     #[serde(default)]
     pub settings: Settings,
     #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub home: Home,
+    #[serde(default)]
     pub blocks: Vec<Block>,
-    /// The kept copy of the Word file this document came from.
+    /// The kept, untouched copy of the file this document came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<String>,
 }

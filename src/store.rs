@@ -1,7 +1,10 @@
 //! Documents on disk. Every write is atomic, older versions are kept and
 //! nothing is ever erased: deleting moves a document to `trash/`.
 
-use crate::doc::Doc;
+use crate::{
+    doc::Doc,
+    fault::{Fault, CONFLICT},
+};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
@@ -25,15 +28,6 @@ pub struct DocInfo {
     pub title: String,
 }
 
-#[derive(Debug)]
-pub struct Conflict;
-impl std::fmt::Display for Conflict {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("the document was changed somewhere else (another window?)")
-    }
-}
-impl std::error::Error for Conflict {}
-
 pub fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -49,7 +43,8 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+/// Writes to a temporary file first, so a crash never leaves half a file.
+pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     let mut f = fs::File::create(&tmp)?;
     f.write_all(data)?;
@@ -122,7 +117,8 @@ impl Store {
         let path = self.path(&doc.id)?;
         let old = read(&path)?;
         if old.rev != doc.rev {
-            return Err(Conflict.into());
+            let message = "the document was changed somewhere else (another window?)";
+            return Err(Fault::new(CONFLICT, message).into());
         }
         self.keep_version(&doc.id, &path, false)?;
         let mut doc = doc;
@@ -247,7 +243,8 @@ mod tests {
         let stale = doc.clone();
         doc.title = "two".into();
         doc.rev = store.save(doc.clone()).unwrap();
-        assert!(store.save(stale).unwrap_err().is::<Conflict>());
+        let refused = store.save(stale).unwrap_err();
+        assert_eq!(refused.downcast_ref::<Fault>().unwrap().code, CONFLICT);
         assert_eq!(store.load(&doc.id).unwrap().title, "two");
 
         let first = *store.versions(&doc.id).unwrap().last().unwrap();

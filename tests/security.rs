@@ -3,14 +3,6 @@
 
 mod common;
 
-// The program's own lists, so that no file name is written down twice.
-#[allow(dead_code)]
-#[path = "../src/command_models.rs"]
-mod command_models;
-#[allow(dead_code)]
-#[path = "../src/models.rs"]
-mod models;
-
 #[path = "security/code.rs"]
 mod code;
 // The whole use of the program is watched on Linux only.
@@ -57,7 +49,7 @@ fn contained(program: &Path, args: &[&str]) -> Output {
 
 #[test]
 fn both_ai_helpers_cannot_open_internet_sockets() {
-    let judge = Path::new(BIN).with_file_name("vocalink-judge");
+    let judge = Path::new(BIN).with_file_name("vocalink-assistant");
     let speech: (&Path, &[&str]) = (Path::new(BIN), &["stt-worker", "--probe"]);
     let mut helpers = vec![speech];
     if judge.is_file() {
@@ -136,7 +128,7 @@ fn the_running_app_holds_no_socket_to_outside() {
         let mut running = Vec::new();
         for pid in watch::tree(app.child.id()) {
             let line = watch::command_line(pid);
-            for helper in ["stt-worker", "vocalink-judge"] {
+            for helper in ["stt-worker", "vocalink-assistant"] {
                 if line.contains(helper) {
                     assert!(watch::filtered(pid), "no network filter on {line}");
                     running.push(helper);
@@ -145,7 +137,7 @@ fn the_running_app_holds_no_socket_to_outside() {
         }
         assert!(running.contains(&"stt-worker"), "no speech helper");
         assert!(
-            !done.judge || running.contains(&"vocalink-judge"),
+            !done.judge || running.contains(&"vocalink-assistant"),
             "the command helper was never started"
         );
         helpers.extend(running);

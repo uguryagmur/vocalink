@@ -1,8 +1,8 @@
-<p align="center"><img src="assets/brand/logo.png" alt="VocalInk — AI for authors" width="240"></p>
+<p align="center"><img src="assets/brand/logo.png" alt="VocalInk" width="240"></p>
 
-A writing app for a book author: talk to write, then have any sentence,
-paragraph or chapter read back. Free, and the writing and listening happen
-entirely on her own computer — no account, no API.
+Talk to write, then have any sentence, paragraph or chapter read back to you. For
+authors, lawyers and everybody else who thinks faster than they type. Free and
+open source; the writing and listening happen on your own computer.
 
 ## Put it on the Mac
 

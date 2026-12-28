@@ -1,9 +1,9 @@
-//! `vocalink-judge`: tells whether a doubtful phrase in a dictation was a
+//! `vocalink-assistant`: tells whether a doubtful phrase in a dictation was a
 //! spoken command ("comma") or part of the story. It only answers yes or no; it
 //! never writes text. One JSON object per line on stdin and stdout.
 //!
-//!     vocalink-judge MODEL.gguf
-//!     vocalink-judge --probe
+//!     vocalink-assistant MODEL.gguf
+//!     vocalink-assistant --probe
 
 #[path = "../../src/sandbox.rs"]
 mod sandbox;
@@ -37,6 +37,13 @@ const AFTER: usize = 100;
 /// How far "yes" must be ahead of "no": a story word that vanishes is worse than
 /// a command left as words. Chosen on the tuning sets.
 const CLEARLY: f32 = 0.35;
+
+/// One line from the app.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+enum Request {
+    Judge(Question),
+}
 
 #[derive(Deserialize)]
 struct Question {
@@ -342,9 +349,9 @@ fn serve(path: &str) -> Result<()> {
     say(json!({ "ready": true }))?;
     for line in std::io::stdin().lock().lines() {
         // The parser's own message could quote the author's words.
-        let answer = serde_json::from_str::<Question>(&line?)
+        let answer = serde_json::from_str::<Request>(&line?)
             .map_err(|_| anyhow!("bad question"))
-            .and_then(|q| judge.answer(&q));
+            .and_then(|Request::Judge(q)| judge.answer(&q));
         say(match answer {
             Ok(command) => json!({ "command": command }),
             Err(e) => json!({ "error": format!("{e:#}") }),
@@ -366,7 +373,7 @@ fn main() -> Result<()> {
     let result = cut.and_then(|()| {
         serve(
             arg.as_deref()
-                .context("usage: vocalink-judge MODEL.gguf | --probe")?,
+                .context("usage: vocalink-assistant MODEL.gguf | --probe")?,
         )
     });
     if let Err(e) = &result {

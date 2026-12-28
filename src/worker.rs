@@ -2,7 +2,7 @@
 //! `vocalink stt-worker`, which cuts itself off from the network first. One
 //! JSON object per line goes each way.
 
-use crate::stt::{self, Detector, Engine};
+use crate::speech::stt::{self, Detector, Engine};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

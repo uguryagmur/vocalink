@@ -9,7 +9,7 @@ speech model in VOCALINK_MODELS (only read).
 
 Exit: 0 passed, 1 failed, 77 passed but the dictation parts were skipped."""
 
-import array, os, re, shutil, subprocess, sys, tempfile, time, traceback, urllib.request, wave
+import array, json, os, re, shutil, subprocess, sys, tempfile, time, traceback, urllib.request, wave
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -21,15 +21,15 @@ MODELS = Path(os.environ.get("VOCALINK_MODELS", Path(__file__).resolve().parents
 PREFERRED = ["cohere-transcribe-2.0", "whisper-large-v3-turbo", "nemotron-3.5", "whisper-small"]
 
 
-def specs(source):
-    """id -> (file name, size), from the program's own lists, in their order."""
-    text = (ROOT / source).read_text()
-    found = re.findall(r'id: "([^"]+)".*?file: "([^"]+)".*?bytes: ([\d_]+)', text, re.S)
-    return {id: (file, int(size.replace("_", ""))) for id, file, size in found}
+def specs(purpose):
+    """The program's own list: id -> (file, size). Models in several parts are left out."""
+    listed = json.loads(subprocess.run([BINARY, "models"], capture_output=True, text=True, check=True).stdout)
+    return {m["id"]: (m["files"][0]["name"], m["files"][0]["bytes"]) for m in listed
+            if m["purpose"] == purpose and len(m["files"]) == 1}
 
 
-CATALOG = specs("src/models.rs")
-COMMAND_MODELS = specs("src/command_models.rs")
+CATALOG = specs("speech")
+COMMAND_MODELS = specs("assistant")
 LOCAL = re.compile(r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?/|data:|blob:)")
 failed = []
 
@@ -273,7 +273,8 @@ def main():
             pg = context.new_page()
             pg.on("request", lambda r: LOCAL.match(r.url) or outside.append(r.url))
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.goto(f"http://localhost:{port}")
+            key = (tmp / "data" / "session").read_text()
+            pg.goto(f"http://localhost:{port}/?k={key}")
             p = Page(pg, tmp)
             p.wait("Boolean(doc && doc.id && engines.models.length)")
             tests = [] if why else [test_quote, test_new_paragraph, test_comma, test_scratch_that]

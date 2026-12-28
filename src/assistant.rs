@@ -1,7 +1,7 @@
-//! The client of `vocalink-judge`, the small model that says whether a doubtful
+//! The client of `vocalink-assistant`, the small model that says whether a doubtful
 //! phrase was a command. It runs in its own process, without network.
 
-use crate::{commands::Doubt, worker::Helper};
+use crate::{speech::commands::Doubt, worker::Helper};
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-pub struct Judge {
+pub struct Assistant {
     program: Option<PathBuf>,
     loaded: Mutex<Option<(PathBuf, Helper)>>,
     load_timeout: Duration,
@@ -20,13 +20,13 @@ pub struct Judge {
 
 /// The program sits next to our executable.
 pub fn program() -> Option<PathBuf> {
-    let name = format!("vocalink-judge{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("vocalink-assistant{}", std::env::consts::EXE_SUFFIX);
     Some(std::env::current_exe().ok()?.with_file_name(name))
 }
 
-impl Judge {
-    pub fn new(program: Option<PathBuf>) -> Judge {
-        Judge {
+impl Assistant {
+    pub fn new(program: Option<PathBuf>) -> Assistant {
+        Assistant {
             program,
             loaded: Mutex::new(None),
             load_timeout: Duration::from_secs(300),
@@ -40,7 +40,7 @@ impl Judge {
 
     /// Starts the program if needed and keeps it. On any failure it is killed
     /// and dropped, so the next question starts a fresh one.
-    pub fn ask(&self, model: &Path, doubt: &Doubt<'_>) -> Result<bool> {
+    pub fn judge(&self, model: &Path, doubt: &Doubt<'_>) -> Result<bool> {
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
         // Taken out, so that it is only put back after a good answer.
         let current = loaded
@@ -55,6 +55,7 @@ impl Judge {
             }
         };
         let question = json!({
+            "op": "judge",
             "lang": doubt.lang,
             "before": doubt.before,
             "phrase": doubt.phrase,
@@ -85,17 +86,17 @@ mod tests {
     use super::*;
 
     /// A stand-in judge: a shell script that speaks the protocol.
-    fn fake(name: &str, body: &str) -> (Judge, PathBuf) {
+    fn fake(name: &str, body: &str) -> (Assistant, PathBuf) {
         let dir =
-            std::env::temp_dir().join(format!("vocalink-judge-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("vocalink-assistant-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("judge.sh");
         std::fs::write(&script, body).unwrap();
         // Run through sh: executing a file just written can fail with "busy".
-        let mut judge = Judge::new(Some("/bin/sh".into()));
-        judge.load_timeout = Duration::from_secs(5);
-        judge.ask_timeout = Duration::from_millis(500);
-        (judge, script)
+        let mut assistant = Assistant::new(Some("/bin/sh".into()));
+        assistant.load_timeout = Duration::from_secs(5);
+        assistant.ask_timeout = Duration::from_millis(500);
+        (assistant, script)
     }
 
     fn remove(script: &Path) {
@@ -112,7 +113,7 @@ mod tests {
 
     #[test]
     fn answers_and_stays_loaded() {
-        let (judge, script) = fake(
+        let (assistant, script) = fake(
             "good",
             r#"echo '{"ready":true}'; n=0
             while read -r line; do
@@ -120,10 +121,10 @@ mod tests {
                 if [ $n = 1 ]; then echo '{"command":true}'; else echo '{"command":false}'; fi
             done"#,
         );
-        assert!(judge.ask(&script, &DOUBT).unwrap());
-        assert!(!judge.ask(&script, &DOUBT).unwrap());
-        judge.unload(&script);
-        assert!(judge.ask(&script, &DOUBT).unwrap());
+        assert!(assistant.judge(&script, &DOUBT).unwrap());
+        assert!(!assistant.judge(&script, &DOUBT).unwrap());
+        assistant.unload(&script);
+        assert!(assistant.judge(&script, &DOUBT).unwrap());
         remove(&script);
     }
 
@@ -140,14 +141,14 @@ mod tests {
                 r#"echo '{"ready":true}'; read -r l; echo '{"error":"x"}'; read -r l"#,
             ),
         ] {
-            let (judge, script) = fake(name, body);
-            let error = judge.ask(&script, &DOUBT).unwrap_err();
+            let (assistant, script) = fake(name, body);
+            let error = assistant.judge(&script, &DOUBT).unwrap_err();
             if name == "vanishes" {
                 assert!(format!("{error:#}").contains("signal: 9"), "{error:#}");
             }
-            assert!(judge.loaded.lock().unwrap().is_none(), "{name}");
+            assert!(assistant.loaded.lock().unwrap().is_none(), "{name}");
             remove(&script);
         }
-        assert!(Judge::new(None).ask(Path::new("m"), &DOUBT).is_err());
+        assert!(Assistant::new(None).judge(Path::new("m"), &DOUBT).is_err());
     }
 }

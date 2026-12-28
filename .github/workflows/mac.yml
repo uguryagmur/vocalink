@@ -28,7 +28,7 @@ jobs:
       - name: Both AI helpers cannot reach the network
         run: |
           dist/VocalInk.app/Contents/MacOS/vocalink stt-worker --probe
-          dist/VocalInk.app/Contents/MacOS/vocalink-judge --probe
+          dist/VocalInk.app/Contents/MacOS/vocalink-assistant --probe
 
       - name: The app starts and its window runs the editor
         run: |
@@ -88,7 +88,7 @@ jobs:
           if [ -n "${SMART:-}" ]; then
             say_to doubt.wav | tee judged.json; echo
             python3 -c 'import json; r = json.load(open("judged.json")); assert r.get("warning", "missing") is None, r'
-            pgrep -P "$server" -f vocalink-judge || { echo "the command helper is not running"; cat server.log; exit 1; }
+            pgrep -P "$server" -f vocalink-assistant || { echo "the command helper is not running"; cat server.log; exit 1; }
           fi
           echo "--- network sockets of the app and its helpers:"
           pgrep -P "$server" -f stt-worker

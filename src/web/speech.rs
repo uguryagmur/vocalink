@@ -1,0 +1,264 @@
+//! Dictation and reading aloud.
+
+use super::{App, Reply, Shared};
+use crate::{
+    models,
+    speech::{
+        commands::{self, Outcome},
+        stt, tts,
+    },
+};
+use axum::{
+    body::Bytes,
+    extract::{Query, State},
+    http::header,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/api/transcribe", post(transcribe))
+        .route("/api/voices", get(voices))
+        .route("/api/speak", post(speak))
+}
+
+#[derive(Deserialize)]
+struct TranscribeQuery {
+    doc: String,
+    engine: String,
+    #[serde(default)]
+    model: String,
+    lang: String,
+    #[serde(default)]
+    names: String,
+    /// "0" leaves spoken commands as words.
+    #[serde(default)]
+    commands: String,
+    /// The command model to ask about doubtful phrases; empty for rules only.
+    #[serde(default)]
+    smart: String,
+    /// "1" when a quotation is still open before the cursor.
+    #[serde(default)]
+    quote: String,
+}
+
+async fn transcribe(
+    State(app): Shared,
+    Query(q): Query<TranscribeQuery>,
+    body: Bytes,
+) -> Reply<Json<Value>> {
+    // Stored before anything else can fail, so the words are never lost.
+    let wav = app.store.save_audio(&q.doc, &body)?;
+    let lang = if q.lang == "tr" { "tr" } else { "en" }.to_string();
+    let names: Vec<String> = q
+        .names
+        .split(',')
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .collect();
+    let commands = q.commands != "0";
+    let mut judge = None;
+    let mut warning = None;
+    if commands && !q.smart.is_empty() {
+        match command_model(&app, &q.smart) {
+            Ok(model) => judge = Some(model),
+            Err(why) => warning = Some(format!("{why}; only the simple rules were used")),
+        }
+    }
+    let text = match q.engine.as_str() {
+        "apple" => {
+            if app.stt.has_speech(wav.clone()).await? {
+                let lang = lang.clone();
+                tokio::task::spawn_blocking(move || stt::apple_transcribe(&wav, &lang, &names))
+                    .await??
+            } else {
+                String::new()
+            }
+        }
+        _ => {
+            let model = local_model(&app, &q.model, &lang)?;
+            app.stt.transcribe(model, wav, lang.clone(), names).await?
+        }
+    };
+    // Before the commands, so that dictated brackets are never taken for noise.
+    let text = without_noise(&text);
+    if !commands || text.is_empty() {
+        return Ok(Json(
+            json!({ "text": text, "action": null, "warning": warning }),
+        ));
+    }
+    let quote_open = q.quote == "1";
+    let reply = tokio::task::spawn_blocking(move || {
+        let outcome = commands::apply(&text, &lang, quote_open, &mut |doubt| {
+            let model = judge.as_ref()?;
+            match app.assistant.judge(model, doubt) {
+                Ok(command) => Some(command),
+                Err(e) => {
+                    eprintln!("command helper: {e:#}");
+                    // Not tried again for this passage: each try can take long.
+                    judge = None;
+                    warning = Some(
+                        "the command helper did not work; only the simple rules were used"
+                            .to_string(),
+                    );
+                    None
+                }
+            }
+        });
+        let (text, action) = match outcome {
+            Outcome::Text(text) => (text, None),
+            Outcome::Undo => (String::new(), Some("undo")),
+        };
+        json!({ "text": text, "action": action, "warning": warning })
+    })
+    .await?;
+    Ok(Json(reply))
+}
+
+/// Words speech models put in brackets for sounds that are not speech.
+const NOISES: &[&str] = &[
+    "applause",
+    "audio",
+    "blank",
+    "breathing",
+    "click",
+    "clicking",
+    "clicks",
+    "cough",
+    "coughing",
+    "coughs",
+    "inaudible",
+    "laughing",
+    "laughs",
+    "laughter",
+    "music",
+    "noise",
+    "sighs",
+    "silence",
+    "static",
+    "typing",
+    "wind",
+    "alkış",
+    "gülme",
+    "gülüşmeler",
+    "müzik",
+    "sessizlik",
+];
+
+/// What the speech model wrote, without its tags for noise such as
+/// "[BLANK_AUDIO]" or "(music)". Only a passage made of nothing but such tags is
+/// dropped: brackets among words, or around other words, may be hers.
+fn without_noise(text: &str) -> String {
+    let text = text.replace("[BLANK_AUDIO]", "");
+    let text = text.trim_matches([' ', '\t']);
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || ".♪".contains(c));
+        if rest.is_empty() {
+            return String::new();
+        }
+        let close = match rest.chars().next() {
+            Some('[') => ']',
+            Some('(') => ')',
+            _ => break,
+        };
+        let Some((tag, after)) = rest[1..].split_once(close) else {
+            break;
+        };
+        let tag = tag.replace('İ', "i").to_lowercase();
+        let noise = tag
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| NOISES.contains(&word));
+        if !noise {
+            break;
+        }
+        rest = after;
+    }
+    text.to_string()
+}
+
+/// The file of the command model `id`, or why it cannot be used.
+fn command_model(app: &App, id: &str) -> Result<std::path::PathBuf, &'static str> {
+    let spec = models::spec(id).map_err(|_| "this command helper is not known")?;
+    if !app.models.downloaded(spec) {
+        return Err("the command helper is not downloaded");
+    }
+    if !app.assistant.available() {
+        return Err("the command helper is missing");
+    }
+    Ok(app.models.path(spec))
+}
+
+fn local_model(app: &App, id: &str, lang: &str) -> anyhow::Result<std::path::PathBuf> {
+    let spec = models::spec(id)?;
+    anyhow::ensure!(
+        spec.purpose == models::Purpose::Speech && spec.knows(lang),
+        "{} does not support this language",
+        spec.name
+    );
+    anyhow::ensure!(app.models.downloaded(spec), "download this model first");
+    Ok(app.models.path(spec))
+}
+
+#[derive(Deserialize)]
+struct LangQuery {
+    lang: String,
+}
+
+async fn voices(Query(q): Query<LangQuery>) -> Reply<Json<Value>> {
+    let v = tokio::task::spawn_blocking(move || tts::voices(&q.lang)).await??;
+    Ok(Json(json!(v)))
+}
+
+#[derive(Deserialize)]
+struct Speak {
+    text: String,
+    lang: String,
+    voice: Option<String>,
+    rate: f32,
+}
+
+async fn speak(Json(s): Json<Speak>) -> Reply<Response> {
+    let wav = tokio::task::spawn_blocking(move || {
+        tts::speak(&s.text, &s.lang, s.voice.as_deref(), s.rate)
+    })
+    .await??;
+    Ok(([(header::CONTENT_TYPE, "audio/wav")], wav).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noise_tags_go_and_her_brackets_stay() {
+        for noise in [
+            "[BLANK_AUDIO]",
+            " [BLANK_AUDIO] [BLANK_AUDIO] ",
+            "(music)",
+            "[Music].",
+            "(wind blowing) (coughs)",
+            "♪ (upbeat music) ♪",
+            "[MÜZİK]",
+        ] {
+            assert_eq!(without_noise(noise), "", "{noise}");
+        }
+        for hers in [
+            "(she was lying)",
+            "[sic]",
+            "(1984)",
+            "The music (loud) stopped.",
+            "(music) filled the room.",
+            "open parenthesis she was lying close parenthesis",
+            "(window seat)",
+        ] {
+            assert_eq!(without_noise(hers), hers);
+        }
+        assert_eq!(without_noise("Home. [BLANK_AUDIO]"), "Home.");
+    }
+}

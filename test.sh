@@ -1,5 +1,6 @@
 #!/bin/bash
-# Every check, one after the other; see tests/README.md.
+# Every check; see tests/README.md. What needs the compiler runs first, then the
+# independent tests run side by side.
 # VOCALINK_PYTHON chooses the python3 that has Playwright.
 # VOCALINK_MODELS is a folder with downloaded models (only read).
 cd "$(dirname "$0")" || exit 1
@@ -7,58 +8,80 @@ cd "$(dirname "$0")" || exit 1
 # cmake, when it is kept inside this folder (see mac/build-app.sh).
 command -v cmake >/dev/null || PATH="$PWD/.tools/bin:$PATH"
 python=${VOCALINK_PYTHON:-python3}
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
-summary=()
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
 failures=0
+names=()
 
-report() { # result, name, note
-    summary+=("$1  $2${3:+  ($3)}")
+run() { # name, command...: its output and exit code go to a file
+    local log="$logs/${1//[ \/]/_}"
+    shift
+    local start=$SECONDS
+    "$@" >"$log" 2>&1
+    echo $? $((SECONDS - start)) >"$log.code"
+}
+side() { # like run, next to the others
+    names+=("$1")
+    run "$@" &
+}
+first() { # like run, before the others, and in the way of nothing
+    names+=("$1")
+    run "$@"
+}
+# Tests that load AI models take up to 7 GB of memory and every core: one at a
+# time, also between copies of this script (two at once were slower).
+heavy() {
+    if command -v flock >/dev/null; then
+        flock "${TMPDIR:-/tmp}/vocalink-heavy.lock" "$@"
+    else
+        "$@"
+    fi
 }
 
-step() { # name, command...; exit 77 means skipped
-    local name=$1
-    shift
+suites=()
+for file in tests/*.rs; do
+    name=$(basename "$file" .rs)
+    [ "$name" = security ] || suites+=(--test "$name")
+done
+
+first "build" cargo build --release
+first "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
+first "build tests" cargo test --release --workspace --no-run
+
+side "format" cargo fmt --all --check
+side "unit and API tests" cargo test --release --workspace --lib --bins "${suites[@]}" -- --nocapture
+if "$python" -c 'import playwright' 2>/dev/null; then
+    for part in 1/4 2/4 3/4 4/4; do
+        side "page tests $part" "$python" tests/ui/run.py "$part"
+    done
+    side "end to end" heavy "$python" tests/e2e/run.py
+else
+    echo "SKIPPED the browser tests: $python has no playwright; set VOCALINK_PYTHON"
+fi
+side "security" heavy cargo test --release --test security -- --nocapture
+wait
+
+summary=()
+for name in "${names[@]}"; do
+    log="$logs/${name//[ \/]/_}"
+    read -r code seconds <"$log.code"
     echo
     echo "=== $name"
-    "$@" 2>&1 | tee "$log"
-    local code=${PIPESTATUS[0]}
+    cat "$log"
     case $code in
-    0) report PASS "$name" ;;
-    77) report SKIP "$name" "$(grep '^SKIPPED' "$log" | head -n 1)" ;;
+    0) result=PASS ;;
+    77) result=SKIP ;; # a whole script that had nothing to run with
     *)
-        report FAIL "$name"
+        result=FAIL
         failures=$((failures + 1))
         ;;
     esac
-    # Parts left out inside a step that otherwise ran.
-    if [ "$code" = 0 ]; then
-        while IFS= read -r line; do
-            summary+=("      $line")
-        done < <(grep -o 'SKIPPED.*' "$log" | sort -u)
-    fi
-}
-
-browser_test() { # name, script
-    if "$python" -c 'import playwright' 2>/dev/null; then
-        step "$1" "$python" "$2"
-    else
-        report SKIP "$1" "$python has no playwright; set VOCALINK_PYTHON"
-    fi
-}
-
-step "format" cargo fmt --all --check
-step "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
-step "build" cargo build --release
-others=()
-for file in tests/*.rs; do
-    name=$(basename "$file" .rs)
-    [ "$name" = security ] || others+=(--test "$name")
+    summary+=("$result  $name (${seconds}s)")
+    # Parts left out inside a step.
+    while IFS= read -r line; do
+        summary+=("      $line")
+    done < <(grep -o 'SKIPPED.*' "$log" | sort -u)
 done
-step "cargo test" cargo test --release --workspace --bins "${others[@]}" -- --nocapture
-browser_test "page tests (server routes faked)" tests/ui/run.py
-browser_test "end to end (real server)" tests/e2e/run.py
-step "security" cargo test --release --test security -- --nocapture
 
 echo
 echo "=== summary"

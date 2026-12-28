@@ -6,7 +6,8 @@
 //! it is carried over, untouched paragraphs byte for byte, and only the text
 //! she changed is rewritten. The imported file itself is never modified.
 
-use crate::doc::{page_twips, Block, Doc, Run, Settings};
+use super::{Format, Opened, Saved};
+use crate::doc::{page_twips, Block, Doc, Mode, Run, Settings};
 use anyhow::{Context, Result};
 use roxmltree::Node;
 use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
@@ -18,6 +19,22 @@ use std::{
     time::{Duration, Instant},
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+
+pub const FORMAT: Format = Format {
+    id: "docx",
+    name: "Word",
+    extensions: &["docx"],
+    mode: Mode::Rich,
+    available: || Ok(()),
+    open: |bytes, title| {
+        let (doc, notes) = read(bytes, title)?;
+        Ok(Opened { doc, notes })
+    },
+    save: |doc, original| {
+        let (bytes, notes) = write(doc, original)?;
+        Ok(Saved { bytes, notes })
+    },
+};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -643,9 +660,10 @@ impl Reader<'_> {
     }
 }
 
-type Format = (bool, bool, bool, Option<u32>, Option<String>);
+/// Bold, italic, underlined, size in half points, font.
+type Look = (bool, bool, bool, Option<u32>, Option<String>);
 
-fn key(r: &Run) -> Format {
+fn key(r: &Run) -> Look {
     (r.b, r.i, r.u, r.size.map(f32::to_bits), r.font.clone())
 }
 
@@ -776,13 +794,13 @@ pub fn read(bytes: &[u8], title: &str) -> Result<(Doc, Vec<String>)> {
 /// A character as the editor shows it, or the end of a paragraph.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Token {
-    Char(char, Format),
+    Char(char, Look),
     End,
 }
 
 /// Formatting as the editor reports it: what only repeats the document's own
 /// font or size is left out.
-fn shown(run: &Run, style: &str, s: &Settings) -> Format {
+fn shown(run: &Run, style: &str, s: &Settings) -> Look {
     let mut format = run.clone();
     if format.font.as_deref() == Some(s.font.as_str()) {
         format.font = None;
@@ -805,7 +823,7 @@ fn plain(c: char) -> char {
 struct Shape {
     style: String,
     align: Option<String>,
-    text: Vec<(char, Format)>,
+    text: Vec<(char, Look)>,
 }
 
 fn shape(block: &Block, s: &Settings) -> Shape {
