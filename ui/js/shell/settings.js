@@ -22,6 +22,43 @@ const check = (id, label, checked, change, note) => h("label", { class: "check" 
 export function createSettings(app) {
   let open = null;
 
+  // "When I say … write …": the server keeps the list, as it is the user's text.
+  function ownCommands() {
+    const list = app.settings.phrases || [];
+    const save = (next) => app.changeSettings({ phrases: next }).catch((e) => (app.report(e), Promise.reject(e)));
+    const say = h("input", { id: "phrase-say", type: "text", maxlength: "100", placeholder: "my sign off" });
+    const write = h("textarea", { id: "phrase-write", rows: "3", maxlength: "5000", placeholder: "Kind regards, …" });
+    // The one being changed, if any.
+    let old = null;
+    const change = (p) => {
+      old = p;
+      say.value = p.say;
+      write.value = p.write;
+      say.focus();
+    };
+    const remove = async (p) => {
+      await save(list.filter((x) => x !== p));
+      app.message(`Deleted the command “${p.say}”.`, { actions: [{ label: "Undo", run: () => save([...(app.settings.phrases || []), p]) }] });
+    };
+    return [
+      h("h3", {}, "When I say … write …"),
+      h("p", { class: "muted" }, "Said on its own, or as a sentence of its own: a signature, an address, a clause. No model is needed."),
+      h("ul", { class: "phrases" }, list.map((p) => h("li", {},
+        h("b", {}, p.say), h("span", { class: "muted" }, p.write.split("\n")[0]),
+        h("button", { type: "button", onclick: () => change(p) }, "Change"),
+        h("button", { type: "button", class: "danger-text", onclick: () => void remove(p).catch(() => {}) }, "Delete")))),
+      h("form", { class: "phrase", onsubmit: (e) => {
+        e.preventDefault();
+        const next = { say: say.value, write: write.value };
+        // So that the list is drawn again.
+        document.activeElement?.blur();
+        const at = list.indexOf(old);
+        save(at < 0 ? [...list, next] : list.map((p, i) => (i === at ? next : p))).catch(() => {});
+      } },
+        row("When I say", say), row("Write", write), h("div", { class: "buttons" }, h("button", { type: "submit" }, "Save"))),
+    ];
+  }
+
   const pref = (key, value) => {
     app.prefs.set(key, value);
     app.emit("settings");
@@ -92,9 +129,12 @@ export function createSettings(app) {
         h("h3", {}, "While you dictate"),
         check("commands", "Spoken punctuation", app.prefs.get("commands") !== "0", (on) => pref("commands", on ? "1" : "0"), "“comma”, “new paragraph”, “scratch that” (English and Turkish)."),
         check("instructions", "Instructions by voice", app.prefs.get("instructions") !== "0", (on) => pref("instructions", on ? "1" : "0"), "“delete the last sentence”, “make this a heading”."),
+        check("review", "Show changes before using them", app.prefs.get("review") !== "0", (on) => pref("review", on ? "1" : "0"),
+          "After “make this friendlier” you see old and new, and choose."),
         row("Keep recordings", select("recordings", [...[1, 7, 30].map((n) => [String(n), after(n)]), ["0", "Always"]], String(days),
           (v) => app.changeSettings({ recordings: +v }).catch(app.report)),
           days ? `Recordings are deleted after ${after(days)}. One that could not be written down is kept for 30 days.` : "Recordings are never deleted."),
+        ...ownCommands(),
         h("h3", {}, "Reading aloud"),
         row("Voice", voice),
         row("Speed", h("span", { class: "range" }, h("input", { id: "rate", type: "range", min: "0.6", max: "1.6", step: "0.1", value: rate,
@@ -171,7 +211,11 @@ export function createSettings(app) {
       ];
     },
 
-    shortcuts: () => [app.keys.table()],
+    shortcuts: () => {
+      const table = app.keys.table();
+      return [check("wordkeys", "Use Word's keys", app.keys.word(), (on) => (pref("word_keys", on ? "1" : "0"), table.fill?.()),
+        "Where VocalInk has a key of its own, Word's meaning wins, and VocalInk's gets another one."), table];
+    },
   };
 
   function show(section = "models") {
@@ -180,7 +224,7 @@ export function createSettings(app) {
     function render() {
       // What is being typed in a field stays.
       const active = body.contains(document.activeElement) ? document.activeElement : null;
-      if (active?.matches("input[type=text], input[type=url], input[type=password]") && part === "network") return;
+      if (active?.matches("input[type=text], input[type=url], input[type=password], textarea") && ["network", "voice"].includes(part)) return;
       const scroll = body.scrollTop;
       const id = active?.id, model = active?.closest(".model")?.dataset.id;
       body.replaceChildren(h("h2", {}, SECTIONS.find(([s]) => s === part)[1]), ...sections[part]().flat().filter(Boolean));

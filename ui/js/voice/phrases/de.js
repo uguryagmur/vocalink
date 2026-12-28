@@ -11,3 +11,8 @@ export const fixed = [
   [/^mach (?:daraus|aus dem) eine (aufzählung|nummerierte liste)$/, (m, that) => call("list", { target: that, kind: m[1] === "aufzählung" ? "bullets" : "numbers" })],
   [/^(?:mach|schreib) (?:das|dies) in (groß|klein)buchstaben$/, (m, that) => call("change_case", { target: that, to: m[1] === "groß" ? "capitals" : "small" })],
 ];
+
+// Answers to what the page offers; each is a passage of its own.
+export const answers = {
+  use: /^(nimm das|übernimm das)$/, keep: /^(behalte das alte|lass das alte)$/, again: /^(versuch es noch einmal|noch einmal versuchen)$/, yes: /^(ja mach das)$/,
+};

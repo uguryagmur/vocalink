@@ -11,3 +11,8 @@ export const fixed = [
   [/^(?:fais|transforme) (?:de )?(?:ça|cela) (?:en )?une liste (numérotée|à puces)$/, (m, that) => call("list", { target: that, kind: m[1] === "numérotée" ? "numbers" : "bullets" })],
   [/^mets (?:ça|cela) en (majuscules|minuscules)$/, (m, that) => call("change_case", { target: that, to: m[1] === "majuscules" ? "capitals" : "small" })],
 ];
+
+// Answers to what the page offers; each is a passage of its own.
+export const answers = {
+  use: /^(utilise ça|utilise le nouveau)$/, keep: /^(garde l['’]ancien)$/, again: /^(réessaie|essaie encore)$/, yes: /^(oui fais[- ]le)$/,
+};

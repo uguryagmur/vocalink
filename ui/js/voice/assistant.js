@@ -3,14 +3,34 @@
 
 import { byId, reopen, stateOf, tools } from "../actions.js";
 import * as intent from "./intent.js";
+import { learnNames } from "./names.js";
 import { throughNetwork } from "./network.js";
+import { expand } from "./own.js";
+import { steps as stepsOf, whole } from "./parts.js";
+import { createReview } from "./review.js";
 
 const HINT = "To give instructions in your own words, download an assistant model.";
 const sentence = (s) => (/[.!?…]$/.test(s) ? s : s + ".");
+// What a list of calls would do, in words.
+const would = (calls) => calls.map(({ tool, args = {} }) => byId(tool)?.would?.(args) || byId(tool)?.title || tool).join(", then ");
+// After these, what follows belongs to the document they show.
+const MOVES = ["new_document", "open_document", "switch_document"];
 
 export function createAssistant(app) {
-  // What takes the last instruction back, and whether the hint was given.
-  let last = null, hinted = false;
+  // What "scratch that" takes back, whether the hint was given, and the
+  // "Do it instead" that waits for the next passage.
+  let last = null, hinted = false, offered = null;
+  const wrote = learnNames(app);
+  const reviews = createReview(app, {
+    again: (instruction, text) => api.write(instruction, text),
+    used: ({ said }, before, after) => {
+      if (!said?.passage) return;
+      said.card?.close();
+      const id = app.docs.current.id;
+      const revert = { on: "text", id, before, after, run: () => void app.editor.undo() };
+      show(said.passage, said.words, "Rewrote the passage.", { undo: { id, after, text: true, reverts: [revert] } });
+    },
+  });
 
   const off = () => app.prefs.get("instructions") === "0";
   const warn = (text) => text && app.message(sentence(text[0].toUpperCase() + text.slice(1)), { kind: "error" });
@@ -41,6 +61,7 @@ export function createAssistant(app) {
   // Returns why nothing was written, or "".
   function write(words) {
     const why = app.editor.insertDictated(words);
+    if (!why) wrote(app.editor.current, words);
     // Silence and noise are not worth a message.
     if (why === "Nothing was written.") return "";
     warn(why);
@@ -155,14 +176,16 @@ export function createAssistant(app) {
       warn("that could not be taken back: " + e.message);
       return false;
     }
-    if (last === undo) last = null;
+    if (last && last === undo) last = null;
     return true;
   }
 
   // The card of an instruction. It keeps what was said within reach until it is
   // written after all, or closed by hand.
-  // `calls`: not carried out yet. `copy`: writing did not work.
-  function show(passage, words, text, { undo, calls, copy } = {}) {
+  // `calls`: not carried out yet. `copy`: writing did not work. `back`: what
+  // Undo does, when not all of `undo` at once. `rest`: what "Write it instead"
+  // writes when nothing can be taken back.
+  function show(passage, words, text, { undo, calls, copy, back, rest } = {}) {
     const said = passage.text || words;
     let card = null, busy = false;
     const button = (label, run) => ({
@@ -182,43 +205,159 @@ export function createAssistant(app) {
       card.close();
       show(passage, words, "Undone.");
     };
+    if (back === undefined && undo) back = async () => (await takeBack(undo)) && undone();
     const actions = [];
-    if (undo) actions.push(button("Undo", async () => (await takeBack(undo)) && undone()));
+    if (back) actions.push(button("Undo", async () => void await back(card)));
     if (calls) actions.push(button("Do it now", async () => {
       if (app.docs.current?.id !== passage.docId) return warn("Show that document first");
       card.close();
       await run(passage, words, calls);
     }));
     actions.push(button("Write it instead", async () => {
-      const back = await takeBack(undo);
+      const taken = await takeBack(undo);
+      const lost = !taken && rest !== undefined ? rest : said;
       let why;
       try {
-        why = await writeInto(passage.docId, said);
+        why = await writeInto(passage.docId, lost);
       } catch (e) {
         why = e.message;
       }
       card.close();
-      if (why) return show(passage, words, "Could not be written: " + sentence(why), { copy: true });
-      if (!back) app.message("Nothing was taken back. What you said is written at the cursor.");
+      if (why) return show({ ...passage, text: lost }, words, "Could not be written: " + sentence(why), { copy: true });
+      if (!taken) app.message("Nothing was taken back. What you said is written at the cursor.");
     }));
     if (copy) actions.push(button("Copy", async () => {
       await navigator.clipboard.writeText(said);
       app.message("Copied.", { kind: "done" });
     }));
-    if (undo) {
-      last = undo;
-      undo.undone = undone;
-    } else last = null;
+    // "Scratch that" takes back what Undo here would, when that is text.
+    last = back && undo?.text ? { id: undo.id, after: undo.after, back: () => back(card) } : null;
     card = app.message(`“${words}” — ${text}`, { kind: "done", sticky: true, actions });
+    return card;
   }
 
+  const report = (done, failed) => [done.map(sentence).join(" "), failed && (done.length ? "Then it stopped: " : "Not done: ") + sentence(failed)]
+    .filter(Boolean).join(" ");
+
   async function run(passage, words, calls) {
-    const { done, failed, undo } = await carryOut(calls, { ticket: passage.ticket });
-    const text = [done.map(sentence).join(" "), failed && (done.length ? "Then it stopped: " : "Not done: ") + sentence(failed)]
-      .filter(Boolean).join(" ");
+    const voice = { ticket: passage.ticket, passage, words };
+    const { done, failed, undo } = await carryOut(calls, voice);
+    const text = report(done, failed);
     // An answer has its own card.
-    if (text) show(passage, words, text, { undo });
+    if (text) voice.card = show(passage, words, text, { undo });
   }
+
+  // ------------------------------------------------------- text and instructions
+
+  // Writes one stretch of text. `job.log` gets what takes it back.
+  async function writeStep(job, words) {
+    if (app.docs.current?.id !== job.target) return writeInto(job.target, words);
+    const before = stateOf(app).doc;
+    const why = write(words);
+    const after = stateOf(app).doc;
+    if (!after.eq(before)) job.log.push({ on: "text", id: job.target, before, after, words, run: () => void app.editor.undoDictated() });
+    return why;
+  }
+
+  // The steps of a passage from `from` on, in spoken order, then its card.
+  // `job.log`: how to take back what was done, the oldest first.
+  async function perform(job, from = 0) {
+    const { passage, words } = job;
+    let doubt = null;
+    for (let i = from; i < job.steps.length; i++) {
+      const step = job.steps[i];
+      if (step.calls) {
+        if (job.failed) continue;
+        if (app.docs.current?.id !== job.target) {
+          job.failed = "You changed documents";
+          continue;
+        }
+        const result = await carryOut(step.calls, { ticket: passage.ticket, passage, words });
+        job.done.push(...result.done);
+        job.failed = result.failed;
+        const first = job.log.length;
+        for (const revert of result.undo?.reverts || []) job.log.push({ ...revert, call: first + 1 });
+        if (step.calls.some((c) => MOVES.includes(c.tool))) job.target = app.docs.current?.id || job.target;
+      } else {
+        const at = job.log.length;
+        let why;
+        try {
+          why = await writeStep(job, step.text);
+        } catch (e) {
+          why = e.message;
+        }
+        // Whatever happens, the words stay within reach.
+        if (why && why !== "Nothing was written.") show({ ...passage, text: step.text }, step.text, "Could not be written: " + sentence(why), { copy: true });
+        else if (step.maybe && job.log.length > at) doubt = { i, at };
+      }
+    }
+    card(job, report(job.done, job.failed));
+    if (doubt) offer(job, doubt);
+  }
+
+  const current = (job) => ({ id: app.docs.current?.id, after: app.docs.current && stateOf(app).doc, text: true, reverts: job.log });
+
+  // The one card of the passage; Undo takes back one instruction at a time.
+  function card(job, text) {
+    job.card?.close();
+    job.card = null;
+    if (!text) return;
+    const rest = job.steps.filter((s) => s.calls).map((s) => s.heard).join(" ");
+    const back = job.log.some((r) => r.call) ? () => undoOne(job) : null;
+    job.card = show(job.passage, job.words, text, { undo: current(job), back, rest });
+    // "Scratch that" after words that came last takes back those words.
+    if (!job.log.at(-1)?.call) last = null;
+  }
+
+  // Back to where the log had `length` entries. False, and said, when it cannot.
+  async function rewind(job, length) {
+    if (!await takeBack({ reverts: job.log.slice(length) })) return false;
+    job.log.length = length;
+    return true;
+  }
+
+  async function undoOne(job) {
+    const end = job.log.findLastIndex((r) => r.call);
+    const group = job.log[end].call;
+    const start = job.log.findIndex((r) => r.call === group);
+    // Words written after the instruction stay: taken away and written again.
+    const later = job.log.slice(end + 1).map((r) => r.words);
+    if (!await rewind(job, start)) return false;
+    job.target = app.docs.current?.id;
+    for (const words of later) await writeStep(job, words);
+    card(job, "Undone.");
+    return true;
+  }
+
+  // In doubt the words are written, and the instruction is one click away.
+  function offer(job, { i, at }) {
+    const { maybe, heard } = job.steps[i];
+    const after = stateOf(app).doc;
+    let taken = false;
+    const mine = {
+      passage: job.passage,
+      take: async () => {
+        if (taken) return;
+        if (app.docs.current?.id !== job.passage.docId) return warn("Show that document first");
+        if (!stateOf(app).doc.eq(after)) return warn("The page was changed since, so nothing was done");
+        taken = true;
+        mine.card.close();
+        if (offered === mine) offered = null;
+        if (!await rewind(job, at)) return;
+        job.target = job.passage.docId;
+        job.done = [];
+        job.failed = "";
+        job.steps[i] = { calls: maybe, heard };
+        await perform(job, i);
+      },
+    };
+    mine.card = app.message(`“${heard}” was written.`, {
+      kind: "info", sticky: true, actions: [{ label: `Do it instead: ${would(maybe)}`, keep: true, run: mine.take }],
+    });
+    offered = mine;
+  }
+
+  const job = (passage, words, steps) => ({ passage, words, steps, target: passage.docId, log: [], done: [], failed: "" });
 
   // A passage as /api/transcribe wrote it, with the document and language it was
   // spoken in. `instruction`: the instruction key was held.
@@ -226,23 +365,32 @@ export function createAssistant(app) {
     const { text = "", raw = text, action, warning, docId, lang, instruction } = passage;
     warn(warning);
     const here = docId === app.docs.current?.id;
+    const woken = intent.wake(raw);
+    const words = (woken ?? raw).trim();
+    const answered = here && !off() && action !== "undo" ? intent.answer(lang, words) : null;
+    // What was offered for the passage before goes with this one.
+    const waiting = offered;
+    offered = null;
+    if (answered === "yes" && waiting?.passage.docId === docId) return waiting.take();
+    waiting?.card.close();
+    if (answered && answered !== "yes" && reviews.shown) return void await reviews[answered]();
     if (action === "undo") {
       // "Scratch that" after an instruction takes the instruction back.
-      if (last && here && last.text && last.id === docId && stateOf(app).doc.eq(last.after)) {
-        const { undone } = last;
-        if (await takeBack(last)) undone();
+      if (last && here && last.id === docId && stateOf(app).doc.eq(last.after)) {
+        await last.back();
         return;
       }
       if (!here) return void warn("You changed documents, so nothing was removed");
       return void warn(app.editor.undoDictated());
     }
-    const woken = intent.wake(raw);
     const forced = instruction || woken !== null;
-    const words = (woken ?? raw).trim();
     // Spoken punctuation alone, and a quotation still open, are the story.
     if (off() || !/[\p{L}\p{N}]/u.test(words) || (!forced && here && app.editor.quoteOpen())) return writeInto(docId, text);
+    const { mode } = app.docs.tabs.find((d) => d.id === docId) || {};
+    const own = expand(app.settings.phrases, lang, forced ? words : text, mode);
+    if (own !== null) return here ? run(passage, words, [{ tool: "insert_text", args: { text: own } }]) : writeInto(docId, own);
     const plain = intent.fixed(lang, words, here ? that() : null);
-    if (!plain && !forced && !intent.could(lang, words)) return writeInto(docId, text);
+    if (!plain && !forced && !intent.worthAsking(lang, words)) return writeInto(docId, text);
     if (!here) {
       // Never carried out on another document than the one it was said to.
       if (!plain && !forced) return writeInto(docId, text);
@@ -261,7 +409,7 @@ export function createAssistant(app) {
     app.emit("dictation", { state: "thinking" });
     const was = stateOf(app);
     try {
-      reply = await ask(false, { utterance: words, lang, tools: tools(app), context: context() });
+      reply = await ask(false, { utterance: words, lang, tools: tools(app), context: context(), ...(forced ? { sure: true } : {}) });
     } catch (e) {
       reply = { calls: [], warning: "the assistant did not work: " + e.message };
     }
@@ -275,20 +423,40 @@ export function createAssistant(app) {
     warn(reply.warning);
     // The user may have gone elsewhere while the model was thinking.
     const stillHere = docId === app.docs.current?.id;
-    if (reply.calls.length && stillHere) {
-      // "This sentence" must still be the one it was when it was said.
-      const now = stateOf(app);
-      if (now.doc.eq(was.doc) && now.from === was.from && now.to === was.to) return run(passage, words, reply.calls);
-      return show(passage, words, "The text changed meanwhile.", { calls: reply.calls });
+    const now = stillHere && stateOf(app);
+    // "This sentence" must still be the one it was when it was said.
+    const same = stillHere && now.doc.eq(was.doc) && now.from === was.from && now.to === was.to;
+    const parts = reply.parts?.length && whole(reply.parts, words) ? reply.parts : null;
+    let calls = reply.calls || [];
+    if (parts?.every((p) => p.heard !== undefined)) calls = parts.flatMap((p) => p.calls || []);
+    else if (parts && !forced) {
+      if (parts.every((p) => p.heard === undefined && !p.maybe?.length)) return writeInto(docId, text);
+      // Parts that cannot be found in the written text: written as said, and offered.
+      const list = stepsOf(parts, words, text, lang) ||
+        [{ text, heard: words, maybe: parts.flatMap((p) => p.calls || p.maybe || []) }];
+      if (same) return perform(job(passage, words, list));
+      // Elsewhere or changed: the words are written, the instructions wait.
+      for (const step of list) if (!step.calls) await writeInto(docId, step.text);
+      const left = list.filter((s) => s.calls);
+      if (!left.length) return;
+      const heard = left.map((s) => s.heard).join(" ");
+      return show({ ...passage, text: heard }, heard, stillHere ? "The text changed meanwhile." : "Not done, because you changed documents.",
+        stillHere ? { calls: left.flatMap((s) => s.calls) } : {});
     }
-    if (reply.calls.length || forced) {
-      return show(passage, words, reply.calls.length ? "Not done, because you changed documents." : "I did not understand that as an instruction.");
+    if (calls.length && stillHere) {
+      if (same) return run(passage, words, calls);
+      return show(passage, words, "The text changed meanwhile.", { calls });
+    }
+    if (calls.length || forced) {
+      return show(passage, words, calls.length ? "Not done, because you changed documents." : "I did not understand that as an instruction.");
     }
     await writeInto(docId, text);
   }
 
-  return {
+  const api = {
     get model() { return model(); },
+    review: (next) => reviews.open(next),
+    dropReview: () => reviews.close(),
     async write(instruction, text) {
       if (!model()) throw new Error(HINT);
       const answer = await ask(true, { instruction, text, lang: app.lang, context: context() });
@@ -297,4 +465,5 @@ export function createAssistant(app) {
     },
     handle,
   };
+  return api;
 }
