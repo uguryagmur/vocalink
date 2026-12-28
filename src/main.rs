@@ -1,4 +1,24 @@
+// No black window next to the app on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+// The window: part of the program on a Mac and on Windows, another program on
+// Linux.
+#[cfg(windows)]
+#[path = "window.rs"]
+mod own_window;
+#[cfg(target_os = "linux")]
+#[path = "window/remote.rs"]
+mod own_window;
+#[cfg(target_os = "macos")]
+use vocalink::window as own_window;
+
 use anyhow::{bail, Context, Result};
+use axum::{
+    extract::Request,
+    http::HeaderValue,
+    middleware::{self, Next},
+    response::Response,
+};
 use std::{
     io::{Read, Write},
     net::TcpStream,
@@ -23,41 +43,98 @@ const OPENING: Duration = Duration::from_secs(600);
 /// The file with the running program's secret, in the data folder.
 const SESSION: &str = "session";
 
+/// In the answer to files handed over, when the running program has a window.
+const HAS_WINDOW: &str = "x-vocalink-window";
+
 struct Args {
     port: u16,
     data: PathBuf,
     models: PathBuf,
     exports: PathBuf,
-    /// Use the web browser instead of the app's own window (always so on Linux).
+    /// Where the window keeps its own things.
+    window: PathBuf,
+    /// Use the web browser instead of the app's own window.
     browser: bool,
     open: bool,
     rest: Vec<String>,
 }
 
-fn args() -> Result<Args> {
+/// Where things are kept when nothing else is said.
+struct Folders {
+    data: PathBuf,
+    models: Option<PathBuf>,
+    exports: Option<PathBuf>,
+    window: PathBuf,
+}
+
+fn folder(variable: &str) -> Result<PathBuf> {
+    let value = std::env::var_os(variable).filter(|v| !v.is_empty());
+    Ok(value
+        .with_context(|| format!("{variable} is not set"))?
+        .into())
+}
+
+/// The documents in the user's folder; what can be downloaded or made again
+/// with the other programs' data.
+#[cfg(windows)]
+fn folders() -> Result<Folders> {
+    let home = folder("USERPROFILE")?;
+    let local = folder("LOCALAPPDATA")?.join("VocalInk");
+    Ok(Folders {
+        data: home.join("VocalInk"),
+        models: Some(local.join("models")),
+        exports: Some(home.join("Downloads")),
+        window: local.join("window"),
+    })
+}
+
+#[cfg(not(windows))]
+fn folders() -> Result<Folders> {
     // On a Mac the books go in the home folder itself: iCloud Drive can sync
     // Documents and Desktop, and these should stay on this computer.
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    let (data, models, exports) = if cfg!(target_os = "macos") {
-        (
-            home.join("VocalInk"),
-            Some(home.join("Library/Application Support/VocalInk/models")),
-            Some(home.join("Downloads")),
-        )
+    let home = folder("HOME")?;
+    let share = folder("XDG_DATA_HOME").unwrap_or_else(|_| home.join(".local/share"));
+    let window = share.join("vocalink/window");
+    Ok(if cfg!(target_os = "macos") {
+        Folders {
+            data: home.join("VocalInk"),
+            models: Some(home.join("Library/Application Support/VocalInk/models")),
+            exports: Some(home.join("Downloads")),
+            window,
+        }
     } else if Path::new("data/docs").is_dir()
         && source_checkout(Path::new("."), &std::env::current_exe()?)
     {
         // The folder of the source, where it was before there were packages.
-        (PathBuf::from("data"), None, None)
+        Folders {
+            data: PathBuf::from("data"),
+            models: None,
+            exports: None,
+            window,
+        }
     } else {
-        let downloads = Some(home.join("Downloads")).filter(|d| d.is_dir());
-        (home.join("VocalInk"), None, downloads)
-    };
+        Folders {
+            data: home.join("VocalInk"),
+            models: None,
+            exports: Some(home.join("Downloads")).filter(|d| d.is_dir()),
+            window,
+        }
+    })
+}
+
+fn args() -> Result<Args> {
+    let Folders {
+        data,
+        models,
+        exports,
+        window,
+    } = folders()?;
     let mut a = Args {
         port: 8737,
         data,
         models: PathBuf::new(),
         exports: PathBuf::new(),
+        window,
         browser: false,
         open: true,
         rest: Vec::new(),
@@ -85,6 +162,7 @@ fn args() -> Result<Args> {
     Ok(a)
 }
 
+#[cfg(any(test, not(windows)))]
 /// `./data` is used only in the source folder this program was built in: any
 /// other folder with a `data/docs` in it may hold someone else's books and
 /// settings.
@@ -121,8 +199,9 @@ fn already_running(port: u16) -> bool {
         .is_ok_and(|r| r.ends_with("vocalink"))
 }
 
-/// A POST to the running VocalInk, showing the secret it left for us.
-fn tell_running(a: &Args, path: &str, body: &str) -> Result<serde_json::Value> {
+/// A POST to the running VocalInk, showing the secret it left for us: the
+/// head of its answer and the answer.
+fn tell_running(a: &Args, path: &str, body: &str) -> Result<(String, serde_json::Value)> {
     let key = std::fs::read_to_string(a.data.join(SESSION)).unwrap_or_default();
     let headers = format!(
         "x-vocalink: 1\r\nCookie: vocalink-{}={}\r\nContent-Type: application/json\r\n",
@@ -134,26 +213,29 @@ fn tell_running(a: &Args, path: &str, body: &str) -> Result<serde_json::Value> {
     if !head.starts_with("HTTP/1.1 200") {
         bail!("the running VocalInk refused; is it using another folder?");
     }
-    Ok(serde_json::from_str(body)?)
+    Ok((head.to_lowercase(), serde_json::from_str(body)?))
 }
 
-/// What a second start does: the running program opens the files, and a browser
-/// is opened at it. Nothing is written here.
-fn join_running(a: &Args, url: &str, own_window: bool) -> Result<()> {
-    let handed = if a.rest.is_empty() {
-        Ok(())
-    } else {
-        // It runs in another folder, so it needs whole paths.
-        let paths: std::io::Result<Vec<_>> = a.rest.iter().map(std::path::absolute).collect();
-        serde_json::to_string(&paths?)
-            .map_err(anyhow::Error::from)
-            .and_then(|body| tell_running(a, "/api/files/hand", &body))
-            .map(drop)
-            .context("the running VocalInk did not take the file; open it from there")
-    };
-    if a.open && !own_window {
+/// What a second start does: the running program opens the files and shows its
+/// window; without one, a browser is opened at it. Nothing is written here.
+fn join_running(a: &Args, url: &str) -> Result<()> {
+    // Windows lets only the program just started bring a window to the front,
+    // unless it says who else may.
+    #[cfg(windows)]
+    // SAFETY: takes a number only.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
+    // It runs in another folder, so it needs whole paths.
+    let paths: std::io::Result<Vec<_>> = a.rest.iter().map(std::path::absolute).collect();
+    let handed = serde_json::to_string(&paths?)
+        .map_err(anyhow::Error::from)
+        .and_then(|body| tell_running(a, "/api/files/hand", &body));
+    let has_window = matches!(&handed, Ok((head, _)) if head.contains(HAS_WINDOW));
+    if a.open && !has_window {
         match tell_running(a, "/api/code", "") {
-            Ok(reply) => {
+            Ok((_, reply)) => {
                 let code = reply["code"].as_str().unwrap_or_default();
                 open_browser(&format!("{url}/?k={code}"));
             }
@@ -164,9 +246,36 @@ fn join_running(a: &Args, url: &str, own_window: bool) -> Result<()> {
             }
         }
     }
-    handed
+    match handed {
+        Err(e) if !a.rest.is_empty() => {
+            Err(e.context("the running VocalInk did not take the file; open it from there"))
+        }
+        _ => Ok(()),
+    }
 }
 
+#[cfg(windows)]
+fn open_browser(url: &str) {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    // SAFETY: the strings end in zero and live until the call returns.
+    let done = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            wide("open").as_ptr(),
+            wide(url).as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Above 32 means it worked.
+    if done as usize <= 32 {
+        eprintln!("open {url} yourself");
+    }
+}
+
+#[cfg(not(windows))]
 fn open_browser(url: &str) {
     let program = if cfg!(target_os = "macos") {
         "open"
@@ -178,17 +287,48 @@ fn open_browser(url: &str) {
     }
 }
 
+/// A program without a console has nowhere to write: into the terminal it was
+/// started from, if there is one, and what goes wrong into a log file.
+#[cfg(windows)]
+fn find_somewhere_to_write() {
+    use std::os::windows::io::IntoRawHandle as _;
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: none of these takes a pointer; the log's handle stays open.
+    unsafe {
+        if GetStdHandle(STD_OUTPUT_HANDLE).is_null() {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+        if !GetStdHandle(STD_ERROR_HANDLE).is_null() {
+            return;
+        }
+        let Ok(local) = folder("LOCALAPPDATA") else {
+            return;
+        };
+        let local = local.join("VocalInk");
+        let log = std::fs::create_dir_all(&local)
+            .and_then(|()| std::fs::File::create(local.join("VocalInk.log")));
+        if let Ok(log) = log {
+            SetStdHandle(STD_ERROR_HANDLE, log.into_raw_handle());
+        }
+    }
+}
+
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    find_somewhere_to_write();
     let a = args()?;
     match a.rest.first().map(String::as_str) {
         None => serve(a),
         Some("models") => list_models(),
         Some("transcribe") => {
-            offline()?;
+            offline(&a.models)?;
             transcribe(a)
         }
         Some("stt-worker") => {
-            offline()?;
+            offline(&a.models)?;
             if a.rest.get(1).is_some_and(|s| s == "--probe") {
                 sandbox::prove_no_network()?;
                 println!("blocked");
@@ -239,7 +379,18 @@ fn list_models() -> Result<()> {
 }
 
 /// For the processes that load a model: no network from here on, or no start.
-fn offline() -> Result<()> {
+fn offline(models: &Path) -> Result<()> {
+    // On Windows the helper may read only what it is shown; the folder may be
+    // the usual one, which the command line does not name.
+    #[cfg(windows)]
+    if let Err(e) = std::fs::create_dir_all(models)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| sandbox::allow_read(models))
+    {
+        eprintln!("{e:#}");
+    }
+    #[cfg(not(windows))]
+    let _ = models;
     if let Err(e) = sandbox::cut_network() {
         // The server reads this line and shows it.
         println!("{}", serde_json::json!({ "error": format!("{e:#}") }));
@@ -275,13 +426,12 @@ fn paths(args: &[String]) -> Vec<PathBuf> {
 
 fn serve(a: Args) -> Result<()> {
     let url = format!("http://localhost:{}", a.port);
-    let own_window = cfg!(target_os = "macos") && !a.browser;
     let runtime = tokio::runtime::Runtime::new()?;
     let listener = match runtime.block_on(tokio::net::TcpListener::bind(("127.0.0.1", a.port))) {
         Ok(l) => l,
         Err(e) if already_running(a.port) => {
             println!("VocalInk is already running at {url} ({e})");
-            return join_running(&a, &url, own_window);
+            return join_running(&a, &url);
         }
         Err(e) => return Err(e).context(format!("port {} is taken", a.port)),
     };
@@ -291,17 +441,19 @@ fn serve(a: Args) -> Result<()> {
     // folder can only be read by the user.
     store::write_atomic(&a.data.join(SESSION), token.as_bytes())?;
     let settings = settings::Settings::open(&a.data);
-    // The window's dialogs are answered by the thread that draws it.
-    #[cfg(target_os = "macos")]
-    let (window_dialogs, requests) = dialogs::Window::new();
-    #[cfg(target_os = "macos")]
-    let dialogs: Box<dyn dialogs::Dialogs> = if own_window {
-        Box::new(window_dialogs)
-    } else {
-        Box::new(dialogs::None)
+    let window = match a.browser {
+        true => Option::None,
+        false => own_window::Window::open(&url, &a.window, open_browser),
     };
-    #[cfg(not(target_os = "macos"))]
-    let dialogs: Box<dyn dialogs::Dialogs> = Box::new(dialogs::Programs);
+    let show = window.as_ref().map(|w| w.shower());
+    // The window's dialogs are answered by the thread that draws it.
+    let (window_dialogs, requests) = dialogs::Window::new();
+    let dialogs: Box<dyn dialogs::Dialogs> = match &window {
+        Some(_) => Box::new(window_dialogs),
+        // A browser on a Mac has its own way.
+        Option::None if cfg!(target_os = "macos") => Box::new(dialogs::None),
+        Option::None => Box::new(dialogs::Programs),
+    };
     let app = Arc::new(web::App {
         store,
         net: net::Net::new(settings.get().network),
@@ -322,14 +474,16 @@ fn serve(a: Args) -> Result<()> {
     );
     // The browser's address can be read by others: a code that works once.
     let page = format!("{url}/?k={}", app.codes.issue()?);
-    let quit = app.clone();
-    #[cfg(target_os = "macos")]
-    let opener = app.clone();
+    let (quit, closed, opener) = (app.clone(), app.clone(), app.clone());
     // Reading them may take a converter many seconds; the page asks for them
     // until they are there.
     let (files, reader) = (paths(&a.rest), app.clone());
     std::thread::spawn(move || reader.store.open_pending(&files));
-    let router = web::router(app).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let router = web::router(app)
+        .layer(middleware::from_fn(move |request: Request, next: Next| {
+            shown(show.clone(), request, next)
+        }))
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = async move {
         axum::serve(listener, router)
             .with_graceful_shutdown(async move {
@@ -340,16 +494,33 @@ fn serve(a: Args) -> Result<()> {
             })
             .await
     };
-    #[cfg(target_os = "macos")]
-    if own_window {
+    if let Some(window) = window {
         let open = move |files: Vec<PathBuf>| opener.store.open_pending(&files);
-        return vocalink::window::run(runtime, server, url, page, requests, Arc::new(open));
+        let closed = move || closed.quit.notify_one();
+        return window.run(runtime, server, page, requests, closed, Arc::new(open));
     }
     if a.open {
         open_browser(&page);
     }
     runtime.block_on(server)?;
     Ok(())
+}
+
+/// Files handed over by a second start: the window comes to the front, and the
+/// answer says that there is one. Only the running program's user gets this far.
+async fn shown(
+    show: Option<Arc<dyn Fn() + Send + Sync>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let hand = request.uri().path() == "/api/files/hand";
+    let mut response = next.run(request).await;
+    if let Some(show) = show.filter(|_| hand && response.status().is_success()) {
+        show();
+        let yes = HeaderValue::from_static("1");
+        response.headers_mut().insert(HAS_WINDOW, yes);
+    }
+    response
 }
 
 #[cfg(test)]

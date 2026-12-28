@@ -3,7 +3,9 @@
 name: Mac build
 
 on:
+  # Not for every branch: the machines, Macs above all, are few.
   push:
+    branches: [main, next, release]
   workflow_dispatch:
 
 permissions:

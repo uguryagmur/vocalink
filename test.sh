@@ -45,9 +45,17 @@ heavy() {
 first "build" cargo build --release
 first "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
 first "build tests" cargo test --release --workspace --no-run
+# The window on Linux is a program of its own that needs WebKitGTK.
+if pkg-config --exists webkit2gtk-4.1 2>/dev/null; then
+    first "clippy, the window" cargo clippy --release -p vocalink --features window --all-targets -- -D warnings
+    first "window tests" cargo test --release -p vocalink --features window --bin vocalink-window
+else
+    echo "SKIPPED the Linux window: the development files of webkit2gtk-4.1 are not installed"
+fi
 
 side "format" cargo fmt --all --check
 side "types on a Mac" tests/mac-types.sh
+side "types on Windows" tests/windows-types.sh
 side "licences" python3 tools/third-party.py "$logs/third-party.txt"
 side "unit tests" cargo test --release --workspace --lib --bins -- --nocapture
 for file in tests/*.rs; do

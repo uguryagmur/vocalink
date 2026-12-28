@@ -7,6 +7,9 @@
 //!     vocalink-assistant MODEL.gguf [--kv f16|q8]
 //!     vocalink-assistant --probe
 
+// Started by the app, which has no console; this one must not open one either.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod decide;
 mod engine;
 mod judge;
