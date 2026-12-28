@@ -1,0 +1,26 @@
+/* Diagrams in Markdown documents (ui/js/editor/diagram.js). */
+
+.vi-md p.md-diagram-hidden { display: none; }
+
+.vi-diagram { position: relative; margin: 8px 0; padding: 0; text-align: center; white-space: normal; user-select: none; }
+.vi-diagram button.vi-diagram-open { display: block; width: 100%; padding: 8px 0; border: 1px solid transparent; background: none; cursor: text; }
+.vi-diagram button.vi-diagram-open:hover, .vi-diagram button.vi-diagram-open:focus-visible { border-color: var(--line); }
+.vi-diagram img { max-width: 100%; height: auto; vertical-align: top; }
+.vi-diagram img.vi-diagram-paper, .vi-diagram-code { display: none; }
+.vi-diagram-problem { font: 13px/1.4 var(--ui); color: var(--error); }
+.vi-diagram .vi-diagram-problem { margin: 4px 0; }
+.vi-diagram-tools { position: absolute; z-index: 1; top: 4px; right: 4px; display: flex; gap: 4px; font: 12px/1.3 var(--ui); opacity: 0; pointer-events: none; transition: opacity .15s; }
+.vi-diagram-tools[hidden] { display: none; }
+.vi-diagram:hover .vi-diagram-tools, .vi-diagram:focus-within .vi-diagram-tools { opacity: 1; pointer-events: auto; }
+.vi-diagram-tools button { min-height: 26px; padding: 2px 8px; }
+/* Without a pointer that can hover, they are always there. */
+@media (hover: none) { .vi-diagram-tools { position: static; justify-content: center; opacity: 1; pointer-events: auto; } }
+@media (prefers-reduced-motion: reduce) { .vi-diagram-tools { transition: none; } }
+
+@media print {
+  .vi-md p.md-diagram-line, .vi-diagram-tools, .vi-diagram-problem, .vi-diagram button.vi-diagram-open { display: none; }
+  .vi-diagram { break-inside: avoid; }
+  .vi-diagram img.vi-diagram-paper { display: inline; max-height: 9in; }
+  .vi-diagram img.vi-diagram-paper:not([src]) { display: none; }
+  .vi-diagram-code:not(:empty) { display: block; text-align: left; white-space: pre-wrap; }
+}

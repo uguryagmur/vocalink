@@ -216,6 +216,18 @@ action({
 });
 
 action({
+  id: "diagram", title: "Insert a diagram", when: open, palette: true,
+  voice: {
+    description: "Draw a diagram from the text: the characters and how they relate, the course of the story, a timeline, or a mind map.",
+    parameters: object({ kind: oneOf("characters", "story", "timeline", "mindmap"), about: { ...text, description: "what to show, in the user's words" }, target: TARGET }, ["kind"]),
+  },
+  // A new document is left again; a block in this one is taken back like any text.
+  revert: (app) => (app.docs.current.mode === "markdown" ? undefined : backToDocument(app)),
+  // Without a kind (keys, palette) a template is offered.
+  run: async (app, args) => (await import("./voice/diagram.js")).make(app, args),
+});
+
+action({
   id: "format", title: "Bold, italic or underline", when: open,
   voice: { description: "Make text bold, italic, underlined, or plain again.", parameters: onTarget({ mark: oneOf("bold", "italic", "underline", "plain") }) },
   confirm: asks("Change the format of"),

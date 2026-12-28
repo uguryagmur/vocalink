@@ -18,6 +18,7 @@ DEEP = 6
 SKIP = {"target", "tests", "test", "examples", "docs", "node_modules", ".git"}
 # Files of our own, not from cargo.
 OURS = [("ProseMirror", "MIT", ROOT / "ui/vendor/prosemirror.LICENSE"),
+        ("Mermaid", "MIT and BSD-3-Clause", ROOT / "ui/vendor/mermaid.LICENSE"),
         ("Silero VAD", "MIT", ROOT / "assets/silero-vad.LICENSE")]
 
 
