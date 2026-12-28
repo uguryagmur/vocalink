@@ -15,9 +15,14 @@ Needs macOS 26 or later (Golden Gate is fine) on Apple Silicon.
 5. Drag `dist/VocalInk.app` to Applications and double-click it.
 
 The first time, macOS asks for the microphone, and maybe for speech recognition
-(Apple dictation). Press **Models…** and download *Cohere Transcribe 2* for
-English (2.4 GB, once), and *Whisper large v3 turbo* (0.9 GB) if you write in
-Turkish or want names spelled right.
+(Apple dictation). In **Settings → AI models** download:
+
+- *Cohere Transcribe 2* to dictate in English (2.4 GB, once),
+- *Qwen 3.5 4B* so that spoken commands are understood well (2.7 GB, once),
+- *Whisper large v3 turbo* (0.9 GB) if you write in Turkish or want names
+  spelled right.
+
+The same place deletes a model again and shows the disk space they use.
 
 ## Privacy
 
@@ -25,16 +30,26 @@ What the app does:
 
 - Speech is turned into text, and text into speech, on this computer.
 - The only connections it makes are to download a model **when you press
-  Download** (from huggingface.co; nothing about your writing is sent). Apple
-  dictation may also have macOS fetch Apple's language data the first time.
+  Download** (from huggingface.co; nothing about your writing is sent).
+- **The AI models cannot reach the internet.** Each runs in its own process that
+  switches networking off for itself before it loads anything; the operating
+  system then refuses any connection. Automated tests check this.
 - It has its own window, not a web browser, so no browser extension or browser
   spell-checking service can see the text. The page is not allowed to contact
   anything but the app, and other accounts on the Mac cannot read through it.
 - Books are kept in `~/VocalInk`, which iCloud Drive does not sync.
 
+Where the app's word is not enough:
+
+- **Apple dictation and the Mac's voices** are Apple's. VocalInk starts them
+  without network access, but macOS may do the actual listening and speaking in
+  its own system services, which the app cannot fence in. Apple dictation may
+  also have macOS fetch Apple's language data the first time. If that matters,
+  dictate with a local model.
+
 After the models are downloaded you can prove it: turn Wi-Fi off and everything
 still works. A free firewall such as [LuLu](https://objective-see.org/products/lulu.html)
-will show that VocalInk asks for nothing.
+will show what tries to connect.
 
 What no app can promise, so look after these yourself:
 
@@ -57,15 +72,54 @@ and words still being transcribed can be missing (their recordings are kept).
 
 ## Using it
 
+The tabs: **File** (documents, Word, print, history), **Style** (headings, fonts,
+page), **Voice & AI** (language, model, read aloud), **Settings** (dark theme,
+spoken commands, AI models, shortcut list). **Dictate** is always at the top.
+
 | To | Do |
 |---|---|
-| Dictate | **Dictate** (⌘ ⇧ D). Text appears each time you pause. |
-| New paragraph or line by voice | Say only “new paragraph” / “new line” (“yeni paragraf” / “yeni satır”) |
-| Hear it | **Sentence**, **Paragraph** (⌘ ⇧ R), **Chapter**, **From cursor**, **Selection** |
+| Dictate | **Dictate**. Text appears each time you pause. |
+| Hear it | **Sentence**, **Paragraph**, **Chapter**, **From cursor**, **Selection** |
 | Fix what you heard | **Stop** (Esc) leaves the cursor at that sentence |
 | Make a chapter | Style **Heading 1**; chapters are listed on the left |
 | Get names spelled right | Type them in **Names to recognise** (greyed out if the model ignores them) |
 | Go back | **History** (a version is kept every 10 minutes of writing) |
+
+### Spoken commands
+
+| Say | Get |
+|---|---|
+| begin quote … end quote (also “open quote”, “close quote”, “quote … unquote”) | “…” |
+| comma, period, question mark, exclamation mark, colon, semicolon, dash, dot dot dot | , . ? ! : ; — … |
+| open parenthesis … close parenthesis | (…) |
+| new line, new paragraph | a new line or paragraph |
+| scratch that (on its own) | takes back what you said last |
+| tırnak aç … tırnak kapat, virgül, nokta, soru işareti, yeni satır, yeni paragraf, bunu sil | the same in Turkish |
+
+“He gave me a quote” or “a long probation period” stay as words: a word of your
+story is not removed unless it was clearly a command. With the *Qwen 3.5 4B*
+model you can usually speak without stopping around commands. If a command shows
+up as words, pause briefly before and after it. Without a command model, pause
+around every command. Turkish commands are recognised less well than English.
+
+### Keyboard
+
+| Keys (⌘ on the Mac, Ctrl elsewhere) | Does |
+|---|---|
+| ⌘D, or Control+Space | start or stop dictating |
+| ⌘1 ⌘2 ⌘3 ⌘4 ⌘5 | read sentence, paragraph, chapter, from cursor, selection |
+| ⌘⇧Space | pause or resume reading |
+| Esc or ⌘. | stop reading |
+| ⌥↑ ⌥↓ | previous or next sentence while reading |
+| ⌘⇧, ⌘⇧. | slower or faster voice |
+| ⌘⌥0, ⌘⌥1–3, ⌘⌥T | normal text, heading 1–3, title |
+| ⌘⇧L E R J | align left, centre, right, justify |
+| ⌘S, ⌘⇧S, ⌘O, ⌘P | save, save as Word, open Word file, print |
+| ⌘, ⌘/ | settings, shortcut list |
+| ⌘⇧D | change theme |
+
+⌘Space belongs to Spotlight on a Mac, and Control+Space may switch the keyboard
+language if you have more than one. ⌘D always works.
 
 Nicer Mac voices: System Settings → Accessibility → Read & Speak → System
 voice → manage voices, then download an *Enhanced* or *Premium* one.
@@ -116,18 +170,22 @@ Back up `~/VocalInk`.
 ## Not in this version
 
 Editing tables, pictures, lists, footnotes, headers or page numbers; page breaks
-on screen for new pages; voice commands other than new paragraph/line; iPhone.
+on screen for new pages; iPhone.
 
 ## Development
 
     ./run.sh       # builds and opens the editor in the browser (Linux or Mac)
+    ./test.sh      # every check, see tests/README.md
 
 Documents and models then stay in `./data`; reading aloud on Linux uses
-`espeak-ng`, a robotic stand-in. `cargo test --release` runs the tests (`cmake`
-must be on the path, see `run.sh`). `vocalink transcribe MODEL LANG file.wav…`
-transcribes files, for comparing models.
+`espeak-ng`, a robotic stand-in. `cmake` must be on the path (see `run.sh`).
+`vocalink transcribe MODEL LANG file.wav…` transcribes files, for comparing
+models. The AI uses 70 % of the processor's cores, at most 8; set
+`VOCALINK_THREADS` to change it. How the command model was chosen:
+`experiments/commands/RESULTS.md`.
 
-    src/     the program: documents, Word files, speech, the Mac window
+    src/     the program: documents, Word files, speech, commands, the Mac window
+    llm/     the small program that runs the command model
     ui/      the editor page (plain HTML/JS, built into the program)
     mac/     app bundle script and the Swift helper for Apple dictation
     assets/  logo, icon, and the small Silero speech detector (MIT)
