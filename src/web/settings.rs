@@ -1,9 +1,215 @@
 //! The settings, the computer and the languages.
 
-use super::App;
-use axum::Router;
+use super::{App, Reply, Shared};
+use crate::{
+    languages::LANGUAGES,
+    net,
+    settings::{check_key, Service, Values},
+};
+use anyhow::{anyhow, ensure, Context, Result};
+use axum::{body::Bytes, extract::State, routing::get, Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub fn routes() -> Router<Arc<App>> {
-    Router::new()
+    Router::new().route("/api/settings", get(read).patch(change))
+}
+
+/// A service the settings screen can fill in for the user.
+#[derive(Serialize)]
+struct Suggestion {
+    id: &'static str,
+    name: &'static str,
+    kind: &'static str,
+    url: &'static str,
+    speech_model: Option<&'static str>,
+    assistant_model: Option<&'static str>,
+    /// Where one gets a key: shown as text, never opened by the app.
+    key_url: Option<&'static str>,
+}
+
+/// Model names as the services listed them in December 2026.
+const SERVICES: &[Suggestion] = &[
+    Suggestion {
+        id: "openai",
+        name: "OpenAI",
+        kind: "openai",
+        url: "https://api.openai.com/v1",
+        speech_model: Some("gpt-transcribe"),
+        assistant_model: Some("gpt-6-luna"),
+        key_url: Some("https://platform.openai.com/api-keys"),
+    },
+    Suggestion {
+        id: "groq",
+        name: "Groq",
+        kind: "openai",
+        url: "https://api.groq.com/openai/v1",
+        speech_model: Some("whisper-large-v3-turbo"),
+        assistant_model: Some("openai/gpt-oss-120b"),
+        key_url: Some("https://console.groq.com/keys"),
+    },
+    Suggestion {
+        id: "mistral",
+        name: "Mistral",
+        kind: "openai",
+        url: "https://api.mistral.ai/v1",
+        speech_model: Some("voxtral-mini-latest"),
+        assistant_model: Some("mistral-small-latest"),
+        key_url: Some("https://console.mistral.ai/api-keys"),
+    },
+    Suggestion {
+        id: "openrouter",
+        name: "OpenRouter",
+        kind: "openai",
+        url: "https://openrouter.ai/api/v1",
+        speech_model: Some("openai/whisper-large-v3-turbo"),
+        assistant_model: Some("openai/gpt-6-luna"),
+        key_url: Some("https://openrouter.ai/settings/keys"),
+    },
+    Suggestion {
+        id: "anthropic",
+        name: "Anthropic",
+        kind: "anthropic",
+        url: "https://api.anthropic.com/v1",
+        speech_model: None,
+        assistant_model: Some("claude-haiku-5-5"),
+        key_url: Some("https://platform.claude.com/settings/keys"),
+    },
+    Suggestion {
+        id: "ollama",
+        name: "On this computer (Ollama)",
+        kind: "openai",
+        url: "http://localhost:11434/v1",
+        speech_model: None,
+        assistant_model: Some("qwen3.5:4b"),
+        key_url: None,
+    },
+    Suggestion {
+        id: "lmstudio",
+        name: "On this computer (LM Studio)",
+        kind: "openai",
+        url: "http://localhost:1234/v1",
+        speech_model: None,
+        assistant_model: None,
+        key_url: None,
+    },
+];
+
+/// The settings as the page sees them: never a key, only whether there is one.
+fn shown(app: &App) -> Value {
+    let values = app.settings.get();
+    let service = |which| {
+        let (service, key): (Service, String) = app.settings.service(which);
+        json!({
+            "kind": service.kind, "url": service.url, "model": service.model,
+            "has_key": !key.is_empty(),
+        })
+    };
+    json!({
+        "network": values.network,
+        "language": values.language,
+        "setup_done": values.setup_done,
+        "cloud": { "speech": service("speech"), "assistant": service("assistant") },
+        "services": SERVICES,
+    })
+}
+
+async fn read(State(app): Shared) -> Json<Value> {
+    Json(shown(&app))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Patch {
+    network: Option<bool>,
+    language: Option<String>,
+    setup_done: Option<bool>,
+    cloud: CloudPatch,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CloudPatch {
+    speech: ServicePatch,
+    assistant: ServicePatch,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ServicePatch {
+    kind: Option<String>,
+    url: Option<String>,
+    model: Option<String>,
+    key: Option<String>,
+}
+
+impl ServicePatch {
+    /// Trims what was typed and says plainly what cannot be used.
+    fn check(&mut self, kinds: &[&str]) -> Result<()> {
+        for text in [&mut self.url, &mut self.model, &mut self.key]
+            .into_iter()
+            .flatten()
+        {
+            *text = text.trim().to_string();
+        }
+        if let Some(kind) = &self.kind {
+            ensure!(
+                kind.is_empty() || kinds.contains(&kind.as_str()),
+                "this kind of service cannot be used here"
+            );
+        }
+        if let Some(url) = &mut self.url {
+            *url = url.trim_end_matches('/').to_string();
+            if !url.is_empty() {
+                net::address(url).context("check the address of the service")?;
+            }
+        }
+        if let Some(key) = &self.key {
+            check_key(key)?;
+        }
+        Ok(())
+    }
+
+    fn apply(self, service: &mut Service) {
+        service.kind = self.kind.unwrap_or(std::mem::take(&mut service.kind));
+        service.url = self.url.unwrap_or(std::mem::take(&mut service.url));
+        service.model = self.model.unwrap_or(std::mem::take(&mut service.model));
+    }
+}
+
+async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
+    // The parser's own words could repeat a key.
+    let mut patch: Patch =
+        serde_json::from_slice(&body).map_err(|_| anyhow!("these settings were not understood"))?;
+    // Off takes effect first and even if nothing can be saved.
+    if patch.network == Some(false) {
+        app.net.set(false);
+    }
+    if let Some(code) = &patch.language {
+        let known = code.is_empty() || LANGUAGES.iter().any(|l| l.code == code);
+        if !known {
+            return Err(anyhow!("this language is not known").into());
+        }
+    }
+    patch.cloud.speech.check(&["openai"])?;
+    patch.cloud.assistant.check(&["openai", "anthropic"])?;
+    let network = patch.network;
+    let speech_key = patch.cloud.speech.key.take();
+    let assistant_key = patch.cloud.assistant.key.take();
+    let edit = |values: &mut Values| {
+        values.network = patch.network.unwrap_or(values.network);
+        values.setup_done = patch.setup_done.unwrap_or(values.setup_done);
+        if let Some(language) = patch.language {
+            values.language = language;
+        }
+        patch.cloud.speech.apply(&mut values.cloud.speech);
+        patch.cloud.assistant.apply(&mut values.cloud.assistant);
+    };
+    app.settings
+        .change_with_keys(edit, speech_key.as_deref(), assistant_key.as_deref())?;
+    if let Some(on) = network {
+        app.net.set(on);
+    }
+    Ok(Json(shown(&app)))
 }

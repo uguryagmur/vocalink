@@ -1,5 +1,6 @@
-//! Reads the source: the only address outside this computer is the model
-//! download, and only her pressing Download starts it.
+//! Reads the source: the only addresses outside this computer are the model
+//! download, which only pressing Download starts, and the AI services the
+//! settings suggest, which nothing contacts unless the user chooses one.
 
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
@@ -78,7 +79,7 @@ fn shipped(text: &str) -> &str {
 }
 
 #[test]
-fn the_only_outside_address_is_the_model_download() {
+fn the_only_outside_addresses_are_reviewed_ones() {
     let mut files = sources("src", ".rs");
     files.extend(sources("llm/src", ".rs"));
     files.extend(page(".js"));
@@ -108,10 +109,42 @@ fn the_only_outside_address_is_the_model_download() {
             }
         }
     }
-    assert_eq!(
-        downloads,
-        ["src/models/download.rs: https://{HOST}/{}/resolve/main/{}"]
-    );
+    // The table of suggestions; `key_url` is shown as text.
+    let services = [
+        "https://api.openai.com/v1",
+        "https://platform.openai.com/api-keys",
+        "https://api.groq.com/openai/v1",
+        "https://console.groq.com/keys",
+        "https://api.mistral.ai/v1",
+        "https://console.mistral.ai/api-keys",
+        "https://openrouter.ai/api/v1",
+        "https://openrouter.ai/settings/keys",
+        "https://api.anthropic.com/v1",
+        "https://platform.claude.com/settings/keys",
+    ];
+    let mut reviewed =
+        vec!["src/models/download.rs: https://{HOST}/{}/resolve/main/{}".to_string()];
+    reviewed.extend(services.map(|url| format!("src/web/settings.rs: {url}")));
+    downloads.sort();
+    reviewed.sort();
+    assert_eq!(downloads, reviewed);
+}
+
+/// Who may ask to talk to a host. Each asks the switch for one thing the user
+/// started.
+#[test]
+fn only_reviewed_code_asks_for_a_permit() {
+    let reviewed = [
+        "src/web/assistant.rs",
+        "src/web/models.rs",
+        "src/web/speech.rs",
+    ];
+    for (name, text) in &sources("src", ".rs") {
+        assert!(
+            !shipped(text).contains(".permit(") || reviewed.contains(&name.as_str()),
+            "{name} asks for a permit"
+        );
+    }
 }
 
 /// macOS 27 kills a process that asks for one of Apple's named profiles, which
@@ -167,6 +200,8 @@ fn nothing_else_uses_the_network() {
                 "TcpStream" => &["src/main.rs", "src/sandbox.rs"],
                 "UdpSocket" => &["src/sandbox.rs"],
                 "TcpListener" => &["src/main.rs"],
+                // Where every connection of a permit is checked.
+                "to_socket_addrs" => &["src/net.rs"],
                 _ => &[],
             };
             assert!(

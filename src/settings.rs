@@ -3,9 +3,10 @@
 //! never sent back to the page. What only concerns the page's looks stays in
 //! the page.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
+    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -40,6 +41,32 @@ pub struct Service {
     pub model: String,
 }
 
+/// The API keys. No `Debug`, so that they cannot end up in a log.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Keys {
+    speech: String,
+    assistant: String,
+}
+
+impl Keys {
+    fn of(&mut self, which: &str) -> Option<&mut String> {
+        match which {
+            "speech" => Some(&mut self.speech),
+            "assistant" => Some(&mut self.assistant),
+            _ => None,
+        }
+    }
+}
+
+/// An API key as it may be stored and sent in a request.
+pub fn check_key(key: &str) -> Result<()> {
+    if key.len() > 500 || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        bail!("this does not look like an API key; copy it again without spaces");
+    }
+    Ok(())
+}
+
 pub struct Settings {
     path: PathBuf,
     values: Mutex<Values>,
@@ -68,17 +95,121 @@ impl Settings {
     }
 
     /// The API key of `cloud.speech` or `cloud.assistant`; empty without one.
-    pub fn key(&self, _which: &str) -> String {
-        String::new()
+    pub fn key(&self, which: &str) -> String {
+        self.service(which).1
+    }
+
+    /// `cloud.speech` or `cloud.assistant` together with its key. Taken in one
+    /// step, so that a key never goes to an address that was just changed.
+    pub fn service(&self, which: &str) -> (Service, String) {
+        let values = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        let service = match which {
+            "speech" => values.cloud.speech.clone(),
+            "assistant" => values.cloud.assistant.clone(),
+            _ => Service::default(),
+        };
+        let key = self.keys().of(which).cloned().unwrap_or_default();
+        (service, key)
+    }
+
+    /// Stores the key of `speech` or `assistant`; an empty one removes it.
+    pub fn set_key(&self, which: &str, key: &str) -> Result<()> {
+        check_key(key)?;
+        let _guard = self.values.lock().unwrap_or_else(|e| e.into_inner());
+        let mut keys = self.keys();
+        *keys.of(which).context("there is no such service")? = key.to_string();
+        self.write_keys(&keys)
     }
 
     pub fn change(&self, edit: impl FnOnce(&mut Values)) -> Result<Values> {
+        self.change_with_keys(edit, None, None)
+    }
+
+    /// Changes settings and keys in one step. A service that moves to another
+    /// host loses its key unless a new one comes with the change.
+    pub fn change_with_keys(
+        &self,
+        edit: impl FnOnce(&mut Values),
+        speech: Option<&str>,
+        assistant: Option<&str>,
+    ) -> Result<Values> {
+        for key in [speech, assistant].into_iter().flatten() {
+            check_key(key)?;
+        }
         let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
         let mut new = values.clone();
         edit(&mut new);
+        let moved = |old: &Service, new: &Service| {
+            old.url != new.url
+                && crate::net::address(&old.url).ok() != crate::net::address(&new.url).ok()
+        };
+        let mut keys = self.keys();
+        let mut removed = false;
+        for (key, sent, moved) in [
+            (
+                &mut keys.speech,
+                speech,
+                moved(&values.cloud.speech, &new.cloud.speech),
+            ),
+            (
+                &mut keys.assistant,
+                assistant,
+                moved(&values.cloud.assistant, &new.cloud.assistant),
+            ),
+        ] {
+            if (moved || sent.is_some()) && !key.is_empty() {
+                key.clear();
+                removed = true;
+            }
+        }
+        // Old keys go first and new ones come last: stopped anywhere in between,
+        // no key is left next to an address it was not meant for.
+        if removed {
+            self.write_keys(&keys)?;
+        }
         crate::store::write_atomic(&self.path, &serde_json::to_vec_pretty(&new)?)
             .context("cannot save the settings")?;
         *values = new.clone();
+        if speech.is_some() || assistant.is_some() {
+            if let Some(key) = speech {
+                keys.speech = key.to_string();
+            }
+            if let Some(key) = assistant {
+                keys.assistant = key.to_string();
+            }
+            self.write_keys(&keys)?;
+        }
         Ok(new)
+    }
+
+    fn secrets(&self) -> PathBuf {
+        self.path.with_file_name("secrets.json")
+    }
+
+    fn keys(&self) -> Keys {
+        std::fs::read(self.secrets())
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default()
+    }
+
+    /// Like `write_atomic`, but readable by the user only from the first byte.
+    fn write_keys(&self, keys: &Keys) -> Result<()> {
+        let path = self.secrets();
+        let tmp = path.with_extension("tmp");
+        let write = || -> Result<()> {
+            // A leftover could have other permissions.
+            let _ = std::fs::remove_file(&tmp);
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&tmp)?;
+            file.write_all(&serde_json::to_vec(keys)?)?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &path)?;
+            Ok(())
+        };
+        write().context("cannot save the API key")
     }
 }

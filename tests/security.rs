@@ -9,6 +9,8 @@ mod code;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[path = "security/flow.rs"]
 mod flow;
+#[path = "security/keys.rs"]
+mod keys;
 #[cfg(target_os = "linux")]
 #[path = "security/watch.rs"]
 mod watch;
