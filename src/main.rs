@@ -291,7 +291,6 @@ fn serve(a: Args) -> Result<()> {
     // folder can only be read by the user.
     store::write_atomic(&a.data.join(SESSION), token.as_bytes())?;
     let settings = settings::Settings::open(&a.data);
-    store.open_pending(&paths(&a.rest));
     // The window's dialogs are answered by the thread that draws it.
     #[cfg(target_os = "macos")]
     let (window_dialogs, requests) = dialogs::Window::new();
@@ -326,7 +325,11 @@ fn serve(a: Args) -> Result<()> {
     let quit = app.clone();
     #[cfg(target_os = "macos")]
     let opener = app.clone();
-    let router = web::router(app);
+    // Reading them may take a converter many seconds; the page asks for them
+    // until they are there.
+    let (files, reader) = (paths(&a.rest), app.clone());
+    std::thread::spawn(move || reader.store.open_pending(&files));
+    let router = web::router(app).into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = async move {
         axum::serve(listener, router)
             .with_graceful_shutdown(async move {

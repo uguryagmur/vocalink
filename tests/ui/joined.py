@@ -265,6 +265,25 @@ def test_no_to_the_network(open_page):
     press(p, "Try again")
     p.wait("app.editor.blocks()[0].runs[0].text.endsWith('Tried again.')")
     check("Try again writes it", True)
+    # One that was closed by hand is not sent along with the next.
+    p.context.route("**/api/transcribe?*", refuse)
+    for i in range(2):
+        p.js("app.dictation.start()")
+        asks(p, "list of names")
+        p.js("app.dictation.stop()")
+        while not p.no_dialog():
+            p.button("Not now")
+        p.js("app.dictation.finished()")
+        if i == 0:
+            p.locator(".toast", has_text="recording is kept").get_by_label("Close message").click()
+    tried = []
+    p.context.unroute("**/api/transcribe?*", refuse)
+    p.pg.on("request", lambda r: "/api/transcribe?" in r.url and tried.append(r.url))
+    p.fake.ai.replies = ["Second one.", "Not this one."]
+    press(p, "Try again")
+    p.wait("app.editor.blocks()[0].runs[0].text.endsWith('Second one.')")
+    p.js("app.dictation.finished()")
+    equal("a closed one is not sent along with the next", len(tried), 1)
 
     p.context.route("**/api/engines?*", lambda r: r.fulfill(json={
         "speech": p.fake.speech, "assistant": [], "recommended": {"speech": "speech-best", "assistant": None},
@@ -364,6 +383,39 @@ def test_taking_back(open_page):
     p.context.route("**/api/docs/*/untrash", lambda r: r.fulfill(status=404, json={"error": "Nor in the trash.", "code": None}))
     press(p, "Undo")
     check("a failure is said", "could not be taken back" in p.toasts(), p.toasts())
+    p.close()
+
+
+def test_undo_keeps_what_was_typed(open_page):
+    p = open_page()
+    new(p, "One.")
+    release = []
+    p.context.route("**/api/assistant/write", lambda r: release.append(r))
+    p.fake.ai.calls.append([call("compose", instruction="a poem")])
+    p.js("() => void (window.job = app.assistant.handle({docId: app.docs.current.id, lang: 'en', text: 'Write a poem', raw: 'Write a poem'}))")
+    for _ in range(200):
+        if release:
+            break
+        p.wait_for_timeout(50)
+    p.js("app.editor.focus()")
+    p.type(" Typed.")
+    release[0].fulfill(json={"text": "Rain falls."})
+    p.js("job")
+    check("both are there", "Typed." in p.texts()[0] and "Rain falls." in " ".join(p.texts()), p.texts())
+    press(p, "Undo")
+    p.wait("!app.editor.blocks().some(b => b.runs.some(r => r.text.includes('Rain')))")
+    equal("Undo takes back only the assistant's words", p.texts(), ["One. Typed."])
+    p.close()
+
+
+def test_quit_does_not_cover_a_question(open_page):
+    p = open_page()
+    new(p, "One.")
+    p.js("() => void app.ask({ title: 'First?', buttons: [{ label: 'Yes', value: true, kind: 'primary' }] }).then((v) => (window.answer = v))")
+    p.js("window.quitApp()")
+    equal("the question stays the only one", p.js("[...document.querySelectorAll('dialog[open]')].length"), 1)
+    p.button("Yes")
+    p.wait("window.answer === true")
     p.close()
 
 

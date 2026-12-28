@@ -35,7 +35,7 @@ export function createAssistant(app) {
       return writing ? app.api("/api/assistant/write", request) : app.api("/api/assistant", request);
     };
     if (id !== "cloud") return post(false);
-    return throughNetwork(app, "assistant", (host) => `What you say, the passage to be changed or the text around your cursor, and the document's title are sent to ${host}.`, post);
+    return throughNetwork(app, "assistant", (host) => `What you say, the passage to be changed, the text around your cursor and the document's title are sent to ${host}.`, post);
   }
 
   // Returns why nothing was written, or "".
@@ -144,9 +144,10 @@ export function createAssistant(app) {
           warn("The page was changed since, so use Undo to go back step by step");
           return false;
         }
-        await run();
-        // A document opened again has no history to go back in.
-        if (on === "text" && !stateOf(app).doc.eq(before)) {
+        const undone = await run();
+        // A document opened again has no history to go back in. Otherwise what
+        // differs from before was typed while the model was at work, and stays.
+        if (on === "text" && !undone && !stateOf(app).doc.eq(before)) {
           app.editor.edit((tr) => { tr.replaceWith(0, tr.doc.content.size, before.content); });
         }
       }

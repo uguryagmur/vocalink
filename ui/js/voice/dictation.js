@@ -22,7 +22,7 @@ export function createDictation(app) {
   // Stopped with words still on their way is not idle yet.
   const emit = () => app.emit("dictation", { state: recording ? "listening" : waiting.size ? "thinking" : "idle" });
   const pending = (id, except) => [...waiting].some(([ticket, doc]) => ticket !== except && (!id || doc === id));
-  const say = (text, actions) => app.message(text, { kind: "error", actions });
+  const say = (text, actions, dismissed) => app.message(text, { kind: "error", actions, dismissed });
 
   function engine() {
     const wanted = app.prefs.get("engine") || "local";
@@ -206,7 +206,9 @@ export function createDictation(app) {
           unsent.push([audio, passage]);
           // One message stands for all of them, so its button tries all.
           return void say(`Nothing was sent to ${host}, so what you said is not written. The recording is kept in the audio folder.`,
-            [{ label: "Try again", run: () => unsent.splice(0).forEach((args) => send(...args)) }]);
+            [{ label: "Try again", run: () => unsent.splice(0).forEach((args) => send(...args)) }],
+            // Closed: these are not to be sent with a later one.
+            () => unsent.splice(0));
         }
         app.emit("dictation", { heard: reply.text });
         await app.assistant.handle({ ...passage, ...reply, ticket });

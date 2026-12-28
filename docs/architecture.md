@@ -185,7 +185,7 @@ app.on(event, fn); app.emit(event, detail);   // "document" (another is shown), 
 // "dictation": {state: "idle" | "listening" | "thinking", level: 0..1, heard}; level comes often while
 // listening, heard is the last passage. "reading": {on, paused}. Fields without news are left out.
 
-app.message(text, { kind, actions: [{ label, run, keep }], sticky })   // toast; `keep`: it stays after the button; kind: "info" | "done" | "error"; returns { close() }
+app.message(text, { kind, actions: [{ label, run, keep }], sticky, dismissed })   // toast; `keep`: it stays after the button; kind: "info" | "done" | "error"; returns { close() }
 app.ask({ title, text, buttons: [{ label, value, kind }], input })   // -> value (or {value, input}), null when dismissed
 app.allowNetwork(host, why)      // -> "once" | "always" | null; says that the service sees the IP address
 app.withNetwork(host, why, fn)   // fn(once); on the error "offline" asks, then runs fn again

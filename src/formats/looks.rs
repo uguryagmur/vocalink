@@ -9,8 +9,15 @@ use std::collections::BTreeMap;
 /// and in Word files.
 pub const SCALES: [(&str, f32); 4] = [("title", 2.2), ("h1", 1.7), ("h2", 1.4), ("h3", 1.15)];
 
-/// Bold text at least this much larger than the rest is a heading.
+/// Bold text at least this much larger than the rest is a heading, unless it is
+/// long.
 const LARGER: f32 = 1.08;
+const LONGEST: usize = 200;
+
+/// Word counts in half points.
+fn heading_size(normal: f32, scale: f32) -> f32 {
+    (normal * scale * 2.0).round() / 2.0
+}
 
 pub fn spelled_out(mut doc: Doc) -> Doc {
     let normal = doc.settings.size;
@@ -21,9 +28,9 @@ pub fn spelled_out(mut doc: Doc) -> Doc {
         }
         for run in &mut block.runs {
             run.b |= scale.is_some();
-            let size = normal * scale.map_or(1.0, |(_, scale)| *scale);
-            // Word counts in half points.
-            run.size.get_or_insert((size * 2.0).round() / 2.0);
+            let scale = scale.map_or(1.0, |(_, scale)| *scale);
+            run.size.get_or_insert(heading_size(normal, scale));
+            run.font.get_or_insert_with(|| doc.settings.font.clone());
         }
     }
     doc
@@ -39,6 +46,12 @@ fn usual<T: Ord + Clone>(doc: &Doc, of: impl Fn(&Run) -> T) -> Option<T> {
 }
 
 pub fn recognised(mut doc: Doc) -> Doc {
+    // An empty old Word file comes back with one space in it.
+    if let [only] = &mut doc.blocks[..] {
+        if only.runs.iter().all(|r| r.text == " ") {
+            only.runs.clear();
+        }
+    }
     let (size, font) = (doc.settings.size, doc.settings.font.clone());
     let halves = |r: &Run| (r.size.unwrap_or(size) * 2.0).round() as u32;
     let font_of = |r: &Run| r.font.clone().unwrap_or_else(|| font.clone());
@@ -48,18 +61,18 @@ pub fn recognised(mut doc: Doc) -> Doc {
     let normal = normal as f32 / 2.0;
     for block in &mut doc.blocks {
         let style = heading(block, normal, size);
-        if style == Some("title") && block.align.as_deref() == Some("center") {
+        if style.is_some_and(|(s, _)| s == "title") {
             block.align = None;
         }
         for run in &mut block.runs {
             // What the whole document has is no formatting of its own.
-            run.size = Some(run.size.unwrap_or(size)).filter(|s| *s != normal);
+            let own = style.map_or(normal, |(_, scale)| heading_size(normal, scale));
+            // Another size than ours is kept, so that saving does not change it.
+            run.size = Some(run.size.unwrap_or(size)).filter(|s| *s != own);
             run.font = Some(font_of(run)).filter(|f| *f != usual_font);
-            if style.is_some() {
-                (run.b, run.size) = (false, None);
-            }
+            run.b &= style.is_none();
         }
-        if let Some(style) = style {
+        if let Some((style, _)) = style {
             block.style = style.into();
         }
     }
@@ -68,7 +81,7 @@ pub fn recognised(mut doc: Doc) -> Doc {
     doc
 }
 
-fn heading(block: &Block, normal: f32, default: f32) -> Option<&'static str> {
+fn heading(block: &Block, normal: f32, default: f32) -> Option<(&'static str, f32)> {
     if block.style != "p" {
         return None;
     }
@@ -76,13 +89,17 @@ fn heading(block: &Block, normal: f32, default: f32) -> Option<&'static str> {
     let size = runs.clone().next()?.size.unwrap_or(default);
     let same = runs.all(|r| r.b && (r.size.unwrap_or(default) - size).abs() < 0.1);
     let scale = size / normal;
-    if !same || scale < LARGER {
+    let length: usize = block.runs.iter().map(|r| r.text.chars().count()).sum();
+    if !same || scale < LARGER || length > LONGEST {
         return None;
     }
+    // Our titles are centred.
+    let centred = block.align.as_deref() == Some("center");
+    let far = |s: &(&str, f32)| (s.1 - scale).abs();
     SCALES
-        .iter()
-        .min_by(|a, b| (a.1 - scale).abs().total_cmp(&(b.1 - scale).abs()))
-        .map(|(style, _)| *style)
+        .into_iter()
+        .filter(|(style, _)| centred || *style != "title")
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
 }
 
 #[cfg(test)]
@@ -148,12 +165,49 @@ mod tests {
         for size in [11.0, 12.0, 14.5] {
             let mut doc = doc.clone();
             doc.settings.size = size;
+            doc.settings.font = "Georgia".into();
             let (word, _) = docx::write(&spelled_out(doc.clone()), None).unwrap();
             let (plain, _) = docx::read(&without_styles(&word), "t").unwrap();
             assert!(plain.blocks.iter().all(|b| b.style == "p"));
             let back = recognised(plain);
             assert_eq!(back.blocks, doc.blocks, "{size}");
             assert_eq!(back.settings.size, size);
+            assert_eq!(back.settings.font, "Georgia");
+            // Saving on what was read changes nothing of it.
+            let (again, _) =
+                docx::write(&spelled_out(back.clone()), Some(&without_styles(&word))).unwrap();
+            let (again, _) = docx::read(&without_styles(&again), "t").unwrap();
+            assert_eq!(recognised(again).blocks, doc.blocks, "{size} saved again");
+        }
+    }
+
+    #[test]
+    fn other_programs_headings_keep_their_look() {
+        let long = "Normal text goes on for quite a while, as it does in a letter.";
+        let mut doc = Doc {
+            blocks: vec![
+                block("p", &[("Terms", true, false)]),
+                block("p", &[("Left and large", true, false)]),
+                block(
+                    "p",
+                    &[(&"All of this is said loudly. ".repeat(12), true, false)],
+                ),
+                block("p", &[(long, false, false)]),
+                block("p", &[(&long.repeat(9), false, false)]),
+            ],
+            ..Doc::default()
+        };
+        for (i, size) in [(0, 18.0), (1, 24.0), (2, 14.0)] {
+            doc.blocks[i].runs[0].size = Some(size);
+        }
+        let read = recognised(doc.clone());
+        let styles: Vec<_> = read.blocks.iter().map(|b| b.style.as_str()).collect();
+        assert_eq!(styles, ["h2", "h1", "p", "p", "p"]);
+        let written = spelled_out(read);
+        for i in 0..3 {
+            let (was, is) = (&doc.blocks[i], &written.blocks[i]);
+            assert_eq!((is.runs[0].size, is.runs[0].b), (was.runs[0].size, true));
+            assert_eq!(is.align, was.align);
         }
     }
 
@@ -165,5 +219,10 @@ mod tests {
         };
         assert_eq!(recognised(doc.clone()).blocks, doc.blocks);
         assert!(recognised(Doc::default()).blocks.is_empty());
+        let empty = Doc {
+            blocks: vec![block("p", &[(" ", false, false)])],
+            ..Doc::default()
+        };
+        assert!(recognised(empty).blocks[0].runs.is_empty());
     }
 }

@@ -416,6 +416,9 @@ export function createDocs(app) {
   // Also what closing the app's window does.
   async function quit() {
     if (quitting) return;
+    // A question that waits for its answer must not be covered by another one.
+    const open = document.querySelector("dialog.question[open], dialog.formats[open]");
+    if (open) return void open.querySelector("button, input")?.focus();
     quitting = true;
     try {
       if (!(await app.quietVoice())) return;

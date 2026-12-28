@@ -12,7 +12,7 @@ use crate::{
     settings::Settings, store::Store, worker,
 };
 use axum::{
-    extract::{DefaultBodyLimit, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
     http::{header, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -22,6 +22,7 @@ use axum::{
 use serde_json::{json, Value};
 use std::{
     io::Read as _,
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -48,7 +49,7 @@ pub struct App {
 type Shared = State<Arc<App>>;
 
 /// How long a code that opens the page is good for.
-const CODE_LIVES: Duration = Duration::from_secs(120);
+const CODE_LIVES: Duration = Duration::from_secs(600);
 
 /// 128 random bits as text.
 pub fn secret() -> std::io::Result<String> {
@@ -78,6 +79,39 @@ impl Codes {
         let found = codes.iter().position(|(c, _)| c == code);
         found.map(|i| codes.remove(i)).is_some()
     }
+}
+
+/// Whether a connection comes from a program of this user. Linux says whose
+/// each socket is; elsewhere nothing is known, and the code has to do.
+fn from_this_user(peer: SocketAddr, port: u16) -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    #[cfg(unix)]
+    // SAFETY: takes nothing and cannot fail.
+    let us = unsafe { libc::getuid() };
+    #[cfg(not(unix))]
+    let us = 0;
+    // A browser may use an IPv6 socket for an IPv4 address.
+    ["/proc/net/tcp", "/proc/net/tcp6"]
+        .iter()
+        .filter_map(|table| std::fs::read_to_string(table).ok())
+        .any(|table| owner(&table, peer.port(), port) == Some(us))
+}
+
+/// The user of the socket that connects port `from` to port `to`, in the
+/// format of `/proc/net/tcp`.
+fn owner(table: &str, from: u16, to: u16) -> Option<u32> {
+    let port = |address: &str| u16::from_str_radix(address.rsplit(':').next()?, 16).ok();
+    table.lines().skip(1).find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [_, local, remote, _, _, _, _, user, ..] = fields[..] else {
+            return None;
+        };
+        (port(local) == Some(from) && port(remote) == Some(to))
+            .then(|| user.parse().ok())
+            .flatten()
+    })
 }
 
 struct Error(anyhow::Error);
@@ -124,7 +158,11 @@ async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
     let uri = request.uri();
     let path = uri.path();
     let key = uri.query().and_then(|q| q.strip_prefix("k="));
-    if key.is_some_and(|k| k == app.token || app.codes.take(k, Instant::now())) {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    // Another account may have read the code in the list of processes; it is
+    // not used up by that.
+    let ours = || peer.is_some_and(|p| from_this_user(p.0, app.port));
+    if key.is_some_and(|k| k == app.token || (ours() && app.codes.take(k, Instant::now()))) {
         grant = Some(format!("{cookie}; HttpOnly; SameSite=Strict; Path=/"));
     } else if path.starts_with("/api/")
         && path != "/api/ping"
@@ -222,6 +260,25 @@ mod tests {
         assert!(!codes.take(&code, now));
         let code = codes.issue().unwrap();
         assert!(!codes.take(&code, later + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_connection_shows_whose_it_is() {
+        let table = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+            0: 0100007F:2221 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1\n\
+            1: 0100007F:2221 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1000        0 2 1\n\
+            2: 0100007F:D431 0100007F:2221 01 00000000:00000000 00:00000000 00000000  1001        0 3 1\n";
+        assert_eq!(owner(table, 0xD431, 0x2221), Some(1001));
+        assert_eq!(owner(table, 0xD432, 0x2221), None);
+        // And for real.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = listener.local_addr().unwrap();
+        let browser = std::net::TcpStream::connect(to).unwrap();
+        let from = browser.local_addr().unwrap();
+        assert!(from_this_user(from, to.port()));
+        if cfg!(target_os = "linux") {
+            assert!(!from_this_user(from, to.port() ^ 1));
+        }
     }
 
     #[test]

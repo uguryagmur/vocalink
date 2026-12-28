@@ -3,7 +3,8 @@
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
 
-export function message(text, { kind = "info", actions = [], sticky = false } = {}) {
+// `dismissed` runs when the user closes it without using a button.
+export function message(text, { kind = "info", actions = [], sticky = false, dismissed } = {}) {
   const box = document.querySelector("#toasts");
   // Saying the same thing again replaces it.
   for (const old of box.children) if (old.dataset.text === text) old.remove();
@@ -18,7 +19,7 @@ export function message(text, { kind = "info", actions = [], sticky = false } = 
     };
     toast.append(h("button", { class: "link", onmousedown: (e) => e.preventDefault(), onclick: press }, label));
   }
-  toast.append(h("button", { class: "plain small", "aria-label": "Close message", onclick: close }, icon("close")));
+  toast.append(h("button", { class: "plain small", "aria-label": "Close message", onclick: () => (close(), dismissed?.()) }, icon("close")));
   box.append(toast);
   while (box.children.length > 4) box.firstChild.remove();
   // Longer texts, and those with something to press, stay longer.
@@ -56,7 +57,7 @@ export function dialog({ title, className = "" }, build) {
 }
 
 export function ask({ title, text, buttons = [{ label: "OK", value: true, kind: "primary" }], input, body }) {
-  return dialog({ title, className: "ask" }, (el, close) => {
+  return dialog({ title, className: "ask question" }, (el, close) => {
     const field = input !== undefined && h("input", { type: "text", value: input, "aria-label": title, autofocus: true });
     const primary = buttons.find((b) => b.kind === "primary" || b.kind === "danger") || buttons[0];
     const answer = (value) => close(field && value !== null ? { value, input: field.value } : value);
