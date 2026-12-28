@@ -764,10 +764,7 @@ mod tests {
                     "He called it “a minor setback” and left.",
                 ),
                 ("Single quote home end single quote", "‘Home’"),
-                (
-                    "Start quote, nobody came, end quote.",
-                    "“Nobody came.”",
-                ),
+                ("Start quote, nobody came, end quote.", "“Nobody came.”"),
                 ("Begin quote.", "“"),
                 ("End quote.", "”"),
                 ("Unquote.", "”"),
@@ -790,7 +787,10 @@ mod tests {
                     "It was the worst night of my life, end quote.",
                     "It was the worst night of my life.”",
                 ),
-                ("It was the worst night of my life and quote.", "It was the worst night of my life.”"),
+                (
+                    "It was the worst night of my life and quote.",
+                    "It was the worst night of my life.”",
+                ),
                 ("nobody came end code", "nobody came”"),
                 ("Start of it in quote", "Start of it”"),
                 ("end quote, he said.", ",” he said."),
@@ -811,7 +811,10 @@ mod tests {
                     "When the rain stopped, comma, we went outside, period.",
                     "When the rain stopped, we went outside.",
                 ),
-                ("Where are you going? Question mark.", "Where are you going?"),
+                (
+                    "Where are you going? Question mark.",
+                    "Where are you going?",
+                ),
                 ("Where are you going question mark?", "Where are you going?"),
                 (
                     "Get out of my house! Exclamation mark!",
@@ -833,9 +836,18 @@ mod tests {
                 ("A well-hyphen-known painter.", "A well-known painter."),
                 ("A well hyphen known painter.", "A well-known painter."),
                 ("Well hyphen known.", "Well-known."),
-                ("I thought you loved me dot dot dot", "I thought you loved me…"),
-                ("I thought you loved me. Dot. Dot. Dot.", "I thought you loved me…"),
-                ("I thought you loved me ellipsis.", "I thought you loved me…"),
+                (
+                    "I thought you loved me dot dot dot",
+                    "I thought you loved me…",
+                ),
+                (
+                    "I thought you loved me. Dot. Dot. Dot.",
+                    "I thought you loved me…",
+                ),
+                (
+                    "I thought you loved me ellipsis.",
+                    "I thought you loved me…",
+                ),
                 (
                     "open parenthesis. She was lying. Close parenthesis.",
                     "(She was lying).",
@@ -891,11 +903,19 @@ mod tests {
 
     #[test]
     fn undo_only_as_the_whole_passage() {
-        for said in ["scratch that", "Scratch that.", "Cratch that!", "Delete that"] {
+        for said in [
+            "scratch that",
+            "Scratch that.",
+            "Cratch that!",
+            "Delete that",
+        ] {
             assert_eq!(run(said, "en", false), "<undo>");
         }
         assert_eq!(run("Bunu sil.", "tr", false), "<undo>");
-        assert_eq!(run("Please delete that.", "en", false), "Please delete that.");
+        assert_eq!(
+            run("Please delete that.", "en", false),
+            "Please delete that."
+        );
     }
 
     #[test]
@@ -904,10 +924,7 @@ mod tests {
             "tr",
             false,
             &[
-                (
-                    "tırnak aç bu bir kabustu tırnak kapat",
-                    "“Bu bir kabustu”",
-                ),
+                ("tırnak aç bu bir kabustu tırnak kapat", "“Bu bir kabustu”"),
                 (
                     "Tırnak aç bu bir kabustu, tırnak kapat.",
                     "“Bu bir kabustu.”",
@@ -954,7 +971,10 @@ mod tests {
         let asked = |text: &str| {
             let mut seen = Vec::new();
             apply(text, "en", false, &mut |d| {
-                seen.push(format!("{}|{}|{}|{}", d.before, d.phrase, d.after, d.meaning));
+                seen.push(format!(
+                    "{}|{}|{}|{}",
+                    d.before, d.phrase, d.after, d.meaning
+                ));
                 None
             });
             seen
@@ -992,8 +1012,20 @@ mod tests {
         };
         // None of these words is part of any command.
         let en = [
-            "Anna", "nightmare", "was", "the", "A", "of", "to", "we", "I", "don't", "well-known",
-            "1984", "scratch", "that",
+            "Anna",
+            "nightmare",
+            "was",
+            "the",
+            "A",
+            "of",
+            "to",
+            "we",
+            "I",
+            "don't",
+            "well-known",
+            "1984",
+            "scratch",
+            "that",
         ];
         let tr = ["Ayşe", "kabus", "bir", "Işık", "İzmir", "o", "son", "bunu"];
         let marks = ["", "", "", ",", ".", "?", "!", "\"", "…"];

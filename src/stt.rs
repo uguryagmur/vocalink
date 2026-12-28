@@ -1,14 +1,16 @@
 //! Speech to text. Two engines: a local model (transcribe.cpp) and, on a Mac,
 //! Apple's own dictation through a small Swift helper.
 
-use crate::worker::offline_command;
+use crate::{threads, worker::offline_command};
 use anyhow::{bail, Context, Result};
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
 };
-use transcribe_cpp::{Feature, Model, RunOptions, Session, VadOptions, VadSession};
+use transcribe_cpp::{
+    Feature, Model, RunOptions, Session, SessionOptions, VadOptions, VadSession, VadSessionOptions,
+};
 
 /// Silero speech detector (MIT), small enough to build into the program.
 const VAD_MODEL: &[u8] = include_bytes!("../assets/silero-vad-v6.2-F32.gguf");
@@ -27,7 +29,11 @@ impl Detector {
             std::fs::create_dir_all(dir)?;
             std::fs::write(&path, VAD_MODEL)?;
         }
-        let session = Model::load(&path)?.vad_session()?;
+        let options = VadSessionOptions {
+            n_threads: threads::for_ai(),
+            ..Default::default()
+        };
+        let session = Model::load(&path)?.vad_session_with(&options)?;
         Ok(Detector { session })
     }
 
@@ -59,7 +65,10 @@ impl Engine {
             // Free the previous model first, so two are never in memory together.
             self.loaded = None;
             let model = Model::load(path).context("cannot load the model")?;
-            let session = model.session()?;
+            let session = model.session_with(&SessionOptions {
+                n_threads: threads::for_ai(),
+                ..Default::default()
+            })?;
             self.loaded = Some((path.to_path_buf(), model, session));
         }
         let (_, model, session) = self.loaded.as_mut().context("no model")?;

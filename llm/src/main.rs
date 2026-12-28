@@ -53,7 +53,11 @@ const EXAMPLES_EN: &[(&str, &str, &str)] = &[
     ("It was a happy [[period]] in our lives.", "period", "no"),
     ("Sales rose in the [[colon]] market.", "colon", "no"),
     ("Remember this [[colon]] trust nobody.", "colon", "yes"),
-    ("He sighed [[new line]] The clock struck two.", "new line", "yes"),
+    (
+        "He sighed [[new line]] The clock struck two.",
+        "new line",
+        "yes",
+    ),
     ("They sell a [[new line]] of hats.", "new line", "no"),
 ];
 const EXAMPLES_TR: &[(&str, &str, &str)] = &[
@@ -63,7 +67,11 @@ const EXAMPLES_TR: &[(&str, &str, &str)] = &[
     ("Bu çok önemli bir [[nokta]] bence.", "period", "no"),
     ("Şunu unutma [[iki nokta]] kimseye güvenme.", "colon", "yes"),
     ("Tahtada [[iki nokta]] vardı.", "colon", "no"),
-    ("İçini çekti [[yeni satır]] Saat ikiyi vurdu.", "new line", "yes"),
+    (
+        "İçini çekti [[yeni satır]] Saat ikiyi vurdu.",
+        "new line",
+        "yes",
+    ),
     ("Firma [[yeni satır]] açacak.", "new line", "no"),
 ];
 
@@ -101,7 +109,10 @@ fn turn(out: &mut String, marks: [&str; 2], text: &str) {
 }
 
 fn variant() -> u32 {
-    std::env::var("V").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
+    std::env::var("V")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
 }
 
 fn mark(meaning: &str) -> &'static str {
@@ -128,7 +139,11 @@ fn both(passage: &str, meaning: &str) -> String {
     let (a, rest) = passage.split_once("[[").unwrap_or((passage, ""));
     let (p, b) = rest.split_once("]]").unwrap_or((rest, ""));
     let m = mark(meaning);
-    let typed = if m.starts_with(' ') { format!("{}{m}{b}", a.trim_end()) } else { format!("{}{m}{b}", a.trim_end()) };
+    let typed = if m.starts_with(' ') {
+        format!("{}{m}{b}", a.trim_end())
+    } else {
+        format!("{}{m}{b}", a.trim_end())
+    };
     format!("{}|{}", typed.trim(), format!("{a}{p}{b}").trim())
 }
 
@@ -139,7 +154,13 @@ fn ask_text(passage: &str, meaning: &str) -> String {
     }
     let pair = both(passage, meaning);
     let (typed, words) = pair.split_once('|').unwrap();
-    let phrase = passage.split_once("[[").unwrap().1.split_once("]]").unwrap().0;
+    let phrase = passage
+        .split_once("[[")
+        .unwrap()
+        .1
+        .split_once("]]")
+        .unwrap()
+        .0;
     match v {
         6 => format!("Which did she mean?\nA: {typed}\nB: {words}"),
         7 => format!("She said aloud: {words}\nShould the typist write it as: {typed}"),
@@ -169,8 +190,24 @@ fn prompt(t: &Template, q: &Question) -> String {
     };
     turn(&mut out, t.system, system);
     for (passage, meaning, answer) in examples {
-        let answer = &if v == 3 { if *answer == "yes" { "no" } else { "yes" } } else { *answer };
-        let answer = &if v == 6 { if *answer == "yes" { "A" } else { "B" } } else { *answer };
+        let answer = &if v == 3 {
+            if *answer == "yes" {
+                "no"
+            } else {
+                "yes"
+            }
+        } else {
+            *answer
+        };
+        let answer = &if v == 6 {
+            if *answer == "yes" {
+                "A"
+            } else {
+                "B"
+            }
+        } else {
+            *answer
+        };
         turn(&mut out, t.user, &ask_text(passage, meaning));
         turn(&mut out, t.assistant, answer);
     }
@@ -236,8 +273,16 @@ impl Judge<'_> {
                 .map(|t| logits[t.0 as usize])
                 .fold(f32::NEG_INFINITY, f32::max)
         };
-        let mut score = if variant() == 6 { let a = answers(self.model, &["A"])?; let b = answers(self.model, &["B"])?; best(&a) - best(&b) } else { best(&self.yes) - best(&self.no) };
-        if variant() == 3 { score = -score; }
+        let mut score = if variant() == 6 {
+            let a = answers(self.model, &["A"])?;
+            let b = answers(self.model, &["B"])?;
+            best(&a) - best(&b)
+        } else {
+            best(&self.yes) - best(&self.no)
+        };
+        if variant() == 3 {
+            score = -score;
+        }
         eprintln!("SCORE\t{}\t{}\t{}\t{score}", q.before, q.phrase, q.after);
         let yes = score > 0.0;
         self.held = tokens;

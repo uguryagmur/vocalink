@@ -7,6 +7,7 @@ mod models;
 mod sandbox;
 mod store;
 mod stt;
+mod threads;
 mod tts;
 mod web;
 #[cfg(target_os = "macos")]
