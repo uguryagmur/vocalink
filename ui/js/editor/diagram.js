@@ -8,6 +8,11 @@ const LIBRARY = "/vendor/mermaid.min.js";
 const SECURE = ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "theme", "themeVariables",
   "themeCSS", "themeStyle", "fontFamily", "imageLabels", "linkSchemes"];
 const AFTER_TYPING = 500;
+// Drawing happens in the window itself and cannot be stopped: a diagram beyond
+// these is drawn only when asked, or a file could freeze the app at every start.
+const LONGEST = 10000;
+const MOST_LINES = 300;
+const tooLarge = (text) => text.length > LONGEST || text.split(/[\n;]/).length > MOST_LINES;
 
 // The colours of the pages in base.css. The light ones are also what is printed,
 // copied and saved: paper is white.
@@ -144,16 +149,30 @@ export function picture(edit) {
   const image = element("img", "vi-diagram-screen", { alt: "Diagram" });
   const paper = element("img", "vi-diagram-paper", { alt: "Diagram" });
   const problem = element("p", "vi-diagram-problem", { role: "status" });
+  const anyway = element("button", "vi-diagram-anyway", { type: "button" });
+  anyway.textContent = "Draw it anyway";
   const tools = element("div", "vi-diagram-tools", { role: "toolbar", "aria-label": "Diagram" });
   const code = element("pre", "vi-diagram-code");
   open.append(image);
   open.hidden = problem.hidden = tools.hidden = true;
-  dom.append(tools, open, paper, problem, code);
+  anyway.hidden = true;
+  dom.append(tools, open, paper, problem, anyway, code);
 
-  let source = null, theme = null, good = null, timer = 0, turn = 0;
+  let source = null, theme = null, good = null, timer = 0, turn = 0, asked = false;
 
   async function render() {
     const mine = ++turn, wanted = theme, text = source;
+    anyway.hidden = asked || !tooLarge(text);
+    if (!anyway.hidden) {
+      good = null;
+      paper.removeAttribute("src");
+      open.hidden = tools.hidden = true;
+      problem.textContent = "This diagram is very large, so it was not drawn: drawing it could freeze the window for a while.";
+      problem.hidden = false;
+      code.textContent = text;
+      dom.dataset.state = "large";
+      return;
+    }
     try {
       const shown = await draw(text, wanted);
       const light = wanted === "light" ? shown : await draw(text, "light");
@@ -201,6 +220,13 @@ export function picture(edit) {
   });
   act("Save as PNG", async () => ask("vi-diagram-save", { kind: "png", blob: await png(good) }));
   act("Save as SVG", async () => ask("vi-diagram-save", { kind: "svg", blob: new Blob([good.svg], { type: "image/svg+xml" }) }));
+
+  anyway.onclick = () => {
+    asked = true;
+    anyway.hidden = problem.hidden = true;
+    dom.dataset.state = "drawing";
+    render();
+  };
 
   // A click must not take the focus from the text: the lines would move.
   dom.addEventListener("mousedown", (e) => e.preventDefault());

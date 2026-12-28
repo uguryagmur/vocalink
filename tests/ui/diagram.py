@@ -142,6 +142,17 @@ def test_pictures(open_page):
     p.open("```mermaid\nflowchart LR\n  a-->b")
     equal("an unfinished block is left as it is", p.js("document.querySelectorAll('.vi-diagram').length"), 0)
 
+    # A very large one is not drawn unasked: it would freeze the window.
+    for large in ("\n".join(f"  a{i}-->b{i}" for i in range(301)), "  a[" + "x" * 10000 + "]", "  " + "a-->b;" * 301):
+        p.open(f"```mermaid\nflowchart LR\n{large}\n```\n\nx")
+        p.wait("document.querySelector('.vi-diagram').dataset.state === 'large'")
+        check("said instead of drawn", "very large" in p.pg.inner_text(".vi-diagram-problem")
+              and not p.pg.is_visible(".vi-diagram-open"))
+    p.open("```mermaid\nflowchart LR\n" + "  a-->b\n" * 301 + "```\n\nx")
+    p.pg.click(".vi-diagram-anyway")
+    p.drawn()
+    check("drawn when asked", not p.pg.is_visible(".vi-diagram-problem") and not p.pg.is_visible(".vi-diagram-anyway"))
+
     # The arrow keys reach the lines behind a picture, from both sides.
     p.open(DOC)
     for start, key in ((1, "ArrowDown"), (6, "ArrowUp")):

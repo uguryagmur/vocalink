@@ -194,9 +194,9 @@ impl Count {
             self.0[level + 1..].fill(0);
             return Some(self.0[level]);
         }
-        if level == 0 {
-            self.0.fill(0);
-        }
+        // Numbers below a shallower item start again, as on the screen
+        // (ui/js/editor/lists.js).
+        self.0[if level == 0 { 0 } else { level + 1 }..].fill(0);
         None
     }
 
@@ -254,6 +254,16 @@ mod tests {
         let doc: Doc = serde_json::from_str(newer).unwrap();
         assert_eq!((doc.blocks[0].runs[0].text.as_str(), doc.fields), ("a", 0));
         assert!(!serde_json::to_string(&doc).unwrap().contains("fields"));
+    }
+
+    /// The page takes the same table (tests/ui/editor.py).
+    #[test]
+    fn lists_are_numbered_as_on_the_screen() {
+        let table = include_str!("../tests/samples/fields.json");
+        let table: serde_json::Value = serde_json::from_str(table).unwrap();
+        let blocks: Vec<Block> = serde_json::from_value(table["numbered"].clone()).unwrap();
+        let numbers: Vec<Option<u32>> = serde_json::from_value(table["numbers"].clone()).unwrap();
+        assert_eq!(list_numbers(&blocks), numbers);
     }
 
     #[test]

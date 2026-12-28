@@ -58,7 +58,7 @@ async fn transcribe(
 ) -> Reply<Json<Value>> {
     // Stored before anything else can fail, so the words are never lost.
     let wav = app.store.save_audio(&q.doc, &body)?;
-    // Renamed only when its words are handed back; until then it stays longer.
+    // Marked only when its words are safe; until then it stays longer.
     let recording = wav.clone();
     let language = languages::get(&q.lang);
     if language.code != q.lang {
@@ -114,8 +114,18 @@ async fn transcribe(
     };
     // Before the commands, so that dictated brackets are never taken for noise.
     let text = without_noise(&text);
-    if !commands || text.is_empty() {
-        app.store.delivered(&recording);
+    if text.is_empty() {
+        // Speech of which nothing was written down (too quiet, another
+        // language) is only in the recording.
+        if let Ok(false) = app.stt.has_speech(recording.clone()).await {
+            app.store.delivered(&recording);
+        }
+        return Ok(Json(
+            json!({ "text": text, "raw": text, "action": null, "warning": warning }),
+        ));
+    }
+    if !commands {
+        app.store.answered(&q.doc, recording);
         return Ok(Json(
             json!({ "text": text, "raw": text, "action": null, "warning": warning }),
         ));
@@ -147,7 +157,7 @@ async fn transcribe(
         json!({ "text": text, "raw": raw, "action": action, "warning": warning })
     })
     .await?;
-    store.store.delivered(&recording);
+    store.store.answered(&q.doc, recording);
     Ok(Json(reply))
 }
 

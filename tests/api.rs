@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use serde_json::{json, Value};
 use std::{
-    io::Write,
+    io::{BufRead as _, Read as _, Write},
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -303,6 +303,86 @@ fn a_recording_is_renamed_once_its_words_are_handed_back() {
     assert_eq!(r.status, 400);
     assert_eq!(names().len(), 3);
     assert!(!names()[2].ends_with(".done.wav"), "{:?}", names());
+}
+
+/// A speech service on this computer that writes `text` for anything.
+fn speech_service(server: &Server, text: &'static str) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = std::io::BufReader::new(stream.unwrap());
+            let mut length = 0;
+            let mut line = String::new();
+            while stream.read_line(&mut line).unwrap() > 2 {
+                let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            stream.read_exact(&mut vec![0; length]).unwrap();
+            let body = json!({ "text": text }).to_string();
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let settings = json!({ "cloud": { "speech": { "kind": "openai", "url": url, "model": "m" } } });
+    let r = server.request("PATCH", "/api/settings", settings.to_string().as_bytes());
+    assert_eq!(r.status, 200);
+}
+
+/// The page may be closed before it has stored the words, and speech may come
+/// back as nothing: the recording then stays.
+#[test]
+fn a_recording_is_marked_only_once_its_words_are_stored() {
+    let Some(audio) = speech("Yesterday my sister walked to the market.") else {
+        eprintln!("SKIPPED recordings of speech: espeak-ng is missing");
+        return;
+    };
+    let server = Server::start();
+    let mut doc = new_doc(&server, "Book");
+    let id = doc["id"].as_str().unwrap().to_string();
+    let dir = server.data().join("data/audio").join(&id);
+    let marked = || {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().ends_with(".done.wav")
+            })
+            .count()
+    };
+    let say = |doc: &Value| {
+        let path = format!("/api/transcribe?doc={id}&engine=cloud&lang=en");
+        let r = server.request("POST", &path, &audio);
+        assert_eq!(r.status, 200, "{} for {}", r.json(), doc["id"]);
+        r.json()["text"].as_str().unwrap().to_string()
+    };
+    let put = |doc: &mut Value| {
+        let body = doc.to_string();
+        let r = server.request("PUT", &format!("/api/docs/{id}"), body.as_bytes());
+        assert_eq!(r.status, 200);
+        doc["rev"] = r.json()["rev"].clone();
+    };
+
+    speech_service(&server, "(inaudible)");
+    assert_eq!(say(&doc), "");
+    assert_eq!(marked(), 0, "speech nobody wrote down");
+
+    speech_service(&server, "To the market.");
+    assert_eq!(say(&doc), "To the market.");
+    assert_eq!(marked(), 0, "the page has not stored it");
+    doc["title"] = json!("Another name");
+    put(&mut doc);
+    assert_eq!(marked(), 0, "the text is still the old one");
+    doc["blocks"][1]["runs"][0]["text"] = json!("To the market.");
+    put(&mut doc);
+    assert_eq!(marked(), 1);
 }
 
 #[test]
@@ -667,7 +747,7 @@ fn a_real_passage_goes_through_the_worker() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_browser_is_started_with_a_code_that_works_once() {
-    use std::io::{BufRead as _, BufReader};
+    use std::io::BufReader;
     use std::process::{Command, Stdio};
     let dir = Temp::new();
     let opener = dir.0.join("xdg-open");
@@ -730,7 +810,7 @@ fn a_browser_is_started_with_a_code_that_works_once() {
 #[cfg(target_os = "linux")]
 #[test]
 fn data_next_to_the_current_folder_is_used_only_in_the_source() {
-    use std::io::{BufRead as _, BufReader};
+    use std::io::BufReader;
     use std::process::{Command, Stdio};
     let says = |program: &Path, folder: &Path| {
         let port = std::net::TcpListener::bind("127.0.0.1:0")

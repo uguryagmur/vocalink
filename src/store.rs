@@ -40,6 +40,9 @@ pub struct Store {
     /// Held while recordings are added or cleared away, so that a new one never
     /// loses its folder.
     audio: Mutex<()>,
+    /// Recordings whose words were sent to the page, by document, until it has
+    /// stored them.
+    answered: Mutex<HashMap<String, Vec<PathBuf>>>,
     /// What the list shows, so that it does not read every book every time;
     /// valid while the document's file has this time and size.
     listed: Mutex<HashMap<PathBuf, (SystemTime, u64, DocInfo)>>,
@@ -209,20 +212,53 @@ fn over_file(format: &Format, doc: &Doc, base: Option<&[u8]>) -> Result<Saved> {
 
 /// A title as a file name.
 pub fn file_name(title: &str) -> String {
+    // What Windows refuses is left out everywhere: files travel.
     let name: String = title
         .chars()
-        .map(|c| {
-            if "/\\:".contains(c) || c.is_control() {
-                '-'
-            } else {
-                c
-            }
+        .filter(|&c| c != '?' && c != '*')
+        .map(|c| match c {
+            '"' => '\'',
+            c if "/\\:<>|".contains(c) || c.is_control() => '-',
+            c => c,
         })
         .take(100)
         .collect();
-    match name.trim().trim_start_matches('.') {
+    let name = name.trim().trim_start_matches('.');
+    let name = name.trim_end_matches(['.', ' ']);
+    // Names Windows keeps for devices, with any ending.
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || numbered.is_some_and(|n| n.len() == 1 && ('1'..='9').any(|d| n.starts_with(d)));
+    match name {
         "" => "Untitled".into(),
+        name if device => format!("_{name}"),
         name => name.into(),
+    }
+}
+
+/// `canonicalize` without the `\\?\` that Windows puts in front: it is shown
+/// to the user, and file dialogs do not understand it.
+fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(path).map(plain_path)
+}
+
+fn plain_path(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    let short = match (text.strip_prefix(r"\\?\UNC\"), text.strip_prefix(r"\\?\")) {
+        (Some(share), _) => format!(r"\\{share}"),
+        (None, Some(rest)) if rest.get(1..2) == Some(":") => rest.to_string(),
+        _ => return path,
+    };
+    // Without the prefix Windows would take these for another name.
+    match short.split('\\').any(|p| p.ends_with(['.', ' '])) {
+        true => path,
+        false => short.into(),
     }
 }
 
@@ -292,6 +328,7 @@ impl Store {
             lock: Mutex::new(()),
             files: Mutex::new(()),
             audio: Mutex::new(()),
+            answered: Mutex::default(),
             listed: Mutex::new(HashMap::new()),
             pending: Mutex::default(),
         })
@@ -366,21 +403,36 @@ impl Store {
             _ => None,
         };
         let others = formats::FORMATS.iter().filter(|_| own.is_none());
-        let mut file = None;
+        let mut files = Vec::new();
         for format in own.into_iter().chain(others) {
             if let Some(bytes) = self.base(&doc, format)? {
-                file = Some((format, bytes));
+                files.push((format, bytes));
                 break;
             }
         }
-        match file {
-            // It stays as it is until its file can be read.
-            Some((format, bytes)) => {
-                if formats::upgrade(&mut doc, format, &bytes).is_err() {
-                    return Ok(doc);
+        // The file it came from may hold more than the one it was saved as
+        // since, and a later export can still build on it.
+        if let (Some(own), Some(original)) = (own, &doc.original) {
+            check_id(original)?;
+            let dir = self.root.join("originals");
+            for format in formats::FORMATS.iter().filter(|f| f.id != own.id) {
+                let names = format.extensions.iter();
+                let mut paths = names.map(|e| dir.join(format!("{original}.{e}")));
+                if let Some(path) = paths.find(|p| p.is_file()) {
+                    files.push((format, read_file(&path)?));
                 }
             }
-            None => doc.fields = crate::doc::FIELDS,
+        }
+        if files.is_empty() {
+            doc.fields = crate::doc::FIELDS;
+        }
+        for (format, bytes) in files {
+            // It stays as it is until its files can be read.
+            let fields = doc.fields;
+            if formats::upgrade(&mut doc, format, &bytes).is_err() {
+                doc.fields = fields;
+                return Ok(doc);
+            }
         }
         self.put(&doc)?;
         Ok(doc)
@@ -420,6 +472,13 @@ impl Store {
         // The page does not send it.
         doc.fields = old.fields;
         self.put(&doc)?;
+        // Only a change of the text can hold what was said.
+        if doc.blocks != old.blocks {
+            let stored = lock(&self.answered).remove(&doc.id);
+            for recording in stored.unwrap_or_default() {
+                self.delivered(&recording);
+            }
+        }
         Ok(doc.rev)
     }
 
@@ -551,8 +610,7 @@ impl Store {
 
     /// The document of a file: the one it already has, or a new one.
     pub fn open_file(&self, path: &Path) -> Result<(Doc, Vec<String>)> {
-        let path =
-            fs::canonicalize(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let path = real_path(path).with_context(|| format!("cannot read {}", path.display()))?;
         let name = path
             .to_str()
             .and_then(|_| path.file_name()?.to_str())
@@ -680,7 +738,7 @@ impl Store {
         anyhow::ensure!(path.to_str().is_some(), "please choose another file name");
         let base = self.base(&doc, format)?;
         let own = matches!(&doc.home, Home::File(f)
-            if fs::canonicalize(&path).is_ok_and(|p| p == f.path));
+            if real_path(&path).is_ok_and(|p| p == f.path));
         let saved = match own {
             true => over_file(format, &doc, base.as_deref())?,
             false => new_copy(format, &doc, base.as_deref())?,
@@ -709,7 +767,7 @@ impl Store {
         })?;
         write_atomic(&self.last_written(&doc.id, format)?, bytes)?;
         let home = Home::File(FileHome {
-            path: fs::canonicalize(&path)?,
+            path: real_path(&path)?,
             format: format.id.into(),
             saved_rev: doc.rev,
             sum: sum(bytes),
@@ -785,7 +843,15 @@ impl Store {
         Ok(path)
     }
 
-    /// The words of this recording have reached the page: it may go soon.
+    /// The words of this recording are on their way to the page. It is marked
+    /// once the document's next change is stored; one that never is stays as
+    /// long as an undelivered one.
+    pub fn answered(&self, id: &str, recording: PathBuf) {
+        let mut answered = lock(&self.answered);
+        answered.entry(id.to_string()).or_default().push(recording);
+    }
+
+    /// Nothing of this recording is still needed: it may go soon.
     pub fn delivered(&self, recording: &Path) {
         // Under the old name it is only kept longer.
         if let Err(e) = fs::rename(recording, recording.with_extension("done.wav")) {
@@ -904,6 +970,58 @@ mod tests {
         let doc = store.load("1700000000000").unwrap();
         assert_eq!((&doc.blocks[0].list, doc.fields), (&None, FIELDS));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_older_document_saved_as_markdown_still_takes_from_its_word_file() {
+        let (store, dir) = temp();
+        let word = formats::by_id("docx").unwrap();
+        let block = |s| crate::doc::Block {
+            style: "p".into(),
+            runs: vec![crate::doc::Run {
+                text: "item".into(),
+                s,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let file = Doc {
+            title: "t".into(),
+            blocks: vec![block(true)],
+            ..Doc::default()
+        };
+        let bytes = (word.save)(&file, None).unwrap().bytes;
+        fs::write(dir.join("originals/1699999999999.docx"), bytes).unwrap();
+        fs::write(dir.join("originals/1700000000000.last.md"), "item\n").unwrap();
+        let old = r#"{"id":"1700000000000","title":"Old","rev":7,"blocks":[{"style":"p","runs":[{"text":"item"}]}],"original":"1699999999999","home":{"kind":"file","path":"/x.md","format":"md","saved_rev":7,"sum":""}}"#;
+        fs::write(dir.join("docs/1700000000000.json"), old).unwrap();
+        let doc = store.load("1700000000000").unwrap();
+        assert_eq!(doc.blocks, [block(true)]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn names_and_paths_suit_windows() {
+        for (title, name) in [
+            ("Who's there?", "Who's there"),
+            (r#"a*b "c" <d>|e"#, "ab 'c' -d--e"),
+            ("The end...", "The end"),
+            ("con", "_con"),
+            ("LPT1.old", "_LPT1.old"),
+            ("Conrad", "Conrad"),
+            ("COM10", "COM10"),
+            ("??", "Untitled"),
+        ] {
+            assert_eq!(file_name(title), name);
+        }
+        for (long, short) in [
+            (r"\\?\C:\Users\a.txt", r"C:\Users\a.txt"),
+            (r"\\?\UNC\server\share\a.txt", r"\\server\share\a.txt"),
+            (r"\\?\C:\odd.\a.txt", r"\\?\C:\odd.\a.txt"),
+            ("/home/a.txt", "/home/a.txt"),
+        ] {
+            assert_eq!(plain_path(long.into()), Path::new(short));
+        }
     }
 
     #[test]

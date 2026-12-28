@@ -6,7 +6,7 @@ Playwright (with Chromium) and a built target/release/vocalink:
 It starts its own server with temporary folders and answers the test page
 itself; nothing but the program's own files is loaded."""
 
-import random, shutil, sys, tempfile, traceback
+import json, random, shutil, sys, tempfile, traceback
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -165,6 +165,21 @@ def test_round_trip(open_page):
         p.open(source, mode, focus=False)
         equal(f"{mode} lines are not changed by showing them", p.source(), source)
     p.close()
+
+
+def test_fields(open_page):
+    # The server takes the same table through a Word file (src/formats/docx.rs).
+    table = json.loads((HERE.parent / "samples" / "fields.json").read_text(encoding="utf-8"))
+    p = open_page()
+    for block in table["kept"]:
+        p.open([block])
+        equal("kept by the page", p.js("editor.blocks()")[0], block)
+    for url in table["refused_links"]:
+        p.open([{"style": "p", "runs": [{"text": "a", "link": url}]}])
+        equal("refused: " + url[:40], p.js("editor.blocks()")[0]["runs"], [{"text": "a"}])
+    p.open(table["numbered"])
+    equal("numbered as in files", [n for n in numbers(p) if n], table["labels"])
+    p.context.close()
 
 
 def test_typing_and_keys(open_page):

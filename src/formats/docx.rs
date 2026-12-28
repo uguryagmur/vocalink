@@ -704,7 +704,7 @@ impl Reader<'_> {
             };
             let wrapped = |open: String, close: &'static str| {
                 let mut inner = Wraps::clone(wraps);
-                inner.push((open.into(), close));
+                inner.push((open.into(), close, c.range().start));
                 Rc::new(inner)
             };
             match c.tag_name().name() {
@@ -727,7 +727,10 @@ impl Reader<'_> {
                             self.kept.insert("links within the file or to other files");
                         }
                     }
-                    let inner = wrapped(tag, "</w:hyperlink>");
+                    // Links with the same tag are one link: no place of their own.
+                    let mut inner = Wraps::clone(wraps);
+                    inner.push((tag.into(), "</w:hyperlink>", 0));
+                    let inner = Rc::new(inner);
                     self.atoms(c, &linked, &inner, out);
                 }
                 "ins" => {
@@ -755,7 +758,28 @@ impl Reader<'_> {
                 }
                 "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd"
                 | "oMath" | "oMathPara" => self.add(out, opaque(c.range())),
-                // Moved text, smart tags and the like.
+                name @ ("moveTo" | "dir" | "bdo" | "smartTag" | "customXml") => {
+                    let close = match name {
+                        "moveTo" => {
+                            self.kept.insert("tracked changes");
+                            "</w:moveTo>"
+                        }
+                        "dir" => "</w:dir>",
+                        "bdo" => "</w:bdo>",
+                        "smartTag" => "</w:smartTag>",
+                        _ => "</w:customXml>",
+                    };
+                    let mut open = self.open_tag(c);
+                    let own = c
+                        .children()
+                        .find(|x| matches!(x.tag_name().name(), "smartTagPr" | "customXmlPr"));
+                    open.extend(own.map(|x| &self.xml[x.range()]));
+                    let inner = wrapped(open, close);
+                    self.atoms(c, base, &inner, out);
+                }
+                "customXmlPr" => {}
+                // Permissions, the ends of moved text and the like.
+                _ if !c.children().any(|x| x.is_element()) => self.add(out, opaque(c.range())),
                 _ => self.atoms(c, base, wraps, out),
             }
         }
@@ -1160,7 +1184,7 @@ fn shape(block: &Block, s: &Settings) -> Shape {
 }
 
 /// A tag that surrounds runs (hyperlink, content control, field, insertion).
-type Wraps = Vec<(Rc<str>, &'static str)>;
+type Wraps = Vec<(Rc<str>, &'static str, usize)>;
 
 /// One character or kept element on its way into the new file.
 #[derive(Clone)]
@@ -1186,6 +1210,145 @@ impl Out {
     }
 }
 
+/// How a stretch of the new text comes from the old.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// Kept as it was.
+    Same,
+    /// The same letters, formatted or capitalised differently.
+    Restyled,
+    Replaced,
+}
+
+type Steps = Vec<(Step, Range<usize>, Range<usize>)>;
+
+fn steps(old: &[Token], new: &[Token]) -> Steps {
+    let deadline = Some(Instant::now() + Duration::from_secs(2));
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, old, new, deadline);
+    // Where formatting or capitals changed, the letters still say what is what.
+    let letter = |t: &Token| match t {
+        Token::Char(c, _) => c.to_lowercase().next(),
+        Token::End => None,
+    };
+    let mut steps = Steps::new();
+    let mut pending: Option<(Range<usize>, Range<usize>)> = None;
+    let refine = |steps: &mut Steps, o: Range<usize>, n: Range<usize>| {
+        let a: Vec<_> = old[o.clone()].iter().map(letter).collect();
+        let b: Vec<_> = new[n.clone()].iter().map(letter).collect();
+        let mut gone: Option<(Range<usize>, Range<usize>)> = None;
+        for op in capture_diff_slices_deadline(Algorithm::Myers, &a, &b, deadline) {
+            let shift = |r: Range<usize>, by: usize| r.start + by..r.end + by;
+            let (x, y) = (
+                shift(op.old_range(), o.start),
+                shift(op.new_range(), n.start),
+            );
+            if op.tag() == DiffTag::Equal {
+                steps.extend(gone.take().map(|(o, n)| (Step::Replaced, o, n)));
+                steps.push((Step::Restyled, x, y));
+            } else {
+                let p = gone.get_or_insert((x.start..x.start, y.start..y.start));
+                (p.0.end, p.1.end) = (x.end, y.end);
+            }
+        }
+        steps.extend(gone.map(|(o, n)| (Step::Replaced, o, n)));
+    };
+    for op in ops {
+        let (o, n) = (op.old_range(), op.new_range());
+        if op.tag() != DiffTag::Equal {
+            let p = pending.get_or_insert((o.start..o.start, n.start..n.start));
+            (p.0.end, p.1.end) = (o.end, n.end);
+            continue;
+        }
+        if let Some((o, n)) = pending.take() {
+            refine(&mut steps, o, n);
+        }
+        steps.push((Step::Same, o, n));
+    }
+    if let Some((o, n)) = pending {
+        refine(&mut steps, o, n);
+    }
+    steps
+}
+
+/// Which text a kept element belongs to.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    /// Opens something around what follows.
+    Ahead,
+    /// Closes a range or notes something about the word before it.
+    Word,
+    /// Anything else stays behind what it followed.
+    Behind,
+}
+
+impl Side {
+    fn of(xml: &str) -> Side {
+        let end = xml.find([' ', '/', '>']).unwrap_or(xml.len());
+        let name = &xml[..end];
+        let name = name.rsplit([':', '<']).next().unwrap_or_default();
+        let field = attr(xml, "w:fldCharType");
+        match name {
+            "fldChar" if field != Some("end") => Side::Ahead,
+            "instrText" => Side::Ahead,
+            "footnoteReference" | "endnoteReference" | "commentReference" => Side::Word,
+            _ if name.ends_with("Start") => Side::Ahead,
+            _ if name.ends_with("End") => Side::Word,
+            _ => Side::Behind,
+        }
+    }
+}
+
+/// The new position of each kept element, in their order. `marks[p]` are the
+/// ones in front of old token `p`.
+fn places(
+    old: &[Token],
+    new: &[Token],
+    steps: &Steps,
+    marks: &[Vec<usize>],
+    side: impl Fn(usize) -> Side,
+) -> Vec<usize> {
+    // For the place in front of each old token: where the new text goes on
+    // after the token before it, and where it reaches this one.
+    let mut after = vec![0; old.len() + 1];
+    let mut before = vec![0; old.len() + 1];
+    for (step, o, n) in steps {
+        for k in 0..o.len() {
+            if *step == Step::Replaced {
+                before[o.start + k] = n.start + k.min(n.len());
+                after[o.start + k + 1] = if k + 1 == o.len() {
+                    n.end
+                } else {
+                    n.start + (k + 1).min(n.len())
+                };
+            } else {
+                before[o.start + k] = n.start + k;
+                after[o.start + k + 1] = n.start + k + 1;
+            }
+        }
+    }
+    let word = |t: Option<&Token>| matches!(t, Some(Token::Char(c, _)) if c.is_alphanumeric());
+    let mut out = Vec::new();
+    let mut last = 0;
+    for (p, here) in marks.iter().enumerate() {
+        for &m in here {
+            let side = side(m);
+            let first = p == 0 || old[p - 1] == Token::End;
+            let ahead = side == Side::Ahead && old.get(p) != Some(&Token::End);
+            let mut q = if first || ahead { before[p] } else { after[p] };
+            // A footnote after a word stays after it, also when the word grew
+            // or was rewritten.
+            if side == Side::Word && !first && word(old.get(p - 1)) && !word(old.get(p)) {
+                while q > 0 && word(new.get(q - 1)) && word(new.get(q)) {
+                    q += 1;
+                }
+            }
+            last = q.max(last);
+            out.push(last);
+        }
+    }
+    out
+}
+
 struct OutPara {
     /// The original paragraph it replaces or follows; `None` goes into the body
     /// before the element at `before`.
@@ -1202,7 +1365,7 @@ struct OutPara {
     state: State,
 }
 
-fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<Rc<str>>) -> String {
+fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<usize>) -> String {
     let mut out = String::new();
     let mut open: Rc<Wraps> = Rc::default();
     // Closing tags of the wrappers that were actually written.
@@ -1238,10 +1401,12 @@ fn runs_xml(pieces: &[Out], xml: &str, used: &mut BTreeSet<Rc<str>>) -> String {
             for close in closers.drain(same..).rev().flatten() {
                 out.push_str(close);
             }
-            for (tag, close) in piece.wraps.iter().skip(same) {
+            for (tag, close, place) in piece.wraps.iter().skip(same) {
                 // Content controls, fields and insertions carry ids or results
-                // that may appear only once; a link may be repeated.
-                let write = *close == "</w:hyperlink>" || used.insert(tag.clone());
+                // that may appear only once; a link and the like may be
+                // repeated.
+                let repeats = ["</w:hyperlink>", "</w:dir>", "</w:bdo>", "</w:smartTag>"];
+                let write = repeats.contains(close) || used.insert(*place);
                 if write {
                     out.push_str(tag);
                 }
@@ -1430,7 +1595,7 @@ impl Builder<'_> {
             return wraps.clone();
         }
         let mut wraps = Wraps::clone(wraps);
-        wraps.retain(|(tag, close)| match url {
+        wraps.retain(|(tag, close, _)| match url {
             Some(_) => *close != "</w:hyperlink>",
             None => !links.contains_key(&**tag),
         });
@@ -1447,7 +1612,7 @@ impl Builder<'_> {
                 });
             // A link may hold an insertion, not the other way round.
             let at = wraps.iter().position(|w| w.1 == "</w:ins>");
-            wraps.insert(at.unwrap_or(wraps.len()), (tag, "</w:hyperlink>"));
+            wraps.insert(at.unwrap_or(wraps.len()), (tag, "</w:hyperlink>", 0));
         }
         Rc::new(wraps)
     }
@@ -1631,36 +1796,39 @@ impl Builder<'_> {
             to.push((b, None));
         }
 
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let ops = capture_diff_slices_deadline(Algorithm::Myers, &old, &new, Some(deadline));
+        let steps = steps(&old, &new);
         let mut deleted = vec![false; old.len()];
-        for op in &ops {
-            if op.tag() != DiffTag::Equal {
-                op.old_range().for_each(|i| deleted[i] = true);
+        for (step, o, _) in &steps {
+            if *step == Step::Replaced {
+                o.clone().for_each(|i| deleted[i] = true);
+            }
+        }
+        let kept = places(&old, &new, &steps, &marks, |m| match &mark_atoms[m].piece {
+            Piece::Opaque { xml, .. } => Side::of(&parsed.body_xml[xml.clone()]),
+            Piece::Char(_) => Side::Behind,
+        });
+        for (p, at_mark) in marks.iter().enumerate() {
+            let gone = |i: usize| i < deleted.len() && deleted[i];
+            let visible = ["footnoteReference", "endnoteReference", "drawing", "pict"];
+            let alone = gone(p) && (p == 0 || gone(p - 1));
+            if alone
+                && at_mark.iter().any(|&m| match &mark_atoms[m].piece {
+                    Piece::Opaque { xml, .. } => visible
+                        .iter()
+                        .any(|k| parsed.body_xml[xml.clone()].contains(k)),
+                    Piece::Char(_) => false,
+                })
+            {
+                self.notes
+                    .insert("a footnote or picture stayed although the text around it was removed");
             }
         }
 
-        // Elements before old token `i` go out when the stream reaches it.
+        // Kept elements go out when the new stream reaches their place.
         let mut placed = 0;
         let mut place = |builder: &mut Self, upto: usize| {
-            while placed <= upto && placed < marks.len() {
-                let gone = |i: usize| i < deleted.len() && deleted[i];
-                for &m in &marks[placed] {
-                    let atom = mark_atoms[m];
-                    if let Piece::Opaque { xml, .. } = &atom.piece {
-                        let visible = ["footnoteReference", "endnoteReference", "drawing", "pict"];
-                        let text = &parsed.body_xml[xml.clone()];
-                        if visible.iter().any(|k| text.contains(k))
-                            && gone(placed)
-                            && (placed == 0 || gone(placed - 1))
-                        {
-                            builder.notes.insert(
-                                "a footnote or picture stayed although the text around it was removed",
-                            );
-                        }
-                    }
-                    builder.pieces.push(Out::of(atom));
-                }
+            while placed < kept.len() && kept[placed] <= upto {
+                builder.pieces.push(Out::of(mark_atoms[placed]));
                 placed += 1;
             }
         };
@@ -1674,92 +1842,89 @@ impl Builder<'_> {
         // Whether the paragraph being built already holds original characters.
         let mut started = false;
 
-        for op in ops {
-            let (o, n) = (op.old_range(), op.new_range());
-            if op.tag() == DiffTag::Equal {
-                for (i, j) in o.zip(n) {
-                    place(self, i);
-                    match old[i] {
-                        Token::Char(..) => {
-                            let atom = atom_at(i).expect("a character has an atom");
-                            let mut piece = Out::of(atom);
-                            // Keep the file's own character (a non-breaking space).
-                            piece.content = match atom.piece {
-                                Piece::Char(c) => Ok(c),
-                                Piece::Opaque { .. } => piece.content,
-                            };
-                            self.pieces.push(piece);
-                            started = true;
-                        }
-                        Token::End => {
-                            let para = from[i].0;
-                            self.end_paragraph(to[j].0, Some(para), para, false);
-                            started = false;
-                        }
-                    }
-                }
-                continue;
-            }
+        for (step, o, n) in steps {
             // Removed text: its section break must survive.
-            if !o.is_empty() {
-                place(self, o.end - 1);
-            }
-            for i in o.clone() {
-                if old[i] == Token::End {
-                    let section = parsed.paras[from[i].0]
-                        .props
-                        .iter()
-                        .find(|(name, _)| name == "sectPr");
-                    if let Some(section) = section {
-                        self.section = Some(section.clone());
+            if step == Step::Replaced {
+                for i in o.clone() {
+                    if old[i] == Token::End {
+                        let section = parsed.paras[from[i].0]
+                            .props
+                            .iter()
+                            .find(|(name, _)| name == "sectPr");
+                        if let Some(section) = section {
+                            self.section = Some(section.clone());
+                        }
                     }
                 }
             }
-            if n.is_empty() {
-                continue;
-            }
-            // Inserted text goes after whatever was kept at this position,
-            // except whole paragraphs put in front of one: what that one
-            // starts with stays with it.
+            // Text that replaces text in one wrapper (a content control, a
+            // field) stays in it.
+            let mut replaced = (step == Step::Replaced)
+                .then(|| o.clone())
+                .into_iter()
+                .flatten()
+                .filter(|&i| matches!(old[i], Token::Char(..)))
+                .filter_map(atom_at)
+                .map(|a| &a.wraps);
+            let shared = replaced
+                .next()
+                .filter(|first| replaced.all(|w| w == *first));
             let at = o.end;
-            let before_paragraph = o.is_empty()
-                && new[n.end - 1] == Token::End
-                && (at == 0 || old[at - 1] == Token::End);
-            if !before_paragraph {
-                place(self, at.min(old.len()));
-            } else if at > 0 {
-                place(self, at - 1);
-            }
             let para = from.get(at).map_or(paras.end, |f| f.0);
-            for j in n {
+            for (k, j) in n.enumerate() {
+                place(self, j);
+                // The character this one was, if it was one.
+                let was = (step != Step::Replaced).then(|| o.start + k);
                 let (b, ch) = to[j];
                 let Some((run, c)) = ch else {
-                    // In the middle of an original paragraph this is a split.
-                    let mid = started
-                        || (at < old.len() && at > 0 && matches!(old[at - 1], Token::Char(..)));
-                    self.end_paragraph(b, None, para, mid);
+                    match was {
+                        Some(i) => {
+                            let para = from[i].0;
+                            self.end_paragraph(b, Some(para), para, false);
+                        }
+                        None => {
+                            // In the middle of an original paragraph this is
+                            // a split.
+                            let mid = started
+                                || (at < old.len()
+                                    && at > 0
+                                    && matches!(old[at - 1], Token::Char(..)));
+                            self.end_paragraph(b, None, para, mid);
+                        }
+                    }
                     started = false;
                     continue;
                 };
+                if step == Step::Same {
+                    let atom = atom_at(o.start + k).expect("a character has an atom");
+                    let mut piece = Out::of(atom);
+                    // Keep the file's own character (a non-breaking space).
+                    piece.content = match atom.piece {
+                        Piece::Char(c) => Ok(c),
+                        Piece::Opaque { .. } => piece.content,
+                    };
+                    self.pieces.push(piece);
+                    started = true;
+                    continue;
+                }
                 let block = &self.blocks[b];
+                // The same letter as before, only formatted or capitalised
+                // differently: build on what it had.
+                let twin = was.and_then(atom_at);
                 // The neighbours in the original paragraph at this position.
+                let at = was.map_or(at, |i| i + 1);
                 let before = (at > 0 && matches!(old[at - 1], Token::Char(..)))
                     .then(|| atom_at(at - 1))
                     .flatten();
                 let after = (at < old.len() && matches!(old[at], Token::Char(..)))
                     .then(|| atom_at(at))
                     .flatten();
-                // The same letter as before, only formatted differently: build
-                // on the formatting it had.
-                let twin = (o.start..o.end)
-                    .nth(j - op.new_range().start)
-                    .filter(|&i| matches!(old[i], Token::Char(x, _) if x == plain(c)))
-                    .and_then(atom_at);
                 let inside = twin.is_some()
                     || matches!((before, after), (Some(a), Some(z)) if a.props == z.props);
-                let wraps = match (twin, before, after) {
+                let wraps = match (twin, shared, before, after) {
                     (Some(t), ..) => t.wraps.clone(),
-                    (_, Some(a), Some(z)) if a.wraps == z.wraps => a.wraps.clone(),
+                    (_, Some(shared), ..) => shared.clone(),
+                    (.., Some(a), Some(z)) if a.wraps == z.wraps => a.wraps.clone(),
                     _ => Rc::default(),
                 };
                 let ptr = std::ptr::from_ref(run);
@@ -1809,7 +1974,7 @@ impl Builder<'_> {
                 });
             }
         }
-        place(self, old.len());
+        place(self, new.len());
         // Kept elements after the last paragraph end join the previous one.
         if !self.pieces.is_empty() {
             let left = std::mem::take(&mut self.pieces);
@@ -2915,5 +3080,183 @@ mod tests {
         ]);
         let error = read(&file, "t").unwrap_err();
         assert!(error.to_string().contains("too large"), "{error}");
+    }
+
+    /// The paragraphs' text with a sign for each thing the editor does not show.
+    fn skeleton(xml: &str) -> String {
+        let parsed = parse_xml(xml).unwrap();
+        let mut out = String::new();
+        for n in parsed.descendants().filter(Node::is_element) {
+            let kind = n.attribute((W, "fldCharType"));
+            out.push_str(match n.tag_name().name() {
+                "t" => n.text().unwrap_or(""),
+                "p" if !out.is_empty() => "¶",
+                "footnoteReference" => "¹",
+                "commentRangeStart" => "(",
+                "commentRangeEnd" => ")",
+                "commentReference" => "©",
+                "bookmarkStart" => "<",
+                "bookmarkEnd" => ">",
+                "fldChar" if kind == Some("begin") => "{",
+                "fldChar" if kind == Some("separate") => "|",
+                "fldChar" => "}",
+                "sdtContent" => "⟦",
+                "fldSimple" => "§",
+                "permStart" => "«",
+                "permEnd" => "»",
+                "moveTo" => "→",
+                "dir" => "↔",
+                "smartTag" => "#",
+                _ => "",
+            });
+        }
+        out
+    }
+
+    fn r(text: &str) -> String {
+        format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    }
+
+    /// `body` saved after the first paragraph's text went from `from` to `to`,
+    /// with `bold` words made bold.
+    fn edited(body: &str, from: &str, to: &str, change: impl Fn(&mut Run)) -> String {
+        let file = package(body);
+        let (mut doc, _) = read(&file, "t").unwrap();
+        let text = text_of(&doc.blocks[0]);
+        assert!(text.contains(from), "{from} in {text}");
+        let (a, z) = text.split_once(from).unwrap();
+        let mut changed = run(to);
+        change(&mut changed);
+        doc.blocks[0].runs = [run(a), changed, run(z)]
+            .into_iter()
+            .filter(|r| !r.text.is_empty())
+            .collect();
+        save(&doc, &file).0
+    }
+
+    #[test]
+    fn marks_stay_beside_their_words_when_text_changes() {
+        let body = format!(
+            "<w:p>{}{}{}<w:r><w:footnoteReference w:id=\"1\"/></w:r>{}\
+             <w:commentRangeStart w:id=\"2\"/>{}<w:commentRangeEnd w:id=\"2\"/>\
+             <w:r><w:commentReference w:id=\"2\"/></w:r>{}\
+             <w:bookmarkStart w:id=\"3\" w:name=\"_Ref1\"/>{}<w:bookmarkEnd w:id=\"3\"/>{}\
+             <w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> REF _Ref1 </w:instrText></w:r>\
+             <w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>{}\
+             <w:sdt><w:sdtPr><w:id w:val=\"7\"/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt>{}</w:p>",
+            r("The "),
+            r(""),
+            r("foo"),
+            r(" ran "),
+            r("very far"),
+            r(" to "),
+            r("the mill"),
+            r(", see "),
+            r("page 4"),
+            r(" and "),
+            r("Client"),
+            r(" paid."),
+        );
+        let (plain_body, same) = (
+            "The foo¹ ran (very far)© to <the mill>, see {|page 4} and ⟦Client paid.",
+            |_: &mut Run| {},
+        );
+        let kept = |xml: String, want: &str| assert_eq!(skeleton(&xml), want, "{xml}");
+        let bold = |r: &mut Run| r.b = true;
+        let font = |r: &mut Run| r.font = Some("Arial".into());
+        for word in ["foo", "very far", "the mill", "page 4", "Client"] {
+            kept(edited(&body, word, word, bold), plain_body);
+            kept(edited(&body, word, word, font), plain_body);
+            let upper = word.to_uppercase();
+            kept(
+                edited(&body, word, &upper, same),
+                &plain_body.replace(word, &upper),
+            );
+        }
+        // Corrections.
+        for (from, to) in [
+            ("foo", "fool"),
+            ("foo", "fox"),
+            ("foo", "dog"),
+            ("very far", "quite far"),
+            ("the mill", "a mill"),
+            ("page 4", "page 14"),
+            ("Client", "Tenant"),
+        ] {
+            kept(edited(&body, from, to, same), &plain_body.replace(from, to));
+        }
+        // Typed before a field or a range, and after a footnote.
+        kept(
+            edited(&body, "see ", "see also ", same),
+            &plain_body.replace("see ", "see also "),
+        );
+        kept(
+            edited(&body, " ran", " then ran", same),
+            &plain_body.replace(" ran", " then ran"),
+        );
+        // A rewritten sentence: everything is still there, paired and in order.
+        let new = "Yesterday our dog walked slowly home, look at page 9 while Bob waited.";
+        let file = package(&body);
+        let (mut doc, _) = read(&file, "t").unwrap();
+        doc.blocks[0].runs = vec![run(new)];
+        let xml = save(&doc, &file).0;
+        let signs: String = skeleton(&xml)
+            .chars()
+            .filter(|c| "¹()©<>{|}".contains(*c))
+            .collect();
+        assert_eq!(signs, "¹()©<>{|}", "{xml}");
+        assert_eq!(
+            read(&write(&doc, Some(&file)).unwrap().0, "t")
+                .unwrap()
+                .0
+                .blocks,
+            doc.blocks
+        );
+    }
+
+    #[test]
+    fn repeated_fields_and_rare_wrappers_survive_editing() {
+        let field = format!(
+            r#"<w:fldSimple w:instr=" MERGEFIELD Name ">{}</w:fldSimple>"#,
+            r("Ann")
+        );
+        let body = format!(
+            "<w:p>{}{field}{}{field}{}<w:permStart w:id=\"1\"/>{}<w:permEnd w:id=\"1\"/>\
+             <w:moveTo w:id=\"2\">{}</w:moveTo><w:dir w:val=\"rtl\">{}</w:dir>\
+             <w:smartTag w:element=\"place\"><w:smartTagPr/>{}</w:smartTag></w:p>",
+            r("Dear "),
+            r(" and "),
+            r(", "),
+            r("you "),
+            r("moved "),
+            r("שלום "),
+            r("Ankara"),
+        );
+        let xml = edited(&body, "Dear", "Hello", |_| {});
+        assert_eq!(
+            skeleton(&xml),
+            "Hello §Ann and §Ann, «you »→moved ↔שלום #Ankara",
+            "{xml}"
+        );
+    }
+
+    /// The page takes the same table through `toDoc` and back
+    /// (tests/ui/editor.py): both must agree on what a field can hold.
+    #[test]
+    fn every_field_the_page_keeps_comes_through_a_word_file() {
+        let table = include_str!("../../tests/samples/fields.json");
+        let table: serde_json::Value = serde_json::from_str(table).unwrap();
+        let kept: Vec<Block> = serde_json::from_value(table["kept"].clone()).unwrap();
+        for one in kept {
+            let doc = Doc {
+                blocks: vec![one],
+                ..Doc::default()
+            };
+            let (bytes, _) = write(&doc, None).unwrap();
+            assert_eq!(read(&bytes, "t").unwrap().0.blocks, doc.blocks);
+        }
+        for url in table["refused_links"].as_array().unwrap() {
+            assert!(!safe_link(url.as_str().unwrap()), "{url}");
+        }
     }
 }

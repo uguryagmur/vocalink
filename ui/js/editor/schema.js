@@ -16,8 +16,9 @@ const fontName = (css) => css.split(",")[0].replace(/["']/g, "").trim();
 
 const alignOf = (el) => (ALIGNS.includes(el.style.textAlign) ? el.style.textAlign : null);
 
-// The only addresses a link may have.
-export const isLink = (url) => typeof url === "string" && /^(https?:\/\/|mailto:)[^\s]+$/i.test(url);
+// The only addresses a link may have: the rule of `safe_link` in src/doc.rs.
+export const isLink = (url) => typeof url === "string" && /^(https?:\/\/|mailto:)[^\x00-\x1f\x7f-\x9f]*$/i.test(url)
+  && new TextEncoder().encode(url).length <= 2048;
 
 export const LISTS = ["bullet", "number"];
 const within = (n, low, high) => (Number.isFinite(n) && n >= low && n <= high ? n : null);
@@ -29,7 +30,7 @@ export function blockAttrs({ style, align, list, indent, line }) {
     style, align: align ?? null, list: kind,
     level: (kind && within(list.level, 0, 8)) || 0,
     indent: (!kind && Number.isInteger(indent) && within(indent, 1, 8)) || 0,
-    line: within(line, 1, 3),
+    line: within(line, 0.5, 10),
   };
 }
 
