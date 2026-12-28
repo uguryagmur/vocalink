@@ -182,6 +182,26 @@ def test_word_round_trip(p, spoken):
           p.paragraphs() == written and "“" in written[0] and "”" in written[0], [written, p.paragraphs()])
 
 
+def test_final_line_break(p):
+    p.new_doc("Breaks")
+    p.pg.keyboard.type("One.")
+    p.pg.keyboard.press("Shift+Enter")
+    p.pg.keyboard.press("Enter")
+    p.pg.keyboard.type("Two.")
+    p.wait("changes === savedChanges")
+    p.pg.reload()
+    p.wait("Boolean(doc && doc.id && engines.models.length)")
+    check("a final line break is saved once", p.paragraphs() == ["One.\n", "Two."], p.paragraphs())
+    p.pg.click("#tab-file")
+    p.pg.click("#export")
+    p.wait("$('#message span').textContent.startsWith('Saved as')")
+    path = re.search(r"Saved as (.*\.docx)", p.pg.inner_text("#message span")).group(1)
+    old = p.pg.evaluate("doc.id")
+    p.pg.set_input_files("#file", str(p.tmp / path))
+    p.wait(f"doc.id !== '{old}'")
+    check("and once in the Word file", p.paragraphs() == ["One.\n", "Two."], p.paragraphs())
+
+
 def test_delete_model(p):
     # A file of the right size counts as downloaded; it takes no space.
     file, size = CATALOG["whisper-large-v3"]
@@ -257,7 +277,7 @@ def main():
             p = Page(pg, tmp)
             p.wait("Boolean(doc && doc.id && engines.models.length)")
             tests = [] if why else [test_quote, test_new_paragraph, test_comma, test_scratch_that]
-            tests += [lambda p: test_word_round_trip(p, not why), test_delete_model]
+            tests += [lambda p: test_word_round_trip(p, not why), test_final_line_break, test_delete_model]
             for test in tests:
                 try:
                     test(p)
