@@ -40,7 +40,7 @@ fn start() -> Server {
     Server::start()
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn answer(server: &Server, path: &Path) {
     fs::write(
         server.data().join("answer"),
@@ -59,8 +59,8 @@ fn ok(response: Response) -> Value {
     body
 }
 
-/// Windows has no stand-in for its dialog: the file is handed over instead.
-#[cfg(windows)]
+/// Only Linux has a stand-in for its dialog: elsewhere the file is handed over.
+#[cfg(not(target_os = "linux"))]
 fn open(server: &Server, path: &Path) -> Value {
     ok(post(server, "/api/files/hand", json!([path])));
     let docs = ok(server.get("/api/files/pending"))["docs"].clone();
@@ -68,7 +68,7 @@ fn open(server: &Server, path: &Path) -> Value {
 }
 
 /// Opens through the dialog, as the page does.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn open(server: &Server, path: &Path) -> Value {
     answer(server, path);
     let reply = ok(post(server, "/api/files/open", json!({})));
@@ -92,7 +92,7 @@ fn save(server: &Server, doc: &Value) -> Response {
     post(server, &format!("/api/docs/{}/save", id(doc)), json!({}))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn listed(server: &Server, doc: &Value) -> Value {
     let list = ok(server.get("/api/docs"));
     let found = list.as_array().unwrap().iter().find(|d| d["id"] == id(doc));
@@ -325,7 +325,7 @@ fn a_document_comes_back_from_the_trash_as_it_was() {
     );
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_draft_finds_its_place() {
     let server = start();
@@ -461,7 +461,7 @@ fn a_word_file_that_cannot_be_built_on_is_left_alone() {
     };
     refused(save(&server, &doc));
     // Save As needs the dialog.
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
         let save_as = format!("/api/docs/{}/save-as", id(&doc));
         answer(&server, &file);
