@@ -213,7 +213,10 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - `data/running` is locked while the app runs, `data/port` holds its port. On
   Windows only one byte of `running` is locked, so that others can read it.
 - macOS menus take ⌘Z before the page sees it: undo is wired in `window.rs`.
-- Cookies are shared between ports of localhost; ours has the port in its name.
+- Cookies are shared between ports; ours has the port in its name. Open
+  `http://127.0.0.1:PORT`, never `localhost`: `::1` comes first, and anyone may
+  listen there. What the page remembers is the server's (`prefs.json`); tests reset it.
+- A git dependency in `Cargo.toml` can have paths too long for Windows: use releases.
 - `textutil` on a Mac drops named styles: `formats/looks.rs` writes headings by
   their look and recognises them again.
 - Windows: an AppContainer may read almost nothing, so each file a helper needs

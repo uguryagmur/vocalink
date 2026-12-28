@@ -60,7 +60,8 @@ after 30 days (never with 0), and empty folders.
 
 ## HTTP API
 
-On `localhost`, for the page only. Every request needs the cookie that the page
+On `127.0.0.1`, for the page only (a page asked for under `localhost` is sent there,
+without its query). Every request needs the cookie that the page
 got when it was opened with `?k=`; every request that is not a GET
 also needs the header `x-vocalink: 1`. Errors are
 `{"error": text for the user, "code": null | "offline" | "conflict" | "changed_on_disk" | "no_file"}`.
@@ -115,7 +116,8 @@ version.
 | `PATCH /api/settings` any part of it | the same, changed. `cloud.*.key` can be set (empty removes it) but is never sent back. `phrases` replaces the whole list (at most 100; `say` 100 characters, `write` 5000) |
 | `GET /api/hardware` | `{memory, cpu, cores, gpu, budget, summary}`; sizes in bytes |
 | `GET /api/languages` | `[{code, name, native, rtl}]`, only those with a good speech model |
-| `GET /api/engines?lang=tr` | `{speech: [model], assistant: [model], recommended: {speech, assistant}, apple: {available, reason}, helper: {available, reason}, hidden}` |
+| `GET`, `PATCH /api/prefs` `{key: text or null}` | the page's looks and habits, at most 100 KB (`prefs.json`) |
+| `GET /api/engines?lang=tr` | `{speech: [model], assistant: [model], recommended: {speech, assistant}, apple: {available, reason}, helper: {available, reason}, hidden}`; a model has `right` (an assistant: per cent of our test passages handled wholly right, or null) and `retired` (no longer offered, still usable) |
 | `POST /api/models/{id}?once=1` | `{}`, starts the download. 403 `offline` when the network is off and `once` is not 1 |
 | `DELETE /api/models/{id}` | `{}`, cancels or deletes |
 
@@ -164,7 +166,7 @@ Plain JavaScript modules, no build step. `ui/vendor` holds ProseMirror and Merma
 | Module | Job |
 |---|---|
 | `main.js` | starts everything; owns nothing |
-| `core/api.js` | the only `fetch`; `core/prefs.js`: looks and habits kept in the browser; `core/dialogs.js`: messages, questions |
+| `core/api.js` | the only `fetch`; `core/prefs.js`: looks and habits, kept by the server; `core/dialogs.js`: messages, questions |
 | `editor/editor.js` | the `Editor`: one ProseMirror view, one session (state with its own undo) per open document |
 | `editor/schema.js`, `convert.js` | document JSON to ProseMirror and back |
 | `editor/markdown.js` | shows Markdown lines rendered, except the one with the cursor |
@@ -173,7 +175,7 @@ Plain JavaScript modules, no build step. `ui/vendor` holds ProseMirror and Merma
 | `editor/targets.js` | turns a target ("last 3 sentences") into ranges |
 | `editor/dictated.js` | puts spoken text in place, takes it back |
 | `actions.js`, `actions/*.js` | **the one list of everything the user can do**: entries by subject, joined in one order; used by buttons, keys, the palette and the voice |
-| `voice/dictation.js`, `reading.js` | microphone, read aloud |
+| `voice/dictation.js`, `reading.js` | microphone, read aloud. A passage is sent to `/api/transcribe`, and so stored, as soon as it is cut; what is done with its words, and every button of a card, waits its turn in one queue |
 | `voice/intent.js`, `voice/phrases/*.js` | instructions recognised without a model |
 | `voice/assistant.js` | asks the model, runs its calls, offers Undo and "Write it instead" |
 | `voice/parts.js` | places the `parts` of an assistant answer in the punctuated text |
