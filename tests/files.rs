@@ -308,6 +308,26 @@ fn what_another_program_wrote_is_taken_over() {
 }
 
 #[test]
+fn a_file_that_is_gone_is_not_written_again_unasked() {
+    let server = start();
+    let path = server.data().join("gone.txt");
+    std::fs::write(&path, "words\n").unwrap();
+    let doc = open(&server, &path);
+    let state = |server: &Server| ok(server.get(&format!("/api/docs/{}/state", id(&doc))));
+    assert_eq!(state(&server)["gone"], false);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(state(&server)["gone"], true);
+    let refused = save(&server, &doc);
+    assert_eq!(refused.status, 400);
+    let answer = refused.json();
+    assert_eq!(answer["code"], "file_gone");
+    assert!(!path.exists());
+    let url = format!("/api/docs/{}/save", id(&doc));
+    ok(post(&server, &url, json!({ "force": true })));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "words\n");
+}
+
+#[test]
 fn a_document_comes_back_from_the_trash_as_it_was() {
     let server = start();
     let file = server.data().join("back.md");

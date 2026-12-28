@@ -101,6 +101,61 @@ export function textSlice(text) {
   return new Slice(Fragment.from(lines.map((line) => paragraph(line ? schema.text(line) : null))), 1, 1);
 }
 
+// Stands for a tab, which reading HTML would turn into a space.
+const TAB = "\ue000";
+const BLOCKS = "p, div, h1, h2, h3, h4, h5, h6, ul, ol, li";
+
+// Makes another program's HTML into what the page can hold.
+export function tidyHtml(html) {
+  if (html.includes("data-pm-slice") || !/<(table|br)\b/i.test(html)) return html;
+  const { body } = new DOMParser().parseFromString(html, "text/html");
+  // A paragraph for each row, a tab between its cells. Inner tables first.
+  for (const table of [...body.querySelectorAll("table")].reverse()) {
+    const rows = [...table.rows].map((row) => {
+      const line = body.ownerDocument.createElement("p");
+      [...row.cells].forEach((cell, i) => {
+        if (i) line.append(TAB);
+        for (const inner of [...cell.querySelectorAll(BLOCKS)].reverse()) inner.replaceWith(" ", ...inner.childNodes, " ");
+        const first = line.childNodes.length;
+        line.append(...cell.childNodes);
+        trim([...line.childNodes].slice(first));
+      });
+      return line;
+    });
+    table.replaceWith(...(table.caption ? [...table.caption.childNodes] : []), ...rows);
+  }
+  // Google Docs writes an empty line as a <br> between paragraphs, where it
+  // would become a paragraph that holds a line break: two empty lines.
+  const block = (node) => !node || node.matches?.("p, h1, h2, h3, h4, h5, h6, ul, ol, br");
+  const beside = (node, side) => {
+    do node = node[side];
+    while (node && node.nodeType !== Node.ELEMENT_NODE && !node.textContent.trim());
+    return node;
+  };
+  const between = [...body.querySelectorAll("br")].filter((br) =>
+    !br.closest("p, h1, h2, h3, h4, h5, h6, li") && block(beside(br, "previousSibling")) && block(beside(br, "nextSibling")));
+  for (const br of between) br.replaceWith(body.ownerDocument.createElement("p"));
+  return body.innerHTML;
+}
+
+// The white space around what a cell holds is how its HTML was laid out.
+function trim(nodes) {
+  const texts = nodes.flatMap((node) => {
+    if (node.nodeType === Node.TEXT_NODE) return [node];
+    const walker = node.ownerDocument.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const found = [];
+    while (walker.nextNode()) found.push(walker.currentNode);
+    return found;
+  });
+  // Not the no-break space, which was typed.
+  for (const [list, edge] of [[texts, /^[ \t\r\n]+/], [[...texts].reverse(), /[ \t\r\n]+$/]]) {
+    for (const text of list) {
+      text.data = text.data.replace(edge, "");
+      if (text.data) break;
+    }
+  }
+}
+
 // Text from Word or a web page. Formatting that only repeats the document's own
 // would stop the text following a later change of font or size.
 export function cleanPasted(slice, settings) {
@@ -111,7 +166,7 @@ export function cleanPasted(slice, settings) {
       const marks = node.marks.filter((mark) =>
         !(mark.type.name === "font" && mark.attrs.name === settings.font) &&
         !(mark.type.name === "size" && style === "p" && mark.attrs.pt === settings.size));
-      out.push(node.isText ? schema.text(node.text.replace(/\u00a0/g, " "), marks) : node.mark(marks));
+      out.push(node.isText ? schema.text(node.text.replace(/\u00a0/g, " ").replaceAll(TAB, "\t"), marks) : node.mark(marks));
     });
     return Fragment.from(out);
   };

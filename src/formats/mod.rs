@@ -35,6 +35,9 @@ pub struct Format {
     pub extensions: &'static [&'static str],
     /// How such a file is edited.
     pub mode: Mode,
+    /// Whether "save as" offers it for a document with styles: not where it
+    /// would only be the same bare text as a plain text file.
+    pub rich: bool,
     /// Why this computer cannot handle it, if it cannot.
     pub available: fn() -> Result<(), &'static str>,
     /// The file's content and a title for the document.

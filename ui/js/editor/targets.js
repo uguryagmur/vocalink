@@ -76,10 +76,11 @@ export function find(session, state, target) {
   }
   let list = items(session, state, kind);
   if (containing) {
-    const needle = plain(containing);
-    list = list.filter((it) => plain(it.text).includes(needle));
+    const folded = (text) => plain(text, false, session.lang);
+    const needle = folded(containing);
+    list = list.filter((it) => folded(it.text).includes(needle));
     // A section is better known by its heading than by what is somewhere in it.
-    const headed = kind === "section" ? list.filter((it) => plain(it.text.split("\n")[0]).includes(needle)) : [];
+    const headed = kind === "section" ? list.filter((it) => folded(it.text.split("\n")[0]).includes(needle)) : [];
     if (headed.length) list = headed;
     if (!list.length) throw new Error(`No ${NAMES[kind][0]} with “${containing}” was found.`);
     if (which === "all") return list;
@@ -253,7 +254,7 @@ export function replace(session, state, target, text) {
 }
 
 export function replaceText(session, state, { find: query, with: text = "", all, target }) {
-  let found = search(state.doc, session.mode, query ?? "", false);
+  let found = search(state.doc, session.mode, query ?? "", false, session.lang);
   if (target) {
     const within = find(session, state, target);
     found = found.filter((r) => within.some((w) => r.from >= w.from && r.to <= w.to));

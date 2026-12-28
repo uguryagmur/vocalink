@@ -24,6 +24,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/files/upload", post(upload))
         .route("/api/files/pending", get(pending))
         .route("/api/files/hand", post(hand))
+        .route("/api/docs/{id}/state", get(state))
         .route("/api/docs/{id}/reload", post(reload))
         .route("/api/docs/{id}/save", post(save))
         .route("/api/docs/{id}/save-as", post(save_as))
@@ -44,6 +45,7 @@ async fn list() -> Json<Value> {
             let reason = (f.available)().err();
             json!({
                 "id": f.id, "name": f.name, "extensions": f.extensions, "mode": f.mode,
+                "rich": f.rich,
                 "available": reason.is_none(), "reason": reason,
             })
         })
@@ -141,6 +143,18 @@ async fn save(
     let force = body.unwrap_or_default().0.force;
     let (home, notes) = blocking(app, move |app| app.store.save_file(&id, force)).await?;
     Ok(Json(json!({ "home": home, "notes": notes })))
+}
+
+/// What a window that was away needs to know: whether the document moved on,
+/// and whether its file is still there.
+async fn state(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
+    let answer = blocking(app, move |app| {
+        let doc = app.store.load(&id)?;
+        let gone = matches!(&doc.home, Home::File(f) if !f.path.exists());
+        Ok(json!({ "rev": doc.rev, "home": doc.home, "gone": gone }))
+    })
+    .await?;
+    Ok(Json(answer))
 }
 
 /// Takes over what another program wrote into the document's file.

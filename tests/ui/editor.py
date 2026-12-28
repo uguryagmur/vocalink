@@ -1104,6 +1104,204 @@ NOVEL = """() => {
 # Milliseconds until the page is drawn again.
 TIMED = """async (code) => { const start = performance.now(); await eval(code); document.body.offsetHeight;
   return performance.now() - start }"""
+# ------------------------------------------------------------------ right to left, other languages, pasting
+
+PASTE = """(html) => { const data = new DataTransfer(); data.setData('text/html', html); data.setData('text/plain', 'x');
+    document.querySelector('.vi-page').dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true})) }"""
+
+
+def test_right_to_left(open_page):
+    p = open_page()
+    directions = "[...document.querySelectorAll('.vi-page > *')].map(e => getComputedStyle(e).direction)"
+    p.open([block("مرحبا 123.", style="h1"), {**block("بند"), "list": {"kind": "bullet", "level": 0}}, block("Hello."), block("שלום"), block()])
+    equal("each paragraph follows its own text", p.js(directions), ["rtl", "rtl", "ltr", "rtl", "ltr"])
+    align = p.js("[...document.querySelectorAll('.vi-page > *')].map(e => getComputedStyle(e).textAlign)")
+    equal("unchosen alignment starts where the script does", align[:4], ["start"] * 4)
+    mark = p.js("""(() => { const li = document.querySelector('.vi-page [data-list]'), page = li.parentElement;
+        const a = li.getBoundingClientRect(), b = page.getBoundingClientRect(); return [a.left - b.left, b.right - a.right] })()""")
+    check("a right-to-left list makes room for its mark on the right", mark[1] > mark[0], mark)
+    p.js("document.querySelector('#mount').dir = 'rtl'")
+    equal("an empty line follows the document's language", p.js(directions)[-1], "rtl")
+    p.open([block("مرحبا")])
+    p.js("editor.setAlign('left')")
+    equal("left can be chosen for right-to-left text", p.blocks()[0].get("align"), "left")
+    p.js("editor.setAlign('right')")
+    equal("and its own side is no alignment", p.blocks()[0].get("align"), None)
+    p.open([block("Hello")])
+    p.js("editor.setAlign('left')")
+    equal("left is the usual side elsewhere", p.blocks()[0].get("align"), None)
+    p.js("document.querySelector('#mount').dir = 'ltr'")
+    p.open("# عنوان\n- بند\n- [x] تم\nplain", mode="markdown", focus=False)
+    equal("Markdown lines too", p.js(directions), ["rtl", "rtl", "rtl", "ltr"])
+    p.close()
+
+
+def test_find_turkish(open_page):
+    p = open_page()
+    found = "(q) => editor.find(q).map(r => [r.from, r.to])"
+    p.open([block("Işık IŞIK ışık")], lang="tr")
+    equal("Turkish dotless i", p.js(found, "ışık"), [[1, 5], [6, 10], [11, 15]])
+    p.open([block("İZ iz IZ")], lang="tr")
+    equal("Turkish dotted i", p.js(found, "iz"), [[1, 3], [4, 6]])
+    p.open([block("İstanbul ẞ x")])
+    equal("elsewhere İ is an i, and nothing moves", p.js(found, "i"), [[1, 2]])
+    equal("capital sharp s", p.js(found, "ß"), [[10, 11]])
+    p.close()
+
+
+def test_wide_table(open_page):
+    p = open_page()
+    p.open("| a | b |\n|---|---|\n| " + "long" * 60 + " | second |\n", mode="markdown", focus=False)
+    wide = p.js("""(() => { const page = document.querySelector('.vi-page').getBoundingClientRect();
+        return Math.max(...[...document.querySelectorAll('.md-cell')].map(c => c.getBoundingClientRect().right)) - page.right })()""")
+    check("a wide table stays on the page", wide <= 0, wide)
+    p.close()
+
+
+def test_paste_table_and_blank_lines(open_page):
+    p = open_page()
+    p.open()
+    p.js(PASTE, "<p>before</p><table><tr><th>Name</th><th>Age</th></tr>\n<tr><td><p>Ann</p><p>Lee</p></td><td>\n <p>7</p>\n</td></tr><tr><td></td><td><b>8</b></td></tr></table><p>after</p>")
+    equal("a table is one paragraph per row", p.texts(), ["before", "Name\tAge", "Ann Lee\t7", "\t8", "after"])
+    p.open()
+    p.js(PASTE, '<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-1"><p dir="ltr"><span>one</span></p><br><p dir="ltr"><span>two</span></p><br><br><p><span>three<br>four</span></p></b>')
+    equal("Google Docs' empty lines are not doubled", p.texts(), ["one", "", "two", "", "", "three\nfour"])
+    p.close()
+
+
+# ------------------------------------------------------------------ files, in the whole app
+
+def until(p, expr, arg=None, pg=None):
+    """The app's page refuses a script made from a string, so this asks again and again."""
+    pg = pg or p.pg
+    for _ in range(200):
+        if pg.evaluate(expr, arg):
+            return
+        pg.wait_for_timeout(50)
+    raise TimeoutError(expr)
+
+
+def app_page(open_page):
+    p = open_page()
+    base = p.url.rsplit("/", 1)[0]
+    p.context.request.patch(base + "/api/settings", headers={"x-vocalink": "1"}, data={"setup_done": True, "language": "en"})
+    p.pg.goto(base + "/")
+    until(p, "document.body.dataset.ready")
+    p.base = base
+    return p
+
+
+def close_app(p):
+    """Closes a page where the server was meant to refuse something."""
+    p.errors[:] = [e for e in p.errors if "Failed to load resource" not in e]
+    p.close()
+
+
+def open_file(p, path):
+    p.context.request.post(p.base + "/api/files/hand", headers={"x-vocalink": "1"}, data=[str(path)])
+    p.js("app.docs.takePending()")
+    until(p, "(name) => app.docs.current?.home.path?.endsWith(name)", path.name)
+    return p.js("app.docs.current.id")
+
+
+def toasts(p):
+    return p.js("[...document.querySelectorAll('#toasts > *')].map(t => t.textContent)")
+
+
+FOCUS = "dispatchEvent(new Event('focus'))"
+
+
+def test_file_gone(open_page):
+    p = app_page(open_page)
+    folder = Path(tempfile.mkdtemp(prefix="vocalink-gone-"))
+    file = folder / "gone.txt"
+    for action in ("app.docs.close()", "app.docs.save()"):
+        file.write_text("words\n")
+        open_file(p, file)
+        file.unlink()
+        p.js(f"void {action}")
+        p.wait_for_selector("dialog[open]")
+        check(f"{action}: says the file is gone", "The file is gone" in p.inner_text("dialog[open]"), p.inner_text("dialog[open]"))
+        equal("the safe button has the focus", p.js("document.activeElement.textContent"), "Save it again")
+        p.locator("dialog[open]").get_by_role("button", name="Save it again").click()
+        until(p, "!document.querySelector('dialog[open]')")
+        for _ in range(100):
+            if file.exists():
+                break
+            p.wait_for_timeout(50)
+        equal("written again", file.read_text(), "words\n")
+        p.js("app.docs.close()")
+    file.write_text("other\n")
+    open_file(p, file)
+    file.unlink()
+    p.js(FOCUS)
+    until(p, "app.docs.current.unsaved")
+    check("coming back to the window says so", any("The file is gone" in t for t in toasts(p)), toasts(p))
+    p.js("void app.docs.close()")
+    p.wait_for_selector("dialog[open]")
+    p.locator("dialog[open]").get_by_role("button", name="Keep in VocalInk").click()
+    until(p, "!app.docs.current || !app.docs.current.home.path")
+    shutil.rmtree(folder)
+    close_app(p)
+
+
+def test_file_questions_and_messages(open_page):
+    p = app_page(open_page)
+    folder = Path(tempfile.mkdtemp(prefix="vocalink-msg-"))
+    file = folder / "a.txt"
+    file.write_text("words\n")
+    first = open_file(p, file)
+    file.write_text("theirs\n")
+    p.js("void app.docs.save()")
+    p.wait_for_selector("dialog[open]")
+    equal("the safe button has the focus", p.js("document.activeElement.textContent"), "Cancel")
+    p.keyboard.press("Enter")
+    until(p, "!document.querySelector('dialog[open]')")
+    equal("Enter overwrote nothing", file.read_text(), "theirs\n")
+    file.write_text("words\n")
+    file.chmod(0o444)
+    p.js("app.editor.edit((tr) => tr.insertText('!'))")
+    p.js("app.docs.save()")
+    until(p, "document.querySelector('#toasts').childElementCount")
+    p.js("app.docs.create()")
+    equal("a message about a file leaves with its document", toasts(p), [])
+    file.chmod(0o644)
+    p.js("(id) => app.docs.close(id, null)", p.js("app.docs.current.id"))
+    shutil.rmtree(folder)
+    close_app(p)
+
+
+def test_formats_for_word_documents(open_page):
+    p = app_page(open_page)
+    offered = "[...document.querySelectorAll('dialog.formats input')].map(i => i.value)"
+    for mode, expected in (("rich", False), ("text", True)):
+        p.js("(mode) => app.docs.create({mode})", mode)
+        p.js("void app.docs.export()")
+        p.wait_for_selector("dialog.formats[open]")
+        values = p.js(offered)
+        for kind in ("manuscript", "subtitles", "table", "data"):
+            equal(f"{mode}: whether {kind} is offered", kind in values, expected)
+        check("plain text stays", "text" in values, values)
+        p.keyboard.press("Escape")
+        until(p, "!document.querySelector('dialog[open]')")
+    p.close()
+
+
+def test_two_windows(open_page):
+    p = app_page(open_page)
+    id = p.js("app.docs.create({blocks: [{style: 'p', runs: [{text: 'one'}]}]})")
+    other = p.context.new_page()
+    other.goto(p.base + "/")
+    until(p, "document.body.dataset.ready", pg=other)
+    other.evaluate("(id) => app.docs.open(id)", id)
+    p.js("app.editor.edit((tr) => tr.insertText(' two'))")
+    until(p, "app.docs.stored")
+    other.evaluate(FOCUS)
+    until(p, "app.editor.blocks()[0].runs[0].text === 'one two'", pg=other)
+    check("the other window shows the new state", True)
+    other.close()
+    p.close()
+
 
 def median_and_worst(values):
     values = sorted(values)

@@ -26,6 +26,7 @@ macro_rules! converted {
             name: $name,
             extensions: $extensions,
             mode: Mode::Rich,
+            rich: true,
             available,
             open: |bytes, title| open($id, bytes, title),
             save: |doc, original| save($id, $name, doc, original),

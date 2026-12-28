@@ -31,6 +31,9 @@ const UNDELIVERED: u32 = 30;
 /// Larger than any book; reading more would only exhaust the memory.
 const FILE_LIMIT: u64 = 100 << 20;
 
+/// Saving to a file that is not there any more.
+const FILE_GONE: &str = "file_gone";
+
 pub struct Store {
     root: PathBuf,
     lock: Mutex<()>,
@@ -590,7 +593,8 @@ impl Store {
     /// A draft stays in the library.
     pub fn keep(&self, id: &str) -> Result<Home> {
         let doc = self.update(id, |doc| {
-            if doc.home == Home::Draft {
+            let gone = matches!(&doc.home, Home::File(f) if !f.path.exists());
+            if gone || doc.home == Home::Draft {
                 doc.home = Home::Library;
             }
         })?;
@@ -690,7 +694,12 @@ impl Store {
         let format = format_of(&home.format)?;
         let base = self.base(&doc, format)?;
         let saved = over_file(format, &doc, base.as_deref())?;
-        // Gone or moved away: it is simply written again.
+        // Deleted or moved away: whoever did that may not want it back.
+        if !force && !home.path.exists() {
+            let message =
+                "The file is gone. Save it again, save it somewhere else, or keep it in VocalInk.";
+            return Err(Fault::new(FILE_GONE, message).into());
+        }
         if home.path.exists() {
             let there = read_file(&home.path)?;
             if sum(&there) != home.sum {

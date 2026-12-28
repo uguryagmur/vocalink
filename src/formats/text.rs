@@ -13,12 +13,14 @@ const fn plain(
     id: &'static str,
     name: &'static str,
     extensions: &'static [&'static str],
+    rich: bool,
 ) -> Format {
     Format {
         id,
         name,
         extensions,
         mode: Mode::Text,
+        rich,
         available: || Ok(()),
         open: |bytes, title| {
             Ok(Opened {
@@ -33,18 +35,20 @@ const fn plain(
     }
 }
 
-pub const PLAIN: Format = plain("text", "Plain text", &["txt", "text", "log"]);
+pub const PLAIN: Format = plain("text", "Plain text", &["txt", "text", "log"], true);
 pub const MANUSCRIPT: Format = plain(
     "manuscript",
     "LaTeX, Org, AsciiDoc or Fountain",
     &["tex", "org", "rst", "adoc", "fountain"],
+    false,
 );
-pub const SUBTITLES: Format = plain("subtitles", "Subtitles", &["srt", "vtt"]);
-pub const TABLE: Format = plain("table", "Table", &["csv", "tsv"]);
+pub const SUBTITLES: Format = plain("subtitles", "Subtitles", &["srt", "vtt"], false);
+pub const TABLE: Format = plain("table", "Table", &["csv", "tsv"], false);
 pub const DATA: Format = plain(
     "data",
     "Data or settings",
     &["json", "yaml", "yml", "toml", "ini", "cfg", "xml"],
+    false,
 );
 
 /// What Windows-1252 has at 0x80–0x9F. The five bytes it leaves free stand for

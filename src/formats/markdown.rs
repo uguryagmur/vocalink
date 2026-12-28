@@ -14,6 +14,7 @@ pub const FORMAT: Format = Format {
     name: "Markdown",
     extensions: &["md", "markdown", "mdown"],
     mode: Mode::Markdown,
+    rich: true,
     available: || Ok(()),
     open: |bytes, title| {
         Ok(Opened {

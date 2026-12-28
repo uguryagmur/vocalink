@@ -36,6 +36,7 @@ pub const FORMAT: Format = Format {
     name: "Word",
     extensions: &["docx"],
     mode: Mode::Rich,
+    rich: true,
     available: || Ok(()),
     open: |bytes, title| {
         let (doc, notes) = read(bytes, title)?;
@@ -316,12 +317,68 @@ fn style_id(style: &str) -> Option<&'static str> {
     }
 }
 
-fn jc(align: Option<&str>) -> Option<&'static str> {
+/// Whether the first letter is one of a script written from right to left, as
+/// the page decides it (ui/js/editor/schema.js). `None`: there is no letter.
+fn starts_rtl(text: &str) -> Option<bool> {
+    text.chars().find_map(|c| match c {
+        '\u{200e}' => Some(false),
+        '\u{200f}' => Some(true),
+        c if !c.is_alphabetic() => None,
+        c => Some(matches!(c,
+            '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+            | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')),
+    })
+}
+
+fn block_rtl(block: &Block) -> Option<bool> {
+    starts_rtl(
+        &block
+            .runs
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+    )
+}
+
+/// `w:jc` for this alignment. In a right-to-left paragraph the sides are named
+/// by where the line starts and ends.
+fn jc(align: Option<&str>, rtl: bool) -> Option<&'static str> {
     match align {
         Some("center") => Some("center"),
+        Some("right") if rtl => Some("start"),
         Some("right") => Some("right"),
+        Some("left") if rtl => Some("end"),
         Some("justify") => Some("both"),
         _ => None,
+    }
+}
+
+/// Marks a paragraph as written from right to left, or takes the mark away.
+fn set_bidi(props: &mut Props, rtl: bool) {
+    props.retain(|(n, _)| n != "bidi");
+    if rtl {
+        props.push(("bidi".into(), "<w:bidi/>".into()));
+    }
+}
+
+/// Word takes a right-to-left run's bold, italic and size from the properties
+/// for complex scripts.
+fn direct_run(props: &mut Props, text: &str) {
+    let Some(rtl) = starts_rtl(text) else {
+        return;
+    };
+    if !rtl {
+        props.retain(|(n, _)| n != "rtl");
+        return;
+    }
+    for (name, also) in [("b", "bCs"), ("i", "iCs")] {
+        let on = props.iter().find(|p| p.0 == name).map(|p| p.1.clone());
+        if let Some(on) = on.filter(|_| !props.iter().any(|p| p.0 == also)) {
+            props.push((also.into(), on.replacen(name, also, 1)));
+        }
+    }
+    if !props.iter().any(|p| p.0 == "rtl") {
+        props.push(("rtl".into(), "<w:rtl/>".into()));
     }
 }
 
@@ -349,6 +406,7 @@ fn plain_paragraph(block: &Block, props: Props, rels: &mut Rels) -> String {
             let style = r#"<w:rStyle w:val="Hyperlink"/>"#;
             props.push(("rStyle".into(), style.into()));
         }
+        direct_run(&mut props, &run.text);
         out.push_str("<w:r>");
         out.push_str(&props_xml("rPr", props, RPR));
         text_xml(&mut out, &run.text);
@@ -890,8 +948,12 @@ impl Reader<'_> {
                     {
                         self.kept.insert("exact line spacing");
                     }
+                    let bidi = flag(p, "bidi") == Some(true);
                     align = match child(p, "jc").and_then(val) {
                         Some("center") => Some("center".into()),
+                        // Sides are swapped there: "left" and "start" are where
+                        // lines begin, which is no alignment of its own.
+                        Some("right" | "end") if bidi => Some("left".into()),
                         Some("right" | "end") => Some("right".into()),
                         Some("both") => Some("justify".into()),
                         _ => None,
@@ -1510,6 +1572,8 @@ fn new_props(
             }
         }
     }
+    // Its direction is that of its own letters, not of the neighbour's.
+    direct_run(&mut props, &run.text);
     props
 }
 
@@ -1525,9 +1589,20 @@ fn paragraph_props(para: &Para, block: &Block, style: Option<&str>, layouts: &La
             ));
         }
     }
-    if block.align != para.block.align {
+    // The direction is that of the text: written only where the text changed it,
+    // or where a right-to-left one has none.
+    let (was, is) = (block_rtl(&para.block), block_rtl(block));
+    let marked = props.iter().any(|(n, _)| n == "bidi");
+    let turned = is.is_some_and(|rtl| was != is || (rtl && !marked && *block != para.block));
+    if turned {
+        set_bidi(&mut props, is == Some(true));
+    }
+    if block.align != para.block.align || (turned && block.align.is_some()) {
         props.retain(|(n, _)| n != "jc");
-        let v = jc(block.align.as_deref()).unwrap_or("left");
+        let rtl = props.iter().any(|(n, xml)| {
+            n == "bidi" && !matches!(attr(xml, "w:val"), Some("0" | "false" | "off"))
+        });
+        let v = jc(block.align.as_deref(), rtl).unwrap_or("left");
         props.push(("jc".into(), format!(r#"<w:jc w:val="{v}"/>"#)));
     }
     lay_out(&mut props, block, Some(&para.block), layouts);
@@ -1542,7 +1617,11 @@ fn fresh_props(block: &Block, style: Option<&str>) -> Props {
             format!(r#"<w:pStyle w:val="{}"/>"#, esc(id)),
         ));
     }
-    if let Some(v) = jc(block.align.as_deref()) {
+    let rtl = block_rtl(block) == Some(true);
+    if rtl {
+        set_bidi(&mut props, true);
+    }
+    if let Some(v) = jc(block.align.as_deref(), rtl) {
         props.push(("jc".into(), format!(r#"<w:jc w:val="{v}"/>"#)));
     }
     props
@@ -3242,6 +3321,82 @@ mod tests {
 
     /// The page takes the same table through `toDoc` and back
     /// (tests/ui/editor.py): both must agree on what a field can hold.
+    #[test]
+    fn right_to_left_paragraphs_are_marked_and_read_back() {
+        let aligned = |align: Option<&str>, text: &str| Block {
+            align: align.map(Into::into),
+            ..block("p", vec![run(text)])
+        };
+        let doc = Doc {
+            blocks: vec![
+                aligned(None, "123. مرحبا"),
+                aligned(Some("right"), "שלום"),
+                aligned(Some("left"), "مرحبا"),
+                aligned(Some("justify"), "مرحبا"),
+                aligned(Some("right"), "Hello"),
+                block(
+                    "p",
+                    vec![
+                        run("say "),
+                        Run {
+                            b: true,
+                            ..run("مرحبا")
+                        },
+                    ],
+                ),
+            ],
+            ..Doc::default()
+        };
+        let (bytes, _) = write(&doc, None).unwrap();
+        let xml = part(&bytes, "word/document.xml");
+        let paras = paragraphs(&xml);
+        let marked: Vec<bool> = paras.iter().map(|p| p.contains("<w:bidi/>")).collect();
+        assert_eq!(marked[..6], [true, true, true, true, false, false], "{xml}");
+        assert!(paras[1].contains(r#"<w:jc w:val="start"/>"#), "{xml}");
+        assert!(paras[2].contains(r#"<w:jc w:val="end"/>"#), "{xml}");
+        assert!(paras[4].contains(r#"<w:jc w:val="right"/>"#), "{xml}");
+        assert!(
+            paras[5].contains(r#"<w:r><w:t xml:space="preserve">say "#),
+            "{xml}"
+        );
+        assert!(
+            paras[5].contains("<w:rPr><w:b/><w:bCs/><w:rtl/></w:rPr>"),
+            "{xml}"
+        );
+        // The right is where such a line starts anyway.
+        let mut expected = doc.blocks.clone();
+        expected[1].align = None;
+        assert_eq!(read(&bytes, "t").unwrap().0.blocks, expected);
+    }
+
+    #[test]
+    fn direction_is_written_only_where_the_text_was_changed() {
+        let p = |props: &str, text: &str| {
+            format!(r#"<w:p>{props}<w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#)
+        };
+        // Neither has what this program would write.
+        let unmarked = p("", "مرحبا");
+        let marked = p("<w:pPr><w:bidi/></w:pPr>", "iPhone مرحبا");
+        let file = package(&[unmarked.as_str(), &marked, &p("", "one"), &p("", "two")].concat());
+        let (mut doc, _) = read(&file, "t").unwrap();
+        let (xml, _) = save(&doc, &file);
+        assert!(xml.contains(&unmarked) && xml.contains(&marked), "{xml}");
+        retype(&mut doc.blocks[1], "iPhone", "iPad");
+        retype(&mut doc.blocks[2], "one", "שלום");
+        let (xml, _) = save(&doc, &file);
+        assert!(xml.contains(&unmarked), "{xml}");
+        assert!(paragraph_with(&xml, "iPad").contains("<w:bidi/>"), "{xml}");
+        assert!(paragraph_with(&xml, "שלום").contains("<w:bidi/>"), "{xml}");
+        assert!(!paragraph_with(&xml, "two").contains("bidi"), "{xml}");
+        // And taken away again when the text turns the other way.
+        retype(&mut doc.blocks[1], "iPad مرحبا", "just English");
+        let (xml, _) = save(&doc, &file);
+        assert!(paragraph_with(&xml, "just English").contains("<w:bidi/>"));
+        retype(&mut doc.blocks[0], "مرحبا", "hello");
+        let (xml, _) = save(&doc, &file);
+        assert!(!paragraph_with(&xml, "hello").contains("bidi"), "{xml}");
+    }
+
     #[test]
     fn every_field_the_page_keeps_comes_through_a_word_file() {
         let table = include_str!("../../tests/samples/fields.json");

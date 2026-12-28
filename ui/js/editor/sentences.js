@@ -225,22 +225,23 @@ export function toRead(state, mode, lang, scope, placed) {
 }
 
 // The same letters, whatever the case, quotes or dashes.
-export function plain(text, matchCase = false) {
+export function plain(text, matchCase = false, lang = "en") {
   const folded = text.replace(/[“”„«»]/g, '"').replace(/[‘’‚‹›]/g, "'").replace(/[–—]/g, "-").replace(/[\u00a0\n\f]/g, " ");
   if (matchCase) return folded;
   // Character by character, so that offsets stay where they were ("İ" grows otherwise).
   return folded.replace(/[^a-z]/g, (c) => {
-    const low = c.toLowerCase();
+    // As the language has it: Turkish has two letters i.
+    const low = c.toLocaleLowerCase(lang);
     return low.length === c.length ? low : c === "İ" ? "i" : c;
   });
 }
 
-export function search(doc, mode, query, matchCase) {
-  const needle = plain(query, matchCase);
+export function search(doc, mode, query, matchCase, lang) {
+  const needle = plain(query, matchCase, lang);
   const found = [];
   if (!needle) return found;
   for (const u of units(doc, mode)) {
-    const hay = plain(u.text, matchCase);
+    const hay = plain(u.text, matchCase, lang);
     for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) {
       found.push(range(u, at, at + needle.length));
     }

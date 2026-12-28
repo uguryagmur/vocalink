@@ -14,7 +14,12 @@ function toPt(css) {
 
 const fontName = (css) => css.split(",")[0].replace(/["']/g, "").trim();
 
-const alignOf = (el) => (ALIGNS.includes(el.style.textAlign) ? el.style.textAlign : null);
+// "left" is only ever chosen for text that starts on the right; on a web page it
+// is just how things are.
+const alignOf = (el) => (el.getAttribute("data-align") === "left" ? "left" : ALIGNS.includes(el.style.textAlign) ? el.style.textAlign : null);
+
+// Whether the first letter is one of a script written from right to left.
+export const startsRtl = (text) => /^[^\p{L}\u200e\u200f]*(?!\u200e)(?:\u200f|(?=[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}])\p{L})/u.test(text);
 
 // The only addresses a link may have: the rule of `safe_link` in src/doc.rs.
 export const isLink = (url) => typeof url === "string" && /^(https?:\/\/|mailto:)[^\x00-\x1f\x7f-\x9f]*$/i.test(url)
@@ -91,8 +96,10 @@ export const schema = new Schema({
       defining: true,
       toDOM(node) {
         const { style, align, list, level, indent, line } = node.attrs;
-        const attrs = {};
+        // Each paragraph is read the way its own first letter says.
+        const attrs = { dir: "auto" };
         const css = [];
+        if (align === "left") attrs["data-align"] = align;
         if (align) css.push(`text-align: ${align}`);
         if (list) {
           Object.assign(attrs, { "data-list": list, "data-level": level });

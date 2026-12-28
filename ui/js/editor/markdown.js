@@ -3,6 +3,7 @@
 // except the ones with the cursor, which show what is really there.
 
 import { Decoration, DecorationSet, Plugin, PluginKey, TextSelection } from "../../vendor/prosemirror.js";
+import { startsRtl } from "./schema.js";
 import { LineDecorations } from "./decorations.js";
 import { picture } from "./diagram.js";
 
@@ -326,7 +327,9 @@ function lineAttrs(entry, active) {
   if (line.quote && !["code", "fence", "fence-end"].includes(kind)) classes.push("md-quote");
   if (active) classes.push("md-source");
   const attrs = { class: classes.join(" ") };
-  if (["bullet", "number", "task"].includes(kind) && !active) attrs.style = `margin-left: ${line.level * 1.5}em`;
+  // The "x" of a ticked box is not a letter of the line.
+  if (kind === "task") attrs.dir = startsRtl(line.text.slice(line.prefix)) ? "rtl" : "ltr";
+  if (["bullet", "number", "task"].includes(kind) && !active) attrs.style = `margin-inline-start: ${line.level * 1.5}em`;
   return attrs;
 }
 

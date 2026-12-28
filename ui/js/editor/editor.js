@@ -6,7 +6,7 @@ import {
   closeHistory, history, redo, undo,
 } from "../../vendor/prosemirror.js";
 import { schema } from "./schema.js";
-import { cleanPasted, clipboardSerializer, clipboardText, textSlice, toBlocks, toDoc } from "./convert.js";
+import { cleanPasted, tidyHtml, clipboardSerializer, clipboardText, textSlice, toBlocks, toDoc } from "./convert.js";
 import { lines, markdownKey, markdownPlugin } from "./markdown.js";
 import { keys } from "./keys.js";
 import { LineDecorations, startsOf } from "./decorations.js";
@@ -101,7 +101,7 @@ export class Editor {
       clipboardTextSerializer: clipboardText,
       transformPastedHTML: (html) => {
         this.#foreign = !html.includes("data-pm-slice");
-        return html;
+        return tidyHtml(html);
       },
       transformPasted: (slice) => {
         const foreign = this.#foreign;
@@ -529,7 +529,7 @@ export class Editor {
   }
 
   find(query, { matchCase = false } = {}) {
-    return search(this.#view.state.doc, this.#session.mode, query, matchCase);
+    return search(this.#view.state.doc, this.#session.mode, query, matchCase, this.#session.lang);
   }
 
   // ---------------------------------------------------------------- about the text

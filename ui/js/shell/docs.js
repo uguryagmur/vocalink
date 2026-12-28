@@ -5,6 +5,7 @@ import { dialog } from "../core/dialogs.js";
 import { h } from "../core/dom.js";
 
 const SOON = 700, RETRY = 3000;
+const MISSING = "The file is gone. Save it again, save it somewhere else, or keep it in VocalInk.";
 // Files that are written down rather than opened.
 const SOUND = /\.(wav|mp3|m4a|ogg|oga|opus|flac|aac|weba)$/i;
 
@@ -15,9 +16,9 @@ export function createDocs(app) {
 
   const entryOf = (id = current) => open.get(id);
   const hasText = (id) => app.editor.blocks(id).some((b) => b.runs.some((r) => r.text.trim()));
-  const unsaved = ({ doc, changes, saved }) => {
+  const unsaved = ({ doc, changes, saved, gone }) => {
     if (doc.home.kind === "draft") return hasText(doc.id);
-    if (doc.home.kind === "file") return doc.rev !== doc.home.saved_rev || changes !== saved;
+    if (doc.home.kind === "file") return gone || doc.rev !== doc.home.saved_rev || changes !== saved;
     return false;
   };
   const view = (entry) => ({ ...entry.doc, unsaved: unsaved(entry), pending: entry.changes !== entry.saved });
@@ -27,6 +28,16 @@ export function createDocs(app) {
     app.prefs.set("tabs", JSON.stringify(order));
     app.prefs.set("doc", current);
   }
+  // Messages about one document leave the screen with it.
+  let said = [];
+  function say(id, text, options) {
+    said.push({ id, toast: app.message(text, options) });
+  }
+  function hush() {
+    for (const { id, toast } of said) if (id !== current) toast.close();
+    said = said.filter((m) => m.id === current);
+  }
+
   function listed() {
     remember();
     app.emit("documents");
@@ -95,7 +106,7 @@ export function createDocs(app) {
     app.editor.close(old.id);
     if (later) save(next);
     listed();
-    app.message(`This document was also changed in another window. What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
+    say(doc.id, `This document was also changed in another window. What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
   }
 
   // These recordings of a document are dealt with. The server keeps the others
@@ -131,6 +142,7 @@ export function createDocs(app) {
   function display(id) {
     current = id;
     app.editor.show(id);
+    hush();
     remember();
     app.emit("document", id);
   }
@@ -140,6 +152,28 @@ export function createDocs(app) {
     display(id);
     app.editor.focus();
     listed();
+    look().catch(() => {});
+  }
+
+  // What became of the shown document while this window was elsewhere: its file
+  // deleted, or changes made in another window.
+  async function look() {
+    const entry = entryOf();
+    if (!entry || document.hidden) return;
+    const { id } = entry.doc;
+    const now = await app.api(`/api/docs/${id}/state`);
+    if (open.get(id) !== entry || entry.changes !== entry.saved) return;
+    if (Boolean(entry.gone) !== now.gone) {
+      entry.gone = now.gone;
+      if (now.gone) say(id, MISSING, { kind: "error", sticky: true });
+      listed();
+      app.emit("changed", id);
+    }
+    if (now.rev === entry.doc.rev) entry.doc.home = now.home;
+    else if (now.rev > entry.doc.rev && !app.voiceBusy()) {
+      await adopt(await app.api(`/api/docs/${id}`));
+      listed();
+    }
   }
 
   async function openDoc(id) {
@@ -171,7 +205,10 @@ export function createDocs(app) {
       const next = order[Math.min(at, order.length - 1)];
       app.editor.close(id);
       if (next) display(next);
-      else app.emit("document", null);
+      else {
+        hush();
+        app.emit("document", null);
+      }
     } else app.editor.close(id);
     listed();
   }
@@ -188,6 +225,14 @@ export function createDocs(app) {
     if (doc.home.kind === "draft" && !hasText(id)) {
       await trash(id);
       return true;
+    }
+    // A program that has stopped has nothing left to ask about.
+    const state = doc.home.kind === "file" && (await app.api(`/api/docs/${id}/state`).catch((e) => {
+      if (e.code !== "gone") throw e;
+    }));
+    if (state?.gone) {
+      show(id);
+      return Boolean(await missing(id, own));
     }
     if (!unsaved(entry)) return true;
     show(id);
@@ -221,7 +266,7 @@ export function createDocs(app) {
   async function keep(id) {
     const { home } = await app.api(`/api/docs/${id}/keep`, { method: "POST" });
     const entry = open.get(id);
-    if (entry) entry.doc.home = home;
+    if (entry) Object.assign(entry, { gone: false }).doc.home = home;
     listed();
   }
 
@@ -235,8 +280,10 @@ export function createDocs(app) {
 
   // ---------------------------------------------------------------- files
 
-  function notes(list) {
-    if (list?.length) app.message(list.join(" "), { sticky: true });
+  function notes(list, id) {
+    if (!list?.length) return;
+    if (id) say(id, list.join(" "), { sticky: true });
+    else app.message(list.join(" "), { sticky: true });
   }
 
   // A document as the server has it now.
@@ -281,7 +328,7 @@ export function createDocs(app) {
         }
         const answer = await app.api(`/api/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
         await arrived(answer.docs);
-        notes(answer.notes);
+        notes(answer.notes, current);
       } catch (e) {
         app.message(`${file.name}: ${e.message}`, { kind: "error" });
       }
@@ -295,7 +342,7 @@ export function createDocs(app) {
     if (answer.dialog === false) return void document.querySelector("#file").click() || true;
     if (answer.cancelled) return false;
     await arrived(answer.docs, own);
-    notes(answer.notes);
+    notes(answer.notes, current);
     return true;
   }
 
@@ -314,7 +361,8 @@ export function createDocs(app) {
   }
 
   async function chooseFormat(doc, title, label) {
-    const formats = await app.api("/api/formats");
+    // A document with styles is not offered what would only be its bare text.
+    const formats = (await app.api("/api/formats")).filter((f) => doc.mode !== "rich" || f.rich !== false);
     const preferred = doc.home.format || formats.find((f) => f.available && f.mode === doc.mode)?.id;
     return dialog({ title, className: "ask formats" }, (el, done) => {
       el.append(h("form", {
@@ -344,11 +392,12 @@ export function createDocs(app) {
     const answer = await app.api(`/api/docs/${id}/save-as`, { method: "POST", json: { format } });
     if (answer.cancelled) return false;
     if (answer.dialog === false) return (await exportDoc(id, format)) && "exported";
+    entry.gone = false;
     entry.doc.home = answer.home;
     listed();
     app.emit("changed", id);
-    app.message(`Saved as ${answer.home.path}`, { kind: "done" });
-    notes(answer.notes);
+    say(id, `Saved as ${answer.home.path}`, { kind: "done" });
+    notes(answer.notes, id);
     return true;
   }
 
@@ -358,33 +407,57 @@ export function createDocs(app) {
     if (!entry) return false;
     if (entry.doc.home.kind === "draft") return saveAs(id);
     if (entry.doc.home.kind === "library") {
-      app.message("Kept in VocalInk. Use “Save as” to make a file of it.", { kind: "done" });
+      say(id, "Kept in VocalInk. Use “Save as” to make a file of it.", { kind: "done" });
       return true;
     }
     try {
       const answer = await app.api(`/api/docs/${id}/save`, { method: "POST", json: { force } });
+      entry.gone = false;
       entry.doc.home = answer.home;
       listed();
       app.emit("changed", id);
-      notes(answer.notes);
+      notes(answer.notes, id);
       return true;
     } catch (e) {
       if (e.code === "no_file") return saveAs(id);
-      if (e.code !== "changed_on_disk") throw e;
+      if (e.code === "file_gone") return missing(id, own);
+      if (e.code === "gone") throw e;
+      if (e.code !== "changed_on_disk") {
+        say(id, e.message, { kind: "error" });
+        return false;
+      }
       const choice = await app.ask({
         title: "The file was changed by another program",
         text: "Overwrite it with what you see here, or show what is in the file now? Nothing is lost: what is replaced is kept.",
-        buttons: [{ label: "Cancel", value: null }, { label: "Take over the file", value: "reload" }, { label: "Overwrite", value: "force", kind: "primary" }],
+        // Enter must not replace anything: Cancel has the focus.
+        buttons: [{ label: "Cancel", value: null, kind: "primary" }, { label: "Take over the file", value: "reload" }, { label: "Overwrite", value: "force" }],
       });
       if (choice === "force") return saveFile(id, true, own);
       // The words still coming belong to the text that is kept as a version.
       if (choice === "reload" && await app.quietVoice(id, own) && await flush(id)) {
         const answer = await app.api(`/api/docs/${id}/reload`, { method: "POST" });
         await arrived([answer.doc], own);
-        notes(answer.notes);
+        notes(answer.notes, id);
       }
       return false;
     }
+  }
+
+  // The file was deleted or moved away. False: nothing was decided.
+  async function missing(id, own) {
+    const choice = await app.ask({
+      title: "The file is gone",
+      text: `Save it again, save it somewhere else, or keep it in VocalInk. It was ${open.get(id).doc.home.path}`,
+      buttons: [{ label: "Cancel", value: null }, { label: "Keep in VocalInk", value: "keep" },
+        { label: "Save somewhere else…", value: "elsewhere" }, { label: "Save it again", value: "again", kind: "primary" }],
+    });
+    if (choice === "again") return saveFile(id, true, own);
+    if (choice === "keep") return keep(id).then(() => true);
+    if (choice !== "elsewhere") return false;
+    const done = await saveAs(id);
+    // A copy in Downloads leaves the document without a file of its own.
+    if (done === "exported") await keep(id);
+    return done;
   }
 
   async function exportDoc(id = current, format) {
@@ -392,7 +465,7 @@ export function createDocs(app) {
     format ||= await chooseFormat(open.get(id).doc, "Export a copy to Downloads", "Export");
     if (!format) return false;
     const answer = await app.api(`/api/docs/${id}/export?format=${encodeURIComponent(format)}`, { method: "POST" });
-    app.message(`Saved as ${answer.path}` + (answer.notes.length ? `. Note: ${answer.notes.join("; ")}.` : ""), { kind: "done", sticky: true });
+    say(id, `Saved as ${answer.path}` + (answer.notes.length ? `. Note: ${answer.notes.join("; ")}.` : ""), { kind: "done", sticky: true });
     return true;
   }
 
@@ -486,6 +559,7 @@ export function createDocs(app) {
     listed();
   }
 
+  addEventListener("focus", () => look().catch(() => {}));
   addEventListener("beforeunload", (e) => {
     if (![...open.values()].some((x) => x.changes !== x.saved) && !app.voiceBusy()) return;
     e.preventDefault();

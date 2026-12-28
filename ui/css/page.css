@@ -23,6 +23,9 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .vi-page .pagebreak { display: block; margin: 8px 0; border-top: 2px dashed var(--edge, #c4c4c9); font: 11px system-ui, sans-serif; color: var(--muted, #6b6b70); text-align: center; user-select: none; }
 .vi-page .pagebreak::after { content: "page break"; }
 
+/* An empty line has no letter to go by, so it follows the document's language. */
+[dir=rtl] .vi-page p:has(> br.ProseMirror-trailingBreak:only-child) { direction: rtl; }
+
 /* Lists. The bullet or number stands before the paragraph and is not text. */
 .vi-page [data-list] { position: relative; margin-inline-start: calc((var(--level, 0) + 1) * 0.375in); text-align: start; }
 .vi-page [data-list]:has(+ [data-list]) { margin-bottom: 2pt; }
@@ -53,10 +56,10 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .vi-md p.md-h2 { font-size: 1.4em; }
 .vi-md p.md-h3 { font-size: 1.15em; }
 .vi-md p.md-h4, .vi-md p.md-h5, .vi-md p.md-h6 { font-size: 1em; }
-.vi-md p.md-quote { border-left: 3px solid var(--edge, #c4c4c9); padding-left: 0.9em; color: var(--muted, #6b6b70); }
-.vi-md p.md-bullet, .vi-md p.md-number, .vi-md p.md-task { padding-left: 1.5em; text-indent: -1.5em; }
+.vi-md p.md-quote { border-inline-start: 3px solid var(--edge, #c4c4c9); padding-inline-start: 0.9em; color: var(--muted, #6b6b70); }
+.vi-md p.md-bullet, .vi-md p.md-number, .vi-md p.md-task { padding-inline-start: 1.5em; text-indent: -1.5em; }
 .vi-md p.md-bullet:not(.md-source)::before { content: "•"; display: inline-block; width: 1.5em; text-indent: 0; text-align: center; }
-.vi-md p.md-source.md-bullet, .vi-md p.md-source.md-number, .vi-md p.md-source.md-task { padding-left: 1.5em; text-indent: 0; }
+.vi-md p.md-source.md-bullet, .vi-md p.md-source.md-number, .vi-md p.md-source.md-task { padding-inline-start: 1.5em; text-indent: 0; }
 .vi-md .md-number-mark { display: inline-block; min-width: 1.5em; text-indent: 0; color: var(--muted, #6b6b70); }
 .vi-md .md-box { width: 0.95em; height: 0.95em; margin: 0 0.45em 0 0.1em; vertical-align: -0.08em; accent-color: var(--accent, #2563c9); cursor: pointer; }
 .vi-md p.md-rule:not(.md-source) { height: 1.55em; background: linear-gradient(var(--edge, #c4c4c9), var(--edge, #c4c4c9)) center / 100% 1px no-repeat; }
@@ -75,7 +78,7 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
    that the columns stay put when one row shows its source. */
 .vi-md p.md-row, .vi-md p.md-head { display: table-row; min-height: 0; }
 .vi-md .md-cells { display: contents; }
-.vi-md .md-cell { display: table-cell; box-sizing: content-box; padding: 0.15em 0.7em; border-bottom: 1px solid var(--line, #d0d0d4); vertical-align: top; white-space: normal; }
+.vi-md .md-cell { display: table-cell; box-sizing: content-box; padding: 0.15em 0.7em; border-bottom: 1px solid var(--line, #d0d0d4); vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
 .vi-md .md-th { font-weight: bold; border-bottom: 2px solid var(--edge, #c4c4c9); }
 .vi-md p.md-separator:not(.md-source) { display: none; }
 .vi-md p.md-row.md-source, .vi-md p.md-head.md-source { display: block; max-width: 100%; }
