@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""Browser tests of speaking to the page (ui/js/actions.js and ui/js/voice), on a
+bare page with the real editor and a small fake of the rest of the app. Needs
+Python Playwright (with Chromium) and a built target/release/vocalink:
+  python tests/ui/voice.py [name...] [part/parts]
+  python tests/ui/voice.py --write-tools   makes experiments/assistant/tools.json
+                                           from ui/js/actions.js
+
+It starts its own server with temporary folders. The microphone is a sound file,
+and what the models answer (transcribe, assistant, speak) is given by the test."""
+
+import json, shutil, sys, tempfile, traceback
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path[:0] = [str(HERE), str(HERE / "voice")]
+from run import BINARY, check, equal, failed, speech_like, start_server, wav  # noqa: E402
+from editor import block  # noqa: E402
+from harness import Page  # noqa: E402
+
+TOOLS = ROOT / "experiments" / "assistant" / "tools.json"
+
+
+def load_cases():
+    """The measured cases, read with the code that scores them."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("measure", ROOT / "experiments" / "assistant" / "run.py")
+    measure = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(measure)
+    return measure, list(measure.cases([TOOLS.parent / "cases_tune.tsv", TOOLS.parent / "cases_heldout.tsv"]))
+
+
+def call(tool, **args):
+    return {"tool": tool, "args": args}
+
+
+def target(unit, which="current", **more):
+    return {"unit": unit, "which": which, **more}
+
+
+STORY = ["One is here. Two is here. Three is here.", "Alpha came. Beta went."]
+
+# ------------------------------------------------------------------ the list
+
+KEYED = ("delete replace rewrite compose format style align move select go_to insert_text undo redo read_aloud "
+         "stop_reading stop_dictating new_document open_document save close_document switch_document find "
+         "set_language count_words answer").split()
+OTHERS = ("save_as export print rename_document next_tab previous_tab toggle_dictation undo_dictated bold italic "
+          "underline pause_reading read_next read_previous read_faster read_slower palette library sidebar versions "
+          "settings models shortcuts setup theme focus_mode quit").split()
+
+
+def test_the_list(open_page):
+    p = open_page()
+    ids = p.js("actions.actions.map(a => a.id)")
+    equal("exactly the ids of the contract, once each", sorted(ids), sorted(KEYED + OTHERS))
+    equal("those for the voice", p.js("actions.tools(app).map(t => t.name)"), KEYED)
+    equal("tools.json is made from actions.js (--write-tools)", p.js("actions.tools(app)"), json.loads(TOOLS.read_text(encoding="utf-8")))
+    p.js("app.languages = [{code: 'en'}, {code: 'de'}]")
+    equal("the languages come from the app", p.js("actions.tools(app).find(t => t.name === 'set_language').parameters.properties.language.enum"), ["en", "de"])
+    keys = p.js("actions.actions.flatMap(a => [...(a.keys || []), ...(a.variants || []).flatMap(v => v.keys)])")
+    equal("no key is used twice", sorted(keys), sorted(set(keys)))
+    check("every entry has a title and runs", p.js("actions.actions.every(a => a.title && typeof a.run === 'function')"))
+    p.close()
+
+
+# ------------------------------------------------------------------ the filter
+
+def test_filter(open_page):
+    p = open_page()
+    measure, cases = load_cases()
+    found = p.js("(cases) => cases.map(([lang, heard]) => ({could: intent.could(lang, heard), fixed: intent.fixed(lang, heard, {unit: 'dictated', which: 'last'})}))",
+                 [c[:2] for c in cases])
+    missed, spared, stories, plain, wrong = [], 0, 0, 0, []
+    for (lang, heard, expected, _), got in zip(cases, found):
+        if expected == "-":
+            stories += 1
+            spared += not got["could"]
+            if got["fixed"]:
+                wrong.append(heard)
+        elif not got["could"] and not got["fixed"]:
+            missed.append(heard)
+        if expected != "-" and got["fixed"]:
+            plain += 1
+            if not measure.score(expected, got["fixed"])[2] and got["fixed"][0]["tool"] not in ("undo_dictated", "read_aloud", "format"):
+                wrong.append(heard)
+    print(f"NUMBERS: instructions lost {len(missed)}/{len(cases) - stories}, stories never sent to the model "
+          f"{spared}/{stories}, instructions needing no model {plain}", flush=True)
+    equal("no instruction of the measured cases is lost", missed, [])
+    equal("no story is carried out without the model, and fixed calls are right", wrong, [])
+    for lang, said, tool, args in (
+            ("en", "Undo.", "undo", {}), ("en", "Undo that, please.", "undo", {}), ("en", "okay redo", "redo", {}),
+            ("en", "Stop dictating.", "stop_dictating", {}), ("en", "Save the file.", "save", {}),
+            ("en", "Scratch that.", "undo_dictated", {}), ("en", "Read that back.", "read_aloud", {}),
+            ("en", "Bold that.", "format", {"mark": "bold", "target": {"unit": "selection"}}),
+            ("en", "Remove the last three sentences.", "delete", {"target": target("sentence", "last", count=3)}),
+            ("en", "Delete last 12 words", "delete", {"target": target("word", "last", count=12)}),
+            ("en", "Erase the last paragraph.", "delete", {"target": target("paragraph", "last", count=1)}),
+            ("tr", "Geri al.", "undo", {}), ("tr", "Belgeyi kaydet.", "save", {}), ("tr", "Okumayı durdur.", "stop_reading", {}),
+            ("tr", "Son üç cümleyi sil.", "delete", {"target": target("sentence", "last", count=3)}),
+            ("tr", "Son kelimeyi sil", "delete", {"target": target("word", "last", count=1)}),
+            ("tr", "Son paragrafı sil.", "delete", {"target": target("paragraph", "last", count=1)}),
+            ("tr", "Bunu kalın yap.", "format", {"mark": "bold", "target": {"unit": "selection"}})):
+        equal(f"without a model: {said}", p.js("([l, s]) => intent.fixed(l, s, {unit: 'selection'})", [lang, said]), [call(tool, **args)])
+    for lang, said in (("en", "Stop."), ("en", "Undo my buttons, she said."), ("en", "Delete the last word, he told her."),
+                       ("en", "“Undo.”"), ("en", "Save?"), ("en", "Please delete that."), ("de", "Speichern."),
+                       ("tr", "Sil bunu, dedi adam."), ("en", "I will not undo that")):
+        equal(f"not without a model: {said}", p.js("([l, s]) => intent.fixed(l, s, null)", [lang, said]), None)
+    long = " ".join(["delete"] + ["word"] * 25)
+    equal("long passages are never asked about", p.js("(s) => [intent.could('en', s), intent.could('xx', s)]", long), [False, False])
+    equal("without a phrase file every short passage is asked", p.js("intent.could('pl', 'Zupełnie zwykłe zdanie.')"), True)
+    for said, rest in (("VocalInk, delete that.", "delete that."), ("Vocal Ink delete that", "delete that"), ("vocal inc. Undo", "Undo"),
+                       ("Vocal link: save", "save"), ("Vocal inclusion matters.", None), ("He said vocal ink.", None)):
+        equal(f"wake word: {said}", p.js("(s) => intent.wake(s)", said), rest)
+    p.close()
+
+
+# ------------------------------------------------------------------ every voice action
+
+def test_text_actions(open_page):
+    p = open_page()
+
+    def does(name, args, want, said, content=STORY, mode="rich", check_blocks=None):
+        p.open(*content, mode=mode)
+        before = p.blocks()
+        p.hear(f"Please change {name}", [call(name, **args)])
+        got = p.texts() if check_blocks is None else check_blocks(p.blocks())
+        equal(f"{name}: done", got, want)
+        card = p.messages()[-1]
+        check(f"{name}: the card says what was heard and done", card.startswith(f"“Please change {name}” — ") and said in card, card)
+        equal(f"{name}: buttons", p.buttons(), ["Undo", "Write it instead"])
+        p.press("Undo")
+        equal(f"{name}: Undo gives everything back", p.blocks(), before)
+
+    does("delete", {"target": target("sentence", "last", count=2)}, ["One is here. Two is here. Three is here."], "Removed 2 sentences")
+    does("replace", {"find": "is", "with": "was"}, ["One was here. Two was here. Three was here.", "Alpha came. Beta went."], "3 places")
+    p.fake.new_text.append("Shorter.")
+    does("rewrite", {"target": target("paragraph", "first"), "instruction": "shorten it"}, ["Shorter.", "Alpha came. Beta went."], "Rewrote")
+    equal("rewrite: the assistant got the passage and the wish", [p.fake.written[-1]["text"], p.fake.written[-1]["instruction"], p.fake.written[-1]["model"]],
+          [STORY[0], "shorten it", "helper"])
+    p.fake.new_text.append("A poem.\n\nIts end.")
+    does("compose", {"instruction": "a poem"}, [STORY[0], "Alpha came. Beta went. A poem.", "Its end."], "Wrote new text")
+    marks = lambda blocks: [r for r in blocks[0]["runs"] if len(r) > 1]
+    does("format", {"target": target("sentence", "first"), "mark": "bold"}, [{"text": "One is here.", "b": True}], "bold", check_blocks=marks)
+    does("format", {"target": target("paragraph", "first"), "mark": "plain"}, [], "plain",
+         content=[block({"text": "all of it", "b": True, "i": True, "u": True})], check_blocks=marks)
+    does("style", {"target": target("paragraph", "first"), "style": "heading2"}, ["h2", "p"], "style", check_blocks=lambda b: [x["style"] for x in b])
+    does("align", {"target": target("paragraph", "final"), "to": "center"}, [None, "center"], "centre", check_blocks=lambda b: [x.get("align") for x in b])
+    does("move", {"target": target("paragraph", "final"), "to": "start"}, STORY[::-1], "Moved")
+    does("insert_text", {"text": "hello"}, [STORY[0], STORY[1] + " hello"], "Wrote “hello”")
+
+    for name, args, want in (("select", {"target": target("sentence", "first")}, "One is here."),
+                             ("go_to", {"target": target("sentence", "first"), "edge": "before"}, ""),
+                             ("find", {"text": "Two"}, "Two")):
+        p.open(*STORY)
+        end = p.js("editor.textAround(5).before")
+        p.hear(f"Please change {name}", [call(name, **args)])
+        equal(f"{name}: done", p.js("editor.textAround(100).selection"), want)
+        if name == "go_to":
+            equal("go_to: the cursor moved", p.js("editor.textAround(100).before"), "")
+        if name == "find":
+            equal("find: shown", p.inner_text(".vi-hl-find"), "Two")
+        p.press("Undo")
+        equal(f"{name}: Undo puts the cursor back", [p.js("editor.textAround(5).before"), p.js("editor.textAround(5).selection")], [end, ""])
+
+    p.open(*STORY)
+    p.hear("How many words?", [call("count_words")])
+    check("count_words: the document", "13 words" in p.messages()[-1], p.messages())
+    p.hear("How many words there?", [call("count_words", target=target("sentence", "first"))])
+    check("count_words: a part", "3 words" in p.messages()[-1], p.messages())
+    p.press("Write it instead")
+    equal("Write it instead after something that changed nothing", p.texts()[1], STORY[1] + " How many words there?")
+    p.close()
+
+
+def test_history_and_answer(open_page):
+    p = open_page()
+    p.open()
+    p.hear("First.")
+    p.hear("Second.")
+    p.hear("Take that back twice, would you", [call("undo", count=2)])
+    equal("undo by voice", p.texts(), [""])
+    p.press("Undo")
+    equal("and Undo of it brings the text back", p.texts(), ["First. Second."])
+    p.js("editor.undo()")
+    p.hear("Do that again please, redo", [call("redo")])
+    equal("redo by voice", p.texts(), ["First. Second."])
+    p.press("Undo")
+    equal("and taken back", p.texts(), ["First."])
+    p.hear("Who is this about?", [call("answer", text="It is about <b>nobody</b>.")])
+    equal("the answer is in a card, as text", p.messages()[-1], "It is about <b>nobody</b>.")
+    equal("and writes nothing", p.texts(), ["First."])
+    p.press("Read it aloud")
+    p.wait(lambda: p.fake.spoken)
+    equal("and can be read", p.fake.spoken[-1]["text"], "It is about <b>nobody</b>.")
+    p.close()
+
+
+def test_document_actions(open_page):
+    p = open_page()
+    other = p.open("Old words.", title="Travel notes")
+    p.js("(id) => app.docs.close(id)", other)
+    first = p.open(*STORY, title="Story")
+    here = lambda: p.js("app.docs.current.id")
+
+    p.hear("Start a new document", [call("new_document", title="Poems")])
+    equal("new_document: asks first, then makes it", [len(p.js("log.asked")), p.js("app.docs.current.title"), p.texts()], [1, "Poems", [""]])
+    p.press("Undo")
+    equal("new_document: Undo goes back", here(), first)
+    p.js("log.answers = [false]")
+    p.hear("Start a new document", [call("new_document")])
+    equal("a No leaves everything", [here(), "Cancelled" in p.messages()[-1]], [first, True])
+
+    p.hear("Open travel notes", [call("open_document", name="travel notes")])
+    equal("open_document by name", p.texts(), ["Old words."])
+    p.press("Undo")
+    equal("open_document: Undo goes back", here(), first)
+    p.hear("Switch to the next one", [call("switch_document", name="next")])
+    check("switch_document", here() != first)
+    p.press("Undo")
+    equal("switch_document: Undo goes back", here(), first)
+    count = p.js("app.docs.tabs.length")
+    p.hear("Close this document", [call("close_document")])
+    equal("close_document", [p.js("app.docs.tabs.length"), "Close “Story”?" in p.js("log.asked")], [count - 1, True])
+    p.press("Undo")
+    equal("close_document: Undo opens it again", here(), first)
+
+    p.hear("Save the file.")
+    equal("save, without the model", [p.js("log.docs"), p.buttons()], [["save"], ["Write it instead"]])
+    p.hear("Switch to Turkish", [call("set_language", language="tr")])
+    equal("set_language", p.js("app.lang"), "tr")
+    p.press("Undo")
+    equal("set_language: Undo", p.js("app.lang"), "en")
+    p.hear("Open a file please", [call("open_document")])
+    equal("without a name the computer's dialog", p.js("log.docs.at(-1)"), "openFile")
+    p.close()
+
+
+def test_listening_actions(open_page):
+    p = open_page()
+    p.open(*STORY)
+    p.fake.replies = []
+    p.js("app.dictation.start()")
+    p.wait("app.dictation.on")
+    p.hear("Stop listening to me", [call("stop_dictating")])
+    equal("stop_dictating", p.js("app.dictation.on"), False)
+    p.press("Undo")
+    p.wait("app.dictation.on")
+    check("stop_dictating: Undo listens again", True)
+    p.js("app.dictation.stop()")
+
+    p.hear("Read the first sentence to me", [call("read_aloud", target=target("sentence", "first"))])
+    p.wait("app.reading.on")
+    p.wait(lambda: p.fake.spoken)
+    equal("read_aloud: the target", p.fake.spoken[0]["text"], "One is here.")
+    p.press("Undo")
+    equal("read_aloud: Undo stops", p.js("app.reading.on"), False)
+    p.js("app.reading.start('here')")
+    p.hear("Stop reading that", [call("stop_reading")])
+    equal("stop_reading", p.js("app.reading.on"), False)
+    p.close()
+
+
+# ------------------------------------------------------------------ the flow
+
+def test_flow(open_page):
+    p = open_page()
+    p.open()
+    p.hear("The old house stood there.")
+    equal("ordinary words are written without asking the model", [p.texts(), p.fake.asked], [["The old house stood there."], []])
+    p.hear("She told him to delete it.")
+    equal("asked, and taken as dictation", [len(p.fake.asked), p.texts()[0].endswith("She told him to delete it.")], [1, True])
+    sent = p.fake.asked[-1]
+    equal("what the model gets", [sent["utterance"], sent["model"], sent["lang"], len(sent["tools"]), sorted(sent["context"])],
+          ["She told him to delete it.", "helper", "en", 25, ["after", "before", "mode", "selection", "title"]])
+    p.hear("Delete the house, comma.", text="Delete the house,", raw="Delete the house comma")
+    equal("decided with what was heard, written with the punctuation", [p.fake.asked[-1]["utterance"], p.texts()[0].endswith("Delete the house,")],
+          ["Delete the house comma", True])
+
+    p.open(*STORY)
+    p.hear("Delete the last sentence, and make the first one bold",
+           [call("delete", target=target("sentence", "final")), call("format", target=target("sentence", "first"), mark="bold")])
+    check("two calls", p.blocks()[1]["runs"] == [{"text": "Alpha came."}] and p.blocks()[0]["runs"][0].get("b"), p.blocks())
+    p.js("editor.undo()")
+    equal("are one Undo step", p.blocks(), [block(t) for t in STORY])
+
+    p.open(*STORY)
+    p.hear("Delete the last sentence and then omega", [call("delete", target=target("sentence", "final")), call("replace", find="omega", **{"with": "x"})])
+    check("a later failure says what was done", "Removed 1 sentence. Then it stopped: “omega” is not in the text." in p.messages()[-1], p.messages())
+    p.press("Undo")
+    equal("and that can be undone", p.texts(), STORY)
+    p.hear("Delete the word omega", [call("delete", target=target("word", containing="omega"))])
+    check("a failure writes nothing", "Not done: No word with “omega”" in p.messages()[-1] and p.texts() == STORY, p.messages())
+    p.press("Write it instead")
+    equal("unless asked for", p.texts()[1], STORY[1] + " Delete the word omega")
+
+    p.open(*STORY)
+    p.hear("Cut the final sentence", [call("delete", target=target("sentence", "final"))], text="Cut the final sentence.")
+    p.press("Write it instead")
+    equal("Write it instead undoes and writes", p.texts(), [STORY[0], STORY[1] + " Cut the final sentence."])
+    p.hear("Cut the final sentence again", [call("delete", target=target("sentence", "final"))])
+    p.js("editor.insertDictated('More.')")
+    p.press("Undo")
+    check("Undo does not reach past later words", "use Undo" in p.messages()[-1] and p.texts()[1].endswith("More."), p.messages())
+
+    p.open(*STORY)
+    p.hear("Remove the last sentence.")
+    equal("a fixed instruction needs no model", [p.texts()[1], len(p.fake.asked)], ["Alpha came.", 7])
+    p.hear("", action="undo", raw="scratch that")
+    equal("scratch that takes an instruction back", p.texts(), STORY)
+    p.hear("Dictated.")
+    p.hear("", action="undo", raw="scratch that")
+    equal("and otherwise the dictated words", p.texts(), STORY)
+
+    p.open(*[f"Paragraph {i}." for i in range(14)])
+    p.js("log.answers = [false]")
+    p.hear("Delete everything", [call("delete", target=target("document", "all"))])
+    equal("much text is asked about first", [p.js("log.asked"), len(p.texts())], [["Delete the whole document?"], 14])
+    p.hear("Make all paragraphs bold", [call("format", target=target("paragraph", "all"), mark="bold")])
+    equal("also many paragraphs", p.js("log.asked.at(-1)"), "Change the format of 14 paragraphs?")
+
+    p.open()
+    p.hear("“Listen,")
+    n = len(p.fake.asked)
+    p.hear("Delete the last sentence.")
+    equal("inside an open quotation it is the story", [p.texts()[0].endswith("Delete the last sentence."), len(p.fake.asked)], [True, n])
+    p.close()
+
+
+def test_hands_free(open_page):
+    p = open_page()
+    p.open(*STORY)
+    p.hear("VocalInk, take away the final sentence.", [call("delete", target=target("sentence", "final"))])
+    equal("the wake word is not part of the instruction", [p.fake.asked[-1]["utterance"], p.texts()[1]], ["take away the final sentence.", "Alpha came."])
+    p.hear("Vocal ink, a lovely morning.", [])
+    equal("such a passage is never written", p.texts()[1], "Alpha came.")
+    check("and says so", "did not understand" in p.messages()[-1], p.messages())
+    p.hear("A lovely morning.", [], instruction=True)
+    equal("nor with the instruction key", p.texts()[1], "Alpha came.")
+    p.hear("Undo.", instruction=True)
+    equal("which also works for the plain ones", p.texts(), STORY)
+    p.close()
+
+
+def test_without_and_off(open_page):
+    p = open_page()
+    p.open(*STORY)
+    p.js("app.engines.assistant = []")
+    equal("no model", p.js("app.assistant.model"), "")
+    p.hear("Remove the last sentence.")
+    equal("fixed instructions work", p.texts()[1], "Alpha came.")
+    p.hear("Change everything.")
+    p.hear("Change it again.")
+    equal("others are written", p.texts()[1], "Alpha came. Change everything. Change it again.")
+    equal("with the hint once", sum("download an assistant" in m for m in p.messages()), 1)
+    p.press("Choose one")
+    equal("which leads to the models", p.js("log.shown"), ["settings/models"])
+    p.js("app.prefs.set('instructions', '0')")
+    p.open(*STORY)
+    p.hear("Remove the last sentence.")
+    p.hear("VocalInk, undo")
+    equal("switched off, everything is written", p.texts()[1], STORY[1] + " Remove the last sentence. VocalInk, undo")
+    equal("and the model is not asked", p.fake.asked, [])
+    p.close()
+
+
+def test_failures(open_page):
+    p = open_page()
+    p.open(*STORY)
+    p.hear("Delete it all now", 500)
+    check("an assistant that fails writes the words and says why",
+          p.texts()[1].endswith("Delete it all now") and any("did not work: it broke" in m for m in p.messages()), [p.texts(), p.messages()])
+    p.hear("Delete that too", {"calls": [], "warning": "the assistant did not work: no memory"})
+    check("so does its warning", p.texts()[1].endswith("Delete that too") and "The assistant did not work: no memory." in p.messages(), p.messages())
+    p.hear("Plain words.", warning="the command helper did not work")
+    check("a warning of the transcriber is shown", "The command helper did not work." in p.messages(), p.messages())
+
+    p.open(*STORY)
+    p.fake.hold.add("write")
+    p.fake.calls.append([call("rewrite", target=target("paragraph", "first"), instruction="x")])
+    p.js("window.job = app.assistant.handle({docId: editor.current, lang: 'en', text: 'Rewrite it', raw: 'Rewrite it'}); 0")
+    p.wait(lambda: p.fake.held)
+    check("says it is working", "Working…" in p.messages(), p.messages())
+    p.js("editor.replaceText({find: 'Two', with: 'Zwei'})")
+    p.fake.held.pop().fulfill(json={"text": "New."})
+    p.js("job")
+    check("a passage that changed meanwhile is not replaced", "Zwei" in p.texts()[0] and "changed while" in p.messages()[-1], [p.texts(), p.messages()])
+    p.fake.hold.clear()
+
+    p.open("Words.", mode="text")
+    p.hear("Make it centred", [call("align", target=target("paragraph"), to="center")])
+    check("what a document cannot do is said", "Only rich text" in p.messages()[-1], p.messages())
+
+    p.open("**a b**", mode="markdown")
+    p.hear("Make it all plain", [call("format", target=target("paragraph"), mark="plain")])
+    equal("plain in Markdown", p.texts(), ["a b"])
+    p.js("editor.undo()")
+    equal("is one step too", p.texts(), ["**a b**"])
+
+    p.js("app.prefs.set('assistant', 'cloud')")
+    p.open(*STORY)
+    p.hear("Delete the final sentence", [call("delete", target=target("sentence", "final"))])
+    equal("a cloud assistant goes through the network's door", [p.js("log.network.at(-1)[0]"), p.fake.asked[-1]["model"], p.fake.asked[-1]["once"]],
+          ["words.example", "cloud", True])
+    check("which says who hears it", "sent to words.example" in p.js("log.network.at(-1)[1]"))
+    p.close()
+
+
+# ------------------------------------------------------------------ the microphone
+
+def states(p):
+    return p.js("log.events.filter(e => e[0] === 'dictation').map(e => e[1])")
+
+
+def test_dictation(open_page):
+    p = open_page()
+    p.open()
+    p.fake.replies = ["From the microphone."]
+    p.js("app.dictation.start()")
+    p.wait("app.dictation.on")
+    p.wait("editor.blocks()[0].runs.length > 0")
+    equal("a passage cut at the pause is written", p.texts()[0].startswith("From the microphone."), True)
+    q = p.fake.queries[0]
+    equal("what goes with it", [q["engine"], q["model"], q["lang"], q["commands"], q["smart"], q["quote"], q["doc"] == p.js("editor.current")],
+          ["local", "speech", "en", "1", "helper", "0", True])
+    wave = p.fake.audio
+    equal("WAV at 16 kHz", [wave[:4], int.from_bytes(wave[24:28], "little")], [b"RIFF", 16000])
+    told = states(p)
+    check("level, state and what was heard are told", any(s.get("level", 0) > 0 for s in told)
+          and any(s.get("state") == "listening" for s in told) and any(s.get("heard") == "From the microphone." for s in told), told[:3])
+    equal("the assistant is got ready", [p.fake.prepared[0]["model"], len(p.fake.prepared[0]["tools"])], ["helper", 25])
+    p.js("app.dictation.stop()")
+    check("stopping leaves nothing behind", p.js("app.dictation.finished()") and not p.js("app.dictation.busy"))
+    p.js("app.prefs.set('engine', 'cloud')")
+    p.fake.replies = ["From afar."]
+    n = len(p.fake.queries)
+    p.js("app.dictation.start()")
+    p.wait(lambda: len(p.fake.queries) > n)
+    p.js("app.dictation.stop()")
+    p.js("app.dictation.finished()")
+    equal("the cloud engine goes through the network's door", [p.fake.queries[-1]["engine"], p.fake.queries[-1]["once"], p.js("log.network[0][0]")],
+          ["cloud", "1", "speech.example"])
+    check("and says who hears it", "speech.example" in p.js("log.network[0][1]"))
+    p.close()
+
+
+def speak_until(p, held):
+    """Starts dictating and waits for this many passages to be on their way."""
+    p.js("app.dictation.start()")
+    p.wait("app.dictation.on")
+    p.wait(lambda: len(p.fake.held) >= held, timeout=30)
+
+
+def test_order_and_switching(open_page):
+    p = open_page()
+    b = p.open(title="B")
+    a = p.open(title="A")
+    p.fake.hold.add("assistant")
+    p.fake.replies = ["Delete the last thing", "Second passage.", "Third."]
+    p.js("app.dictation.start()")
+    p.wait(lambda: p.fake.held, timeout=30)
+    p.wait_for_timeout(4000)  # more passages are spoken while the model thinks
+    equal("later passages wait while the model thinks", [len(p.fake.queries), p.texts()], [1, [""]])
+    p.js("app.dictation.stop()")
+    p.fake.hold.clear()
+    p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
+    check("all written", p.js("app.dictation.finished()"))
+    text = p.texts()[0]
+    check("in the order they were spoken", text.startswith("Delete the last thing Second passage."), text)
+
+    # A passage spoken in one document arrives when another is shown.
+    p.open(title="C")
+    c = p.js("editor.current")
+    p.fake.hold.add("transcribe")
+    speak_until(p, 1)
+    p.js("(id) => app.docs.show(id)", b)
+    p.js("app.dictation.stop()")
+    p.fake.hold.clear()
+    while p.fake.held:
+        p.fake.answer(p.fake.held.pop(0), "Spoken into C.")
+    p.js("app.dictation.finished()")
+    equal("goes to the document it was spoken in", [p.js("(id) => editor.blocks(id)[0].runs.map(r => r.text).join('')", c)[:14], p.js("editor.current")], ["Spoken into C.", b])
+    equal("and not to the one shown", p.texts(), [""])
+
+    # Closed meanwhile: opened again rather than losing words.
+    d = p.open(title="D")
+    p.fake.hold.add("transcribe")
+    speak_until(p, 1)
+    p.js("app.dictation.stop()")
+    p.js("(id) => app.docs.close(id)", d)
+    p.fake.hold.clear()
+    shown = p.js("editor.current")
+    p.fake.answer(p.fake.held.pop(0), "Kept.")
+    p.js("app.dictation.finished()")
+    equal("a closed document gets its words", [p.js("(id) => editor.blocks(id)[0].runs[0].text", d), p.js("editor.current")], ["Kept.", shown])
+
+    p.open(title="E")
+    p.fake.hold.add("transcribe")
+    speak_until(p, 1)
+    p.js("app.dictation.stop()")
+    p.fake.hold.clear()
+    p.fake.answer(p.fake.held.pop(0), 500)
+    equal("a passage that cannot be written is told", p.js("app.dictation.finished()"), False)
+    check("with where it is", any("audio folder" in m for m in p.messages()), p.messages())
+    p.close()
+
+
+def test_instruction_key(open_page):
+    p = open_page()
+    p.open(*STORY)
+    p.fake.hold.add("transcribe")
+    p.js("app.run('toggle_dictation', {instruction: true})")
+    p.wait("app.dictation.on")
+    p.wait_for_timeout(1500)
+    p.js("app.run('toggle_dictation', {instruction: false})")
+    p.wait("!app.dictation.on")
+    p.wait(lambda: p.fake.held)
+    p.fake.hold.clear()
+    p.fake.answer(p.fake.held.pop(0), "Words said with the key held.")
+    p.js("app.dictation.finished()")
+    equal("what is said with the key held is never written", p.texts(), STORY)
+    equal("but understood", p.fake.asked[-1]["utterance"], "Words said with the key held.")
+    p.close()
+
+
+# ------------------------------------------------------------------ reading
+
+def test_reading(open_page):
+    p = open_page()
+    p.open(*STORY)
+    p.js("app.prefs.set('rate', '1.4'); app.prefs.set('voice.en', 'Ada')")
+    p.js("editor.select({from: 16})")
+    p.js("app.reading.start('here')")
+    p.wait("document.querySelector('.vi-hl-reading')")
+    equal("starts with the sentence at the cursor, highlighted", p.inner_text(".vi-hl-reading"), "Two is here.")
+    p.wait(lambda: len(p.fake.spoken) >= 2)
+    equal("voice, speed and the next one fetched", [p.fake.spoken[0], p.fake.spoken[1]["text"]],
+          [{"text": "Two is here.", "lang": "en", "voice": "Ada", "rate": 1.4}, "Three is here."])
+    p.js("app.reading.pause()")
+    equal("pause", p.js("log.events.filter(e => e[0] === 'reading').at(-1)[1]"), {"on": True, "paused": True})
+    p.js("app.reading.skip(1)")
+    p.wait("document.querySelector('.vi-hl-reading')?.textContent === 'Three is here.'")
+    p.js("app.reading.skip(-1)")
+    p.wait("document.querySelector('.vi-hl-reading')?.textContent === 'Two is here.'")
+    check("skip both ways", True)
+    p.js("app.reading.stop()")
+    equal("stop leaves the cursor there, and no highlight", [p.js("editor.textAround(50).after")[:12], p.js("document.querySelectorAll('.vi-hl-reading').length")],
+          ["Two is here.", 0])
+    p.fake.spoken.clear()
+    p.js("app.reading.start(editor.resolve({unit: 'paragraph', which: 'final'}))")
+    p.wait("!app.reading.on")
+    equal("ranges are read, and only they", [s["text"] for s in p.fake.spoken], ["Alpha came.", "Beta went."])
+    p.js("app.run('read_aloud', {scope: 'sentence'})")
+    p.wait("!app.reading.on")
+    p.js("app.run('read_faster')")
+    equal("faster", p.js("app.prefs.get('rate')"), "1.5")
+
+    # Reading must not be written down by the dictation that is on.
+    p.js("app.dictation.start()")
+    p.wait("app.dictation.on")
+    p.js("app.dictation.pause(); app.dictation.resume()")
+    p.js("app.reading.start('here'); app.reading.pause()")
+    p.js("app.dictation.finished()")
+    n = len(p.fake.queries)
+    p.wait_for_timeout(3500)
+    equal("nothing is heard while reading", [len(p.fake.queries), p.js("app.dictation.on")], [n, True])
+    p.js("app.reading.stop()")
+    p.wait(lambda: len(p.fake.queries) > n)
+    check("and dictation goes on after", True)
+    p.js("app.dictation.stop()")
+    p.close()
+
+
+def main():
+    if not BINARY.exists():
+        raise SystemExit(f"FAIL build first: {BINARY} is missing")
+    write = "--write-tools" in sys.argv
+    names = [a for a in sys.argv[1:] if "/" not in a and not a.startswith("-")]
+    tests = [f for n, f in globals().items() if n.startswith("test_") and (not names or n[5:] in names)]
+    # "2/3": the second of three equal parts, so that parts can run side by side.
+    for part in [a for a in sys.argv[1:] if "/" in a]:
+        i, n = map(int, part.split("/"))
+        tests = tests[i - 1::n]
+    tmp = Path(tempfile.mkdtemp(prefix="vocalink-voice-"))
+    server, port = start_server(tmp)
+    key = (tmp / "data" / "session").read_text()
+    try:
+        (tmp / "mic.wav").write_bytes(speech_like())
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=[
+                "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+                f"--use-file-for-fake-audio-capture={tmp / 'mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
+            if write:
+                page = Page(browser, f"http://localhost:{port}/?k={key}")
+                TOOLS.write_text(json.dumps(page.js("actions.tools(app)"), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                print("wrote", TOOLS)
+                tests = []
+            for test in tests:
+                print("--", test.__name__[5:], flush=True)
+                opened = []
+
+                def open_page():
+                    opened.append(Page(browser, f"http://localhost:{port}/?k={key}"))
+                    return opened[-1]
+
+                try:
+                    test(open_page)
+                except Exception as e:
+                    check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")
+                    traceback.print_exc()
+                    for page in opened:
+                        try:
+                            page.context.close()
+                        except Exception:
+                            pass
+            browser.close()
+    finally:
+        server.kill()
+        server.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"\n{len(failed)} failed" + ("" if not failed else ": " + "; ".join(failed)))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
