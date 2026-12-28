@@ -10,10 +10,24 @@
 </head>
 <body>
 <header>
-  <div class="row">
+  <div class="row" id="topbar">
     <span class="brand"><img src="/icon.png" alt="">VocalInk</span>
-    <select id="docs" title="Your documents"></select>
-    <input id="title" type="text" placeholder="Title of the document" spellcheck="false">
+    <input id="title" type="text" placeholder="Title of the document" aria-label="Title of the document" spellcheck="false">
+    <span id="saved" class="muted"></span>
+    <button id="dictate" class="big">🎙 Dictate</button>
+    <span id="level" title="Microphone level"><i></i></span>
+    <button id="quit" class="right">Quit</button>
+  </div>
+
+  <div id="tabs" role="tablist" aria-label="Menu">
+    <button role="tab" id="tab-file" aria-controls="panel-file" data-tab="file">File</button>
+    <button role="tab" id="tab-style" aria-controls="panel-style" data-tab="style">Style</button>
+    <button role="tab" id="tab-voice" aria-controls="panel-voice" data-tab="voice">Voice &amp; AI</button>
+    <button role="tab" id="tab-settings" aria-controls="panel-settings" data-tab="settings">Settings</button>
+  </div>
+
+  <div class="row" role="tabpanel" id="panel-file" aria-labelledby="tab-file">
+    <select id="docs" title="Your documents" aria-label="Your documents"></select>
     <button id="new">New</button>
     <button id="import">Open Word file…</button>
     <input id="file" type="file" accept=".docx" hidden>
@@ -21,11 +35,9 @@
     <button id="print">Print</button>
     <button id="history">History</button>
     <button id="delete">Delete</button>
-    <span id="saved" class="muted"></span>
-    <button id="quit" class="right">Quit</button>
   </div>
 
-  <div class="row" id="format">
+  <div class="row" role="tabpanel" id="panel-style" aria-labelledby="tab-style" hidden>
     <select id="style" title="Paragraph style">
       <option value="p">Normal</option><option value="title">Title</option>
       <option value="h1">Heading 1 (chapter)</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
@@ -40,36 +52,69 @@
     <button data-cmd="justifyRight" title="Align right">⇥</button>
     <button data-cmd="justifyFull" title="Justify">☰</button>
     <span class="group">Page:
-      <select id="page-size"><option value="a4">A4</option><option value="letter">US Letter</option><option value="a5">A5</option><option value="b5">B5</option><option value="6x9">6 × 9 in</option></select>
-      <select id="orientation"><option value="p">Portrait</option><option value="l">Landscape</option></select>
+      <select id="page-size" title="Paper size"><option value="a4">A4</option><option value="letter">US Letter</option><option value="a5">A5</option><option value="b5">B5</option><option value="6x9">6 × 9 in</option></select>
+      <select id="orientation" title="Paper direction"><option value="p">Portrait</option><option value="l">Landscape</option></select>
       <select id="docfont" title="Font of the whole document"></select>
       <select id="docsize" title="Size of normal text"></select>
     </span>
   </div>
 
-  <div class="row speech">
-    <button id="dictate" class="big" title="Ctrl/⌘ + Shift + D">🎙 Dictate</button>
-    <span id="level"><i></i></span>
-    <select id="lang" title="Language you speak and hear"><option value="en">English</option><option value="tr">Türkçe</option></select>
-    <select id="engine" title="Speech recognition engine"><option value="local">Local model</option><option value="apple">Apple dictation</option></select>
-    <select id="model" title="Model"></select>
-    <button id="models">Models…</button>
-    <input id="names" type="text" placeholder="Names to recognise, comma separated">
+  <div role="tabpanel" id="panel-voice" aria-labelledby="tab-voice" hidden>
+    <div class="row">
+      <select id="lang" title="Language you speak and hear"><option value="en">English</option><option value="tr">Türkçe</option></select>
+      <select id="engine" title="Speech recognition engine"><option value="local">Local model</option><option value="apple">Apple dictation</option></select>
+      <select id="model" title="Model"></select>
+      <button id="models">Models…</button>
+      <input id="names" type="text" placeholder="Names to recognise, comma separated">
+    </div>
+    <div class="row">
+      <span>Read aloud:</span>
+      <button data-read="sentence">Sentence</button>
+      <button data-read="paragraph">Paragraph</button>
+      <button data-read="chapter">Chapter</button>
+      <button data-read="here">From cursor</button>
+      <button data-read="selection">Selection</button>
+      <button id="prev" disabled title="Previous sentence">⏮</button>
+      <button id="pause" disabled>Pause</button>
+      <button id="next" disabled title="Next sentence">⏭</button>
+      <button id="stop" disabled>Stop</button>
+      <select id="voice" title="Voice"></select>
+      <label id="speed">Speed <input id="rate" type="range" min="0.6" max="1.6" step="0.1" value="1"></label>
+    </div>
   </div>
 
-  <div class="row speech">
-    <span>Read aloud:</span>
-    <button data-read="sentence">Sentence</button>
-    <button data-read="paragraph" title="Ctrl/⌘ + Shift + R">Paragraph</button>
-    <button data-read="chapter">Chapter</button>
-    <button data-read="here">From cursor</button>
-    <button data-read="selection">Selection</button>
-    <button id="pause" disabled>Pause</button>
-    <button id="stop" disabled title="Esc">Stop</button>
-    <select id="voice" title="Voice"></select>
-    <label>Speed <input id="rate" type="range" min="0.6" max="1.6" step="0.1" value="1"></label>
+  <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
+    <section>
+      <h2>Appearance</h2>
+      <label>Theme <select id="theme"><option value="auto">Match the Mac</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      <h2>Spoken commands</h2>
+      <label><input id="commands" type="checkbox" role="switch"> Understand spoken commands</label>
+      <label>Smart check <select id="smart"></select></label>
+      <p id="judge-note" class="muted"></p>
+      <dl id="command-help">
+        <dt>begin quote … end quote</dt><dd>“quotation marks”</dd>
+        <dt>comma · period · question mark</dt><dd>, . ?</dd>
+        <dt>new line · new paragraph</dt><dd>starts a new line or paragraph</dd>
+        <dt>scratch that</dt><dd>removes what you said last</dd>
+        <dt lang="tr">tırnak aç … tırnak kapat</dt><dd>“quotation marks” (Turkish)</dd>
+        <dt lang="tr">virgül · nokta · yeni paragraf · bunu sil</dt><dd>, . new paragraph, remove (Turkish)</dd>
+      </dl>
+    </section>
+    <section id="models-section">
+      <h2>AI models</h2>
+      <p class="muted">Free, downloaded once, then used offline. Your voice stays on this computer.</p>
+      <p id="disk"></p>
+      <h3>Speech to text</h3>
+      <ul id="speech-models" class="models"></ul>
+      <h3>Smart check for spoken commands</h3>
+      <ul id="command-models" class="models"></ul>
+    </section>
+    <section id="shortcuts-section">
+      <h2>Keyboard shortcuts</h2>
+      <table id="shortcuts"></table>
+    </section>
   </div>
-  <div id="message" hidden><span></span><button title="Close">✕</button></div>
+  <div id="message" role="alert" hidden><span></span><button title="Close">✕</button></div>
 </header>
 
 <aside id="outline"></aside>
@@ -82,12 +127,6 @@
     <input type="text">
     <div class="row"><button value="ok">OK</button><button value="">Cancel</button></div>
   </form>
-</dialog>
-<dialog id="models-dialog">
-  <h2>Speech models</h2>
-  <p class="muted">Free, downloaded once, then used offline. Your voice stays on this computer.</p>
-  <table></table>
-  <form method="dialog"><button>Close</button></form>
 </dialog>
 <dialog id="history-dialog">
   <h2>Earlier versions</h2>
