@@ -25,3 +25,5 @@ jobs:
           echo "=== as the runner comes"; state; $lab outside; $lab
           powershell -c "Set-NetFirewallProfile -All -Enabled True"
           echo "=== firewall on"; state; $lab
+          powershell -c "Set-NetFirewallProfile -All -Enabled False"
+          echo "=== firewall off"; state; $lab

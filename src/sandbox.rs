@@ -83,6 +83,32 @@ pub fn cut_network() -> Result<()> {
     bail!("cannot switch networking off on this system")
 }
 
+/// A UDP packet with a question that gets an answer when it arrives. Windows
+/// lets a contained process "send" and drops the packet, so that there the
+/// proof is that nothing comes back.
+fn udp_blocked(to: SocketAddr) -> Result<()> {
+    // Who is example.com? Sent to port 53, name servers answer.
+    const QUESTION: &[u8] = b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0\x07example\x03com\0\0\x01\0\x01";
+    let sent = UdpSocket::bind("0.0.0.0:0").and_then(|s| {
+        s.send_to(QUESTION, to)?;
+        Ok(s)
+    });
+    match sent {
+        #[cfg(windows)]
+        Ok(socket) => {
+            socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+            if socket.recv_from(&mut [0; 512]).is_ok() {
+                bail!("a UDP packet to {to} was answered");
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        Ok(_) => bail!("a UDP packet to the internet was sent"),
+        Err(e) if refused(&e) => Ok(()),
+        Err(e) => bail!("UDP failed, but not because it is forbidden: {e}"),
+    }
+}
+
 /// Whether the system refused to send. On Windows a computer without any way
 /// out says that there is none before it looks at the rights; the refused
 /// connection to this computer itself is the proof there.
@@ -104,19 +130,16 @@ pub fn prove_no_network() -> Result<()> {
         Err(e) if refused(&e) => {}
         Err(e) => bail!("TCP failed, but not because it is forbidden: {e}"),
     }
-    match UdpSocket::bind("0.0.0.0:0").and_then(|s| s.send_to(b"x", outside)) {
-        Ok(_) => bail!("a UDP packet to the internet was sent"),
-        Err(e) if refused(&e) => {}
-        Err(e) => bail!("UDP failed, but not because it is forbidden: {e}"),
-    }
+    udp_blocked(SocketAddr::from(([1, 1, 1, 1], 53)))?;
     // The process outside the container listens there, and has made sure that
     // it can be reached, so any failure here is the container's doing.
     #[cfg(windows)]
     {
         let here = SocketAddr::from(([127, 0, 0, 1], windows::listening_outside()?));
-        if TcpStream::connect_timeout(&here, Duration::from_secs(2)).is_ok() {
+        if TcpStream::connect_timeout(&here, Duration::from_secs(1)).is_ok() {
             bail!("a connection to this computer succeeded");
         }
+        udp_blocked(here)?;
     }
     Ok(())
 }

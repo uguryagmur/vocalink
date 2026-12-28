@@ -200,7 +200,7 @@ fn nothing_else_uses_the_network() {
                 // The one door: every connection needs a permit.
                 "ureq" => &["src/net.rs"],
                 "TcpStream" => &["src/main.rs", "src/sandbox.rs", "src/sandbox/windows.rs"],
-                "UdpSocket" => &["src/sandbox.rs"],
+                "UdpSocket" => &["src/sandbox.rs", "src/sandbox/windows.rs"],
                 // On Windows the helper's own proof: something to be refused.
                 "TcpListener" => &["src/main.rs", "src/sandbox/windows.rs"],
                 // Where every connection of a permit is checked.

@@ -10,7 +10,8 @@
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::{
     ffi::{c_void, OsStr},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UdpSocket},
+    time::Duration,
     os::windows::{ffi::OsStrExt as _, io::AsRawHandle as _},
     path::Path,
     ptr::{null, null_mut},
@@ -106,8 +107,11 @@ fn container() -> Result<PSID> {
 }
 
 /// Lets the helpers read and run this file, or what is and will be in this
-/// folder.
+/// folder. The copy inside can change no rights and need not.
 pub fn allow_read(path: &Path) -> Result<()> {
+    if std::env::var_os(OUTSIDE_PORT).is_some() {
+        return Ok(());
+    }
     let path = std::path::absolute(path)?;
     let inherit = match path.is_dir() {
         true => SUB_CONTAINERS_AND_OBJECTS_INHERIT,
@@ -270,6 +274,25 @@ fn quoted(argument: &OsStr, line: &mut Vec<u16>) {
     line.push(u16::from(b'"'));
 }
 
+/// Sends back what arrives on `port`, so that a packet which gets through from
+/// inside is noticed there. Fails unless that works from out here.
+fn answer_packets(port: u16) -> Result<()> {
+    let echo = UdpSocket::bind(("127.0.0.1", port))?;
+    let control = UdpSocket::bind("127.0.0.1:0")?;
+    control.set_read_timeout(Some(Duration::from_secs(2)))?;
+    std::thread::spawn(move || {
+        let mut packet = [0; 512];
+        while let Ok((len, from)) = echo.recv_from(&mut packet) {
+            let _ = echo.send_to(&packet[..len], from);
+        }
+    });
+    control.send_to(b"?", ("127.0.0.1", port))?;
+    control
+        .recv_from(&mut [0; 1])
+        .context("cannot reach this computer itself")?;
+    Ok(())
+}
+
 /// Opens the program and what its command line names to the container, starts
 /// the copy there and returns its exit code.
 fn run_inside() -> Result<u32> {
@@ -313,6 +336,7 @@ fn run_inside() -> Result<u32> {
     let port = listener.local_addr()?.port();
     // Or a refusal inside would prove nothing.
     TcpStream::connect(("127.0.0.1", port)).context("cannot reach this computer itself")?;
+    answer_packets(port)?;
     std::env::set_var(OUTSIDE_PORT, port.to_string());
 
     let mut handles = Vec::new();
