@@ -54,7 +54,7 @@ OTHERS = ("save_as export print rename_document next_tab previous_tab toggle_dic
           "underline strikethrough subscript superscript grow_font shrink_font grow_font_point shrink_font_point clear_format "
           "copy_format paste_format paste_plain indent_more indent_less line_spacing page_break link repeat replace_text find_next "
           "go_to_place move_up move_down nbsp nbhyphen insert_date pause_reading read_next read_previous read_faster read_slower palette library sidebar versions "
-          "settings models shortcuts setup theme focus_mode quit").split()
+          "settings models shortcuts setup theme focus_mode quit write_down").split()
 
 
 def test_the_list(open_page):
@@ -155,6 +155,7 @@ def test_text_actions(open_page):
     does("delete", {"target": target("sentence", "last", count=2)}, ["One is here. Two is here. Three is here."], "Removed 2 sentences")
     does("replace", {"find": "is", "with": "was"}, ["One was here. Two was here. Three was here.", "Alpha came. Beta went."], "3 places")
     p.fake.new_text.append("Shorter.")
+    p.js("app.prefs.set('review', '0')")
     does("rewrite", {"target": target("paragraph", "first"), "instruction": "shorten it"}, ["Shorter.", "Alpha came. Beta went."], "Rewrote")
     equal("rewrite: the assistant got the passage and the wish", [p.fake.written[-1]["text"], p.fake.written[-1]["instruction"], p.fake.written[-1]["model"]],
           [STORY[0], "shorten it", "helper"])
@@ -472,6 +473,333 @@ def test_formats_by_voice(open_page):
             equal(f"{mode}: {to}", p.texts(), [want])
     p.js("editor.undo()")
     equal("case is one step", p.texts(), ["the OLD house. it fell."])
+    p.close()
+
+
+# ------------------------------------------------------------------ text and instructions in one breath
+
+def said(text):
+    return {"text": text}
+
+
+def heard(text, *calls):
+    return {"heard": text, "calls": list(calls)}
+
+
+def doubt(text, *calls):
+    return {"text": text, "maybe": list(calls)}
+
+
+def answer(*parts):
+    return {"parts": list(parts), "calls": [], "warning": None}
+
+
+LAST = call("delete", target=target("sentence", "last"))
+
+
+def test_parts_alignment(open_page):
+    p = open_page()
+
+    def steps(parts, raw, text):
+        return p.js("async ([a, b, c]) => (await import('/js/voice/parts.js')).steps(a, b, c, 'en')", [parts, raw, text])
+
+    delete = heard("delete the last sentence", LAST)
+    for name, parts, raw, text, want in (
+            ("a mark goes with the word it hangs on", [said("he left period"), delete], "he left period delete the last sentence",
+             "He left. Delete the last sentence.", ["He left.", [LAST]]),
+            ("a new paragraph before an instruction stays", [said("one new paragraph"), delete], "one new paragraph delete the last sentence",
+             "One\u2029Delete the last sentence.", ["One\u2029", [LAST]]),
+            ("and after it", [delete, said("new paragraph then he left")], "delete the last sentence new paragraph then he left",
+             "Delete the last sentence.\u2029Then he left.", [[LAST], "\u2029Then he left."]),
+            ("an opening quote goes with what follows", [delete, said("begin quote no end quote")], "delete the last sentence begin quote no end quote",
+             "Delete the last sentence. “No”", [[LAST], "“No”"]),
+            ("a closing quote with what came before", [said("begin quote no end quote"), delete], "begin quote no end quote delete the last sentence",
+             "“No” Delete the last sentence.", ["“No”", [LAST]]),
+            ("a new line said last", [delete, said("new line")], "delete the last sentence new line", "Delete the last sentence\n", [[LAST], "\n"]),
+            ("commas and a command word inside the instruction", [said("yes comma she did period"), heard("delete the last comma", LAST)],
+             "yes comma she did period delete the last comma", "Yes, she did. Delete the last,", ["Yes, she did.", [LAST]])):
+        got = steps(parts, raw, text)
+        equal(name, [s.get("text", s.get("calls")) for s in got], want)
+    equal("parts that are not what was sent are refused", steps([said("other words")], "he left", "He left."), None)
+    equal("so are words that cannot be matched", steps([delete, said("x")], "delete the last sentence x", "Something else."), None)
+    p.close()
+
+
+def test_text_then_instruction(open_page):
+    p = open_page()
+    p.open("The house was old.")
+    p.hear("He closed the door. Delete the last sentence.", answer(said("He closed the door."), heard("Delete the last sentence.", LAST)))
+    equal("the sentence just said is the last one", p.texts(), ["The house was old."])
+    equal("one card for the passage", [p.messages(), p.buttons()],
+          [["“He closed the door. Delete the last sentence.” — Removed 1 sentence."], ["Undo", "Write it instead"]])
+    p.js("editor.undo()")
+    equal("the instruction is one Undo step of its own", p.texts(), ["The house was old. He closed the door."])
+    p.js("editor.undo()")
+    equal("the words another", p.texts(), ["The house was old."])
+
+    p.open("The house was old.")
+    p.hear("He left. Delete the last sentence.", answer(said("He left."), heard("Delete the last sentence.", LAST)))
+    p.press("Undo")
+    equal("Undo takes back the instruction, not the words", p.texts(), ["The house was old. He left."])
+    p.press("Write it instead")
+    equal("and everything can still be written as said, once", p.texts(), ["The house was old. He left. Delete the last sentence."])
+
+    p.open("One.")
+    p.hear("Two. Scratch the last one. Three.", answer(said("Two."), heard("Scratch the last one.", LAST), said("Three.")))
+    equal("what follows is written after", p.texts(), ["One. Three."])
+    p.press("Undo")
+    equal("and stays when the instruction is undone", p.texts(), ["One. Two. Three."])
+    p.press("Write it instead")
+    equal("nothing is written twice", p.texts(), ["One. Two. Scratch the last one. Three."])
+
+    p.open("Alpha.")
+    both = answer(said("Beta."), heard("Remove that sentence.", LAST), said("Gamma."), heard("And that one.", LAST), said("Delta."))
+    p.hear("Beta. Remove that sentence. Gamma. And that one. Delta.", both)
+    equal("two instructions", p.texts(), ["Alpha. Delta."])
+    p.press("Undo")
+    equal("one at a time, the newest first", p.texts(), ["Alpha. Gamma. Delta."])
+    p.press("Undo")
+    equal("then the other", p.texts(), ["Alpha. Beta. Gamma. Delta."])
+    equal("and no more", p.buttons(), ["Write it instead"])
+
+    p.open("One.")
+    p.hear("Two. Cut it.", answer(said("Two."), heard("Cut it.", LAST)))
+    p.js("editor.insertDictated('Later.')")
+    p.press("Undo")
+    equal("Undo does not reach past later words", p.texts(), ["One. Later."])
+    p.press("Write it instead")
+    equal("and then only the instruction is added", p.texts(), ["One. Later. Cut it."])
+
+    p.open("One.")
+    p.hear("Two. Cut it.", answer(said("Two."), heard("Cut it.", LAST)))
+    p.hear("", action="undo", raw="scratch that")
+    equal("scratch that takes back the instruction", p.texts(), ["One. Two."])
+
+    p.open("One.")
+    p.hear("Delete omega. Three.", answer(heard("Delete omega.", call("delete", target=target("word", containing="omega"))), said("Three.")))
+    equal("an instruction that fails loses no words", p.texts(), ["One. Three."])
+    check("and says so", "Not done: No word with “omega”" in p.messages()[-1], p.messages())
+
+    p.open("One.")
+    p.hear("Delete, she said.", answer(said("Delete, she said.")))
+    equal("only text", [p.texts(), p.messages()], [["One. Delete, she said."], []])
+    p.hear("Delete it please.", {"parts": [said("something else")], "calls": [], "warning": None})
+    equal("parts that do not fit are dictation", p.texts(), ["One. Delete, she said. Delete it please."])
+    p.hear("Delete the last one.", answer(heard("Delete the last one.", LAST)))
+    equal("parts that are one instruction", [p.texts(), p.buttons()], [["One. Delete, she said."], ["Undo", "Write it instead"]])
+
+    p.open("One.")
+    p.hear("", answer(said("He left period"), heard("delete the last word", call("delete", target=target("word", "last")))),
+           raw="He left period delete the last word", text="He left. Delete the last word.")
+    equal("spoken punctuation in a part comes out once", p.texts()[0].count(".."), 0)
+    p.close()
+
+
+def test_maybe(open_page):
+    p = open_page()
+    back = answer(doubt("Remove that previous sentence.", LAST))
+    p.open("One. Two.")
+    p.hear("Remove that previous sentence, said Ann.", answer(doubt("Remove that previous sentence, said Ann.", LAST)))
+    equal("in doubt the words are written", p.texts(), ["One. Two. Remove that previous sentence, said Ann."])
+    equal("and the instruction is offered in plain words", p.js("log.messages.at(-1).actions.map(a => a.label)"), ["Do it instead: Remove the last sentence"])
+    p.press("Do it instead: Remove the last sentence")
+    equal("the words are taken back and it is done", p.texts(), ["One."])
+    p.press("Undo")
+    equal("which can be undone", p.texts(), ["One. Two."])
+    p.press("Write it instead")
+    equal("or written after all", p.texts(), ["One. Two. Remove that previous sentence, said Ann."])
+
+    p.open("One. Two.")
+    p.hear("Remove that previous sentence.", back)
+    p.hear("Yes, do it.")
+    equal("yes, by voice", p.texts(), ["One."])
+
+    p.open("One. Two.")
+    p.hear("Remove that previous sentence.", back)
+    p.hear("More.")
+    check("the offer goes with the next passage", p.js("log.messages.find(m => m.actions.some(a => a.label.startsWith('Do it'))).closed"))
+    p.hear("Yes, do it.")
+    equal("and yes is then dictation", p.texts(), ["One. Two. Remove that previous sentence. More. Yes, do it."])
+
+    p.open("One. Two.")
+    p.hear("Remove that previous sentence.", back)
+    p.js("editor.insertDictated('Typed.')")
+    p.press("Do it instead: Remove the last sentence")
+    equal("nothing is done on a changed page", p.texts(), ["One. Two. Remove that previous sentence. Typed."])
+
+    p.open("One.")
+    p.hear("Cut it. Two.", answer(doubt("Cut it.", LAST), said("Two.")))
+    p.press("Do it instead: Remove the last sentence")
+    equal("words said after the doubt stay", p.texts(), ["Two."])
+    p.close()
+
+
+def test_sure_and_meanwhile(open_page):
+    p = open_page()
+    p.open(*STORY)
+    p.hear("VocalInk, delete the final bit.", answer(heard("delete the final bit.", LAST)))
+    equal("the wake word asks to be sure", p.fake.asked[-1]["sure"], True)
+    p.hear("Delete something now.")
+    check("otherwise not", "sure" not in p.fake.asked[-1])
+    p.hear("Delete the final bit.", [], instruction=True)
+    equal("so does the instruction key", p.fake.asked[-1]["sure"], True)
+
+    both = answer(said("Two."), heard("Delete it.", LAST))
+    start = "(t) => { window.job = app.assistant.handle({docId: editor.current, lang: 'en', text: t, raw: t}); return 0 }"
+
+    def thinking(change):
+        p.open("One.")
+        p.fake.hold.add("assistant")
+        p.js(start, "Two. Delete it.")
+        p.wait(lambda: p.fake.held)
+        change()
+        p.fake.hold.clear()
+        p.fake.held.pop().fulfill(json=both)
+        p.js("job")
+
+    thinking(lambda: p.js("editor.replaceText({find: 'One', with: 'Uno'})"))
+    equal("changed meanwhile: written, not carried out", p.texts(), ["Uno. Two."])
+    p.press("Write it instead")
+    equal("Write it instead adds only the instruction", p.texts(), ["Uno. Two. Delete it."])
+    thinking(lambda: p.js("editor.replaceText({find: 'One', with: 'Uno'})"))
+    p.press("Do it now")
+    equal("or does it now", p.texts(), ["Uno."])
+
+    thinking(lambda: p.open("Other."))
+    equal("another document is left alone", p.texts(), ["Other."])
+    first = p.js("app.docs.tabs.at(-2).id")
+    equal("the words go where they were said", p.js("(id) => editor.blocks(id)[0].runs[0].text", first), "One. Two.")
+    check("and the instruction is not carried out", "changed documents" in p.messages()[-1], p.messages())
+
+    closed = []
+
+    def close():
+        closed.append(p.js("editor.current"))
+        p.js("(id) => app.docs.close(id)", closed[0])
+
+    thinking(close)
+    equal("closed meanwhile: opened again for the words", p.js("(id) => editor.blocks(id)[0].runs[0].text", closed[0]), "One. Two.")
+    p.close()
+
+
+def test_when_to_ask(open_page):
+    p = open_page()
+    ask = lambda lang, text: p.js("([l, t]) => intent.worthAsking(l, t)", [lang, text])
+    filler = "The evening was long and quiet. " * 8
+    equal("plain long dictation is not asked about", ask("en", filler), False)
+    equal("one sentence that could be an instruction is enough", ask("en", filler + "Delete the last sentence."), True)
+    equal("so is the wake word", ask("en", filler + "VocalInk, tidy."), True)
+    equal("a single endless sentence is not", ask("en", "delete " + "word " * 30), False)
+    equal("without a phrase file only a short passage", [ask("pl", "Krótko."), ask("pl", filler)], [True, False])
+    p.close()
+
+
+# ------------------------------------------------------------------ rewrites are shown first
+
+def test_review(open_page):
+    p = open_page()
+    friendlier = [call("rewrite", target=target("paragraph", "first"), instruction="friendlier")]
+    old = "Send me the file. Now."
+
+    def ask(new="Please send me the file. Thanks."):
+        p.open(old, "Rest.")
+        p.fake.new_text.append(new)
+        p.hear("Make this friendlier, please.", list(friendlier))
+
+    shown = lambda: p.js("document.querySelector('.review') !== null")
+    ask()
+    equal("nothing is written before the choice", [p.texts(), shown()], [[old, "Rest."], True])
+    equal("removed words are struck, new ones marked", [p.js("[...document.querySelectorAll('.review del')].map(e => e.textContent).join('|')"),
+          "Please" in p.js("[...document.querySelectorAll('.review ins')].map(e => e.textContent).join('|')")], ["Send|Now", True])
+    equal("the card", [p.messages()[-1], p.buttons()],
+          ["“Make this friendlier, please.” — Have a look at the new wording: use it or keep the old.", ["Undo", "Write it instead"]])
+    p.click(".review button:has-text('Use it')")
+    equal("Use it", [p.texts(), shown()], [["Please send me the file. Thanks.", "Rest."], False])
+    p.press("Undo")
+    equal("is one Undo", p.texts(), [old, "Rest."])
+
+    ask()
+    p.hear("Keep the old.")
+    equal("keep the old, by voice", [p.texts(), shown()], [[old, "Rest."], False])
+    ask()
+    p.hear("And another thing.")
+    p.hear("Use it.")
+    equal("use it, after more dictation", p.texts(), ["Please send me the file. Thanks.", "Rest. And another thing."])
+
+    ask()
+    p.fake.new_text.append("Could I have the file?")
+    p.click(".review button:has-text('Try again')")
+    p.wait("document.querySelector('.review-text').textContent.includes('Could')")
+    equal("Try again writes nothing either", p.texts(), [old, "Rest."])
+    p.click(".review button:has-text('Keep the old')")
+
+    ask()
+    here = p.js("editor.current")
+    other = p.open("Else.")
+    equal("not shown over another document", shown(), False)
+    p.hear("Use it.")
+    equal("where 'use it' is just words", p.texts(), ["Else. Use it."])
+    p.js("(id) => app.docs.show(id)", here)
+    equal("back again, still to be decided", [shown(), p.texts()[0]], [True, old])
+    p.js("(id) => app.docs.close(id)", here)
+    p.js("(id) => app.docs.open(id)", here)
+    equal("closing decides nothing: the old text stays", [shown(), p.texts()[0]], [False, old])
+
+    ask()
+    p.js("editor.replaceText({find: 'Send', with: 'Hand'})")
+    p.click(".review button:has-text('Use it')")
+    equal("a changed passage is not replaced", p.texts()[0], "Hand me the file. Now.")
+    check("and says why", "changed meanwhile" in p.messages()[-1], p.messages())
+
+    ask()
+    p.press("Write it instead")
+    equal("Write it instead drops the offer", [shown(), p.texts()], [False, [old, "Rest. Make this friendlier, please."]])
+
+    p.js("app.prefs.set('review', '0')")
+    ask("Hi.")
+    equal("switched off, it is done at once", [p.texts()[0], shown()], ["Hi.", False])
+
+    long = lambda: p.js("async () => { const {diff} = await import('/js/voice/diff.js'); const a = Array.from({length: 400}, (_, i) => `Line ${i} stays here.`).join(' '); "
+                        "const b = a.replace('Line 7 stays', 'Line 7 goes'); const d = diff(a, b, 'en'); "
+                        "return [d.filter(x => x.kind !== 'ins').map(x => x.text).join('') === a, d.filter(x => x.kind !== 'del').map(x => x.text).join('') === b, d.filter(x => x.kind === 'ins').map(x => x.text)] }")
+    equal("long passages by sentences", long(), [True, True, ["Line 7 goes here. "]])
+    p.close()
+
+
+# ------------------------------------------------------------------ the user's own commands
+
+def test_own_commands(open_page):
+    p = open_page()
+    own = [{"say": "My sign-off", "write": "Kind regards,\nAyşe\n\nAuthor"}, {"say": "standard clause", "write": "Clause."}]
+    p.js("(l) => app.settings.phrases = l", own)
+    p.open("Dear reader.")
+    p.hear("my sign-off.")
+    equal("a passage of its own", p.blocks()[0]["runs"][0]["text"], "Dear reader. Kind regards,\nAyşe")
+    equal("an empty line starts a paragraph", p.texts()[1], "Author")
+    equal("no model is asked", p.fake.asked, [])
+    equal("with a card", p.buttons(), ["Undo", "Write it instead"])
+    p.press("Undo")
+    equal("one Undo", p.texts(), ["Dear reader."])
+
+    p.open("A.")
+    p.hear("First this. Standard clause! Then that.")
+    equal("a sentence of its own", p.texts(), ["A. First this. Clause. Then that."])
+    p.press("Write it instead")
+    equal("or the words as said", p.texts(), ["A. First this. Standard clause! Then that."])
+    p.open("A.")
+    p.hear("I read the standard clause twice.")
+    equal("not within a sentence", p.texts(), ["A. I read the standard clause twice."])
+    p.open("A.", lang="pl")
+    p.hear("STANDARD CLAUSE")
+    equal("in every language", p.texts(), ["A. Clause."])
+    p.js("app.engines.assistant = []")
+    p.open("A.")
+    p.hear("VocalInk, standard clause.")
+    equal("without a model, and after the wake word", p.texts(), ["A. Clause."])
+    p.js("app.prefs.set('instructions', '0')")
+    p.open("A.")
+    p.hear("Standard clause.")
+    equal("off with instructions by voice", p.texts(), ["A. Standard clause."])
     p.close()
 
 

@@ -4,7 +4,7 @@ use super::{App, Reply, Shared};
 use crate::{
     languages::LANGUAGES,
     net,
-    settings::{check_key, Service, Values, KEEP_DAYS},
+    settings::{check_key, Phrase, Service, Values, KEEP_DAYS},
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use axum::{body::Bytes, extract::State, routing::get, Json, Router};
@@ -28,6 +28,42 @@ pub fn clean_recordings(app: Arc<App>) {
         }
         std::thread::sleep(Duration::from_secs(60 * 60));
     });
+}
+
+/// The most voice commands of the user's own, and how long each side may be.
+const PHRASES: usize = 100;
+const SAY: usize = 100;
+const WRITE: usize = 5000;
+
+/// Trims what was typed; a command needs both halves, and says its own words.
+fn check_phrases(list: &mut [Phrase]) -> Result<()> {
+    ensure!(
+        list.len() <= PHRASES,
+        "there is room for {PHRASES} voice commands; delete one first"
+    );
+    let mut said = std::collections::HashSet::new();
+    for phrase in list {
+        phrase.say = phrase.say.trim().to_string();
+        phrase.write = phrase.write.replace("\r\n", "\n").trim().to_string();
+        ensure!(
+            phrase.say.chars().any(char::is_alphanumeric) && !phrase.write.is_empty(),
+            "fill in both what you say and what is written"
+        );
+        ensure!(
+            phrase.say.chars().count() <= SAY,
+            "what you say can have {SAY} characters at most"
+        );
+        ensure!(
+            phrase.write.chars().count() <= WRITE,
+            "what is written can have {WRITE} characters at most"
+        );
+        ensure!(
+            said.insert(phrase.say.to_lowercase()),
+            "there is already a command for “{}”",
+            phrase.say
+        );
+    }
+    Ok(())
 }
 
 /// A service the settings screen can fill in for the user.
@@ -125,6 +161,7 @@ fn shown(app: &App) -> Value {
         "language": values.language,
         "setup_done": values.setup_done,
         "recordings": values.recordings,
+        "phrases": values.phrases,
         "cloud": { "speech": service("speech"), "assistant": service("assistant") },
         "services": SERVICES,
     })
@@ -141,6 +178,8 @@ struct Patch {
     language: Option<String>,
     setup_done: Option<bool>,
     recordings: Option<u32>,
+    /// The whole list: what is left out is deleted.
+    phrases: Option<Vec<Phrase>>,
     cloud: CloudPatch,
 }
 
@@ -211,6 +250,9 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
     if patch.recordings.is_some_and(|d| !KEEP_DAYS.contains(&d)) {
         return Err(anyhow!("recordings can be kept for 1, 7 or 30 days, or for ever").into());
     }
+    if let Some(list) = &mut patch.phrases {
+        check_phrases(list)?;
+    }
     patch.cloud.speech.check(&["openai"])?;
     patch.cloud.assistant.check(&["openai", "anthropic"])?;
     let network = patch.network;
@@ -220,6 +262,9 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
         values.network = patch.network.unwrap_or(values.network);
         values.setup_done = patch.setup_done.unwrap_or(values.setup_done);
         values.recordings = patch.recordings.unwrap_or(values.recordings);
+        if let Some(phrases) = patch.phrases {
+            values.phrases = phrases;
+        }
         if let Some(language) = patch.language {
             values.language = language;
         }

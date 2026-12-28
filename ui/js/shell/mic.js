@@ -5,22 +5,31 @@ import { dialog } from "../core/dialogs.js";
 import { $, h } from "../core/dom.js";
 import { icon } from "../core/icons.js";
 
-const LABELS = { idle: "Click and speak", listening: "Listening… text appears when you pause", thinking: "Writing…" };
+const LABELS = {
+  idle: "Click and speak", listening: "Listening… text appears when you pause", thinking: "Writing…",
+  instruction: "Listening for an instruction… let go when done", paused: "Paused while reading aloud",
+};
+// How long the words just heard stay beside the microphone.
+const HEARD_FOR = 6000;
 
 export function createMic(app) {
-  let state = "idle", paused = false;
+  let state = "idle", paused = false, held = false, fading = null;
   const mic = $("#dictate");
 
   function render() {
     // Writing down and finishing look like thinking.
-    const look = state === "idle" || state === "listening" ? state : "thinking";
+    let look = state === "idle" || state === "listening" ? state : "thinking";
+    // The microphone is held while something is being read.
+    if (app.dictation?.on && app.reading?.on && !paused) look = "paused";
+    else if (look === "listening" && held) look = "instruction";
     mic.dataset.state = look;
     mic.setAttribute("aria-pressed", String(Boolean(app.dictation?.on)));
     mic.setAttribute("aria-label", app.dictation?.on ? "Stop dictating" : "Start dictating");
     mic.setAttribute("aria-disabled", String(!app.dictation));
-    mic.replaceChildren(icon(app.dictation?.on ? "stop" : "mic"));
+    mic.replaceChildren(icon(look === "instruction" ? "command" : look === "paused" ? "mic" : app.dictation?.on ? "stop" : "mic"));
+    $("#level").dataset.state = look;
     $("#mic-label").textContent = app.dictation ? LABELS[look] : "Dictation is not available in this version";
-    $("#level").style.setProperty("--level", look === "listening" ? $("#level").style.getPropertyValue("--level") : 0);
+    if (look !== "listening" && look !== "instruction") $("#level").style.setProperty("--level", 0);
     const reading = Boolean(app.reading?.on);
     $("#read").hidden = reading;
     for (const id of ["#prev", "#pause", "#next", "#stop"]) $(id).hidden = !reading;
@@ -38,6 +47,8 @@ export function createMic(app) {
     if (detail?.heard !== undefined) {
       $("#heard").textContent = detail.heard;
       $("#heard").hidden = !detail.heard;
+      clearTimeout(fading);
+      fading = setTimeout(() => ($("#heard").hidden = true), HEARD_FOR);
     }
     // The level comes many times a second; the rest is drawn only when it changes.
     const now = `${state} ${app.dictation?.on}`;
@@ -46,6 +57,10 @@ export function createMic(app) {
   });
   app.on("reading", (detail) => {
     paused = Boolean(detail?.paused);
+    render();
+  });
+  app.on("instruction", (on) => {
+    held = on;
     render();
   });
   app.on("document", () => {

@@ -1,19 +1,21 @@
-//! Reading aloud: the Mac's `say` command, or `espeak-ng` elsewhere (a robotic
-//! stand-in for the prototype). Both write a WAV the page plays.
+//! Reading aloud: the Mac's `say` command, the installed voices of Windows, or
+//! `espeak-ng` elsewhere (a robotic stand-in for the prototype). All of them make
+//! a WAV the page plays, and none needs the network.
 
-use crate::{
-    languages::{self, Language},
-    store::now_ms,
-    worker::offline_command,
-};
-use anyhow::{bail, Context, Result};
+use crate::languages::{self, Language};
+use anyhow::Result;
 use serde::Serialize;
-use std::{
-    fs,
-    io::Write as _,
-    path::PathBuf,
-    process::Command,
-    sync::atomic::{AtomicU64, Ordering},
+#[cfg(not(windows))]
+use {
+    crate::{store::now_ms, worker::offline_command},
+    anyhow::{bail, Context},
+    std::{
+        fs,
+        io::Write as _,
+        path::PathBuf,
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[derive(Serialize)]
@@ -21,6 +23,7 @@ pub struct Voice {
     pub name: String,
 }
 
+#[cfg(any(test, not(windows)))]
 /// Parses one line of `say -v ?`: `Name   en_US    # Sample sentence`.
 fn parse_voice(line: &str) -> Option<(&str, &str)> {
     let head = line.split('#').next()?.trim_end();
@@ -32,7 +35,90 @@ fn parse_voice(line: &str) -> Option<(&str, &str)> {
 /// Cantonese.
 const OTHER_LANGUAGE: &[&str] = &["zh_HK"];
 
+/// From the voices of Windows, as names with locales, those for a language:
+/// the language's own country first.
+#[cfg(any(test, windows))]
+fn choose_windows(list: &[(String, String)], language: &Language) -> Vec<Voice> {
+    let primary = |locale: &str| locale.split(['-', '_']).next().unwrap_or("").to_lowercase();
+    let wanted = primary(language.locale);
+    let mut found: Vec<(bool, &str)> = list
+        .iter()
+        .filter(|(_, l)| primary(l) == wanted && !OTHER_LANGUAGE.contains(&&*l.replace('-', "_")))
+        .map(|(name, l)| (!l.eq_ignore_ascii_case(language.locale), name.as_str()))
+        .collect();
+    found.sort();
+    let named = |(_, name): (bool, &str)| Voice {
+        name: name.to_string(),
+    };
+    found.into_iter().map(named).collect()
+}
+
+/// The voices installed in Windows. They run on this computer.
+#[cfg(windows)]
+mod windows_voices {
+    use super::{choose_windows, no_voice, Language};
+    use anyhow::{Context, Result};
+    use windows::{
+        core::HSTRING,
+        Media::SpeechSynthesis::{SpeechSynthesizer, VoiceInformation},
+        Storage::Streams::DataReader,
+    };
+
+    fn installed() -> Result<Vec<(VoiceInformation, String, String)>> {
+        let mut found = Vec::new();
+        for voice in SpeechSynthesizer::AllVoices()? {
+            let name = voice.DisplayName()?.to_string();
+            let locale = voice.Language()?.to_string();
+            found.push((voice, name, locale));
+        }
+        Ok(found)
+    }
+
+    pub fn voices(language: &Language) -> Result<Vec<super::Voice>> {
+        let list: Vec<_> = installed()?.into_iter().map(|v| (v.1, v.2)).collect();
+        Ok(choose_windows(&list, language))
+    }
+
+    pub fn speak(
+        text: &str,
+        language: &Language,
+        voice: Option<&str>,
+        rate: f32,
+    ) -> Result<Vec<u8>> {
+        let chosen = match voice.filter(|v| !v.is_empty()) {
+            Some(v) => v.to_string(),
+            None => match voices(language)?.into_iter().next() {
+                Some(v) => v.name,
+                None => anyhow::bail!(no_voice(language)),
+            },
+        };
+        let (voice, ..) = installed()?
+            .into_iter()
+            .find(|v| v.1 == chosen)
+            .with_context(|| no_voice(language))?;
+        let synthesizer = SpeechSynthesizer::new()?;
+        synthesizer.SetVoice(&voice)?;
+        synthesizer.Options()?.SetSpeakingRate(f64::from(rate))?;
+        let stream = synthesizer
+            .SynthesizeTextToStreamAsync(&HSTRING::from(text))?
+            .join()?;
+        let size = u32::try_from(stream.Size()?)?;
+        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+        reader.LoadAsync(size)?.join()?;
+        let mut wav = vec![0; size as usize];
+        reader.ReadBytes(&mut wav)?;
+        Ok(wav)
+    }
+}
+
 /// Voices for a language, best first.
+#[cfg(windows)]
+pub fn voices(lang: &str) -> Result<Vec<Voice>> {
+    windows_voices::voices(languages::get(lang))
+}
+
+/// Voices for a language, best first.
+#[cfg(not(windows))]
 pub fn voices(lang: &str) -> Result<Vec<Voice>> {
     if !cfg!(target_os = "macos") {
         return Ok(Vec::new());
@@ -42,6 +128,7 @@ pub fn voices(lang: &str) -> Result<Vec<Voice>> {
     Ok(choose(&text, languages::get(lang)))
 }
 
+#[cfg(any(test, not(windows)))]
 /// From the list of `say -v ?`, the voices for a language.
 fn choose(list: &str, language: &Language) -> Vec<Voice> {
     // macOS writes "nb_NO" where Apple's locale is "nb-NO".
@@ -69,16 +156,22 @@ fn choose(list: &str, language: &Language) -> Vec<Voice> {
 }
 
 fn no_voice(language: &Language) -> String {
+    let (computer, place) = match cfg!(windows) {
+        true => ("computer", "Settings → Time & language → Speech"),
+        false => ("Mac", "System Settings → Accessibility → Read & Speak"),
+    };
     format!(
-        "no {} voice on this Mac: add one in System Settings → Accessibility → Read & Speak",
+        "no {} voice on this {computer}: add one in {place}",
         language.name
     )
 }
 
+#[cfg(not(windows))]
 /// Where one passage is turned into sound. Her sentence is in there, so only
 /// she may read it, and it is removed however the job ends.
 struct Scratch(PathBuf);
 
+#[cfg(not(windows))]
 impl Scratch {
     fn new() -> Result<Scratch> {
         static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -107,12 +200,14 @@ impl Scratch {
     }
 }
 
+#[cfg(not(windows))]
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(not(windows))]
 /// Runs the speech program and returns the sound it wrote to `output`.
 fn record(mut cmd: Command, output: &std::path::Path) -> Result<Vec<u8>> {
     let status = cmd.output().context("the speech program is missing")?;
@@ -125,6 +220,13 @@ fn record(mut cmd: Command, output: &std::path::Path) -> Result<Vec<u8>> {
     Ok(fs::read(output)?)
 }
 
+#[cfg(windows)]
+pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<Vec<u8>> {
+    windows_voices::speak(text, languages::get(lang), voice, rate.clamp(0.5, 2.0))
+}
+
+/// The speech program writes the sound into a private folder.
+#[cfg(not(windows))]
 pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<Vec<u8>> {
     let language = languages::get(lang);
     let scratch = Scratch::new()?;
@@ -214,6 +316,27 @@ mod tests {
         assert!(names("tr").is_empty());
         let turkish = super::no_voice(crate::languages::get("tr"));
         assert!(turkish.starts_with("no Turkish voice"), "{turkish}");
+    }
+
+    #[test]
+    fn windows_voices_go_by_the_language() {
+        let list: Vec<(String, String)> = [
+            ("David", "en-US"),
+            ("Hazel", "en-GB"),
+            ("Tracy", "zh-HK"),
+            ("Huihui", "zh-CN"),
+            ("Tolga", "tr-TR"),
+        ]
+        .map(|(n, l)| (n.to_string(), l.to_string()))
+        .into();
+        let names = |code| -> Vec<String> {
+            let found = super::choose_windows(&list, crate::languages::get(code));
+            found.into_iter().map(|v| v.name).collect()
+        };
+        assert_eq!(names("en"), ["David", "Hazel"]);
+        assert_eq!(names("zh"), ["Huihui"]);
+        assert_eq!(names("tr"), ["Tolga"]);
+        assert!(names("de").is_empty());
     }
 
     #[test]

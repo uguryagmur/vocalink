@@ -64,8 +64,58 @@ pub fn sysctl(name: &std::ffi::CStr) -> Option<Vec<u8>> {
     (failed == 0).then_some(value)
 }
 
+/// How strong each core is, as Windows ranks them: one entry per core, not per
+/// thread.
+#[cfg(windows)]
+pub fn core_strengths() -> Vec<u32> {
+    use windows_sys::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformationEx, RelationProcessorCore,
+    };
+    let mut len = 0;
+    // SAFETY: the first call only asks for the size.
+    unsafe {
+        GetLogicalProcessorInformationEx(RelationProcessorCore, std::ptr::null_mut(), &mut len)
+    };
+    let mut buffer = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: the buffer is aligned and at least `len` bytes long.
+    let ok = unsafe {
+        GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            buffer.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if ok == 0 {
+        return Vec::new();
+    }
+    let bytes: Vec<u8> = buffer.iter().flat_map(|w| w.to_ne_bytes()).collect();
+    records(&bytes[..len as usize])
+}
+
+/// From that answer: records that each give their own size at byte 4 and, for a
+/// core, its efficiency class at byte 9.
+#[cfg(any(test, windows))]
+fn records(mut rest: &[u8]) -> Vec<u32> {
+    let mut found = Vec::new();
+    while let Some(size) = rest.get(4..8) {
+        let size = u32::from_le_bytes([size[0], size[1], size[2], size[3]]) as usize;
+        if size < 10 || size > rest.len() {
+            break;
+        }
+        found.push(u32::from(rest[9]));
+        rest = &rest[size..];
+    }
+    found
+}
+
 /// The number of fast cores, on a processor that has two kinds.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn fast_cores() -> Option<usize> {
+    stronger(&core_strengths())
+}
+
+/// The number of fast cores, on a processor that has two kinds.
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn fast_cores() -> Option<usize> {
     let read = |path: String| std::fs::read_to_string(path).ok();
     let cpu = |n: usize, file: &str| read(format!("/sys/devices/system/cpu/cpu{n}/{file}"));
@@ -97,7 +147,7 @@ fn stronger(strength: &[u32]) -> Option<usize> {
 }
 
 /// A list as Linux writes it: "0-3,8".
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
 fn numbers(list: &str) -> Vec<usize> {
     list.trim()
         .split(',')
@@ -117,6 +167,20 @@ mod tests {
     fn seventy_percent_of_the_cores_up_to_eight() {
         let shares: Vec<i32> = [1, 2, 4, 8, 10, 12, 16].map(|c| share(c, None)).to_vec();
         assert_eq!(shares, [1, 1, 3, 6, 7, 8, 8]);
+    }
+
+    #[test]
+    fn windows_lists_its_cores_in_records_of_their_own_sizes() {
+        let record = |size: u8, class: u8| {
+            let mut bytes = vec![0; usize::from(size)];
+            bytes[4] = size;
+            bytes[9] = class;
+            bytes
+        };
+        let answer = [record(48, 1), record(56, 0), record(48, 1)].concat();
+        assert_eq!(records(&answer), [1, 0, 1]);
+        assert_eq!(records(&answer[..100]), [1]);
+        assert!(records(&[0; 16]).is_empty());
     }
 
     #[test]

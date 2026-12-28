@@ -21,14 +21,21 @@ pub struct Detector {
     session: VadSession,
 }
 
+/// Writes the built-in speech detector into `dir`, where the library can load
+/// it, unless it is there.
+pub fn place_detector(dir: &Path) -> Result<std::path::PathBuf> {
+    let path = dir.join("silero-vad-v6.2-F32.gguf");
+    if std::fs::metadata(&path).map_or(true, |m| m.len() != VAD_MODEL.len() as u64) {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&path, VAD_MODEL)?;
+    }
+    Ok(path)
+}
+
 impl Detector {
-    /// Writes the built-in model into `dir`, where the library can load it.
+    /// Loads the built-in model from `dir`, writing it there if need be.
     pub fn load(dir: &Path) -> Result<Detector> {
-        let path = dir.join("silero-vad-v6.2-F32.gguf");
-        if std::fs::metadata(&path).map_or(true, |m| m.len() != VAD_MODEL.len() as u64) {
-            std::fs::create_dir_all(dir)?;
-            std::fs::write(&path, VAD_MODEL)?;
-        }
+        let path = place_detector(dir)?;
         let options = VadSessionOptions {
             n_threads: threads::for_ai(),
         };

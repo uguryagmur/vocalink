@@ -1,15 +1,70 @@
-# How to make a release
+# Releases
 
-1. Raise `version` in `Cargo.toml`, run `./test.sh` (it updates `Cargo.lock`), commit to `main`.
-2. Wait until the workflows on `main` are green.
-3. `git tag -a vX.Y.Z -m "What is new, in plain words"` (the message becomes the release notes).
-4. `git push origin main vX.Y.Z`
-5. The "Release" workflow builds, tests and publishes `VocalInk-macos-arm64.zip`,
-   `VocalInk-linux-x86_64.tar.gz` and `SHA256SUMS`; the tag must equal the version.
-6. Open the website and try both downloads.
+A release is what is on the branch `release`. Every push to it (normally a merged
+pull request) whose version in `Cargo.toml` has no release yet builds the files
+for Mac, Windows and Linux, runs each system's tests and publishes:
 
-If it fails before publishing, delete the tag (`git push origin :vX.Y.Z`), fix, tag again.
+| File | For |
+|---|---|
+| `VocalInk-macos-arm64.zip` | Macs with Apple chips |
+| `VocalInk-windows-x64-setup.exe`, `VocalInk-windows-x64.zip` | Windows 10 and 11 |
+| `VocalInk-linux-x86_64.deb` | Ubuntu 22.04+, Debian 12+ |
+| `VocalInk-linux-x86_64.rpm` | Fedora and other rpm systems |
+| `VocalInk-linux-x86_64.tar.gz` | any Linux; installs for one user |
+| `SHA256SUMS` | checksums of all of them |
 
-The website is published by itself when `site/` changes on `main` (once: repository
-Settings → Pages → Source: GitHub Actions). After a change to the models, run
-`python3 tests/site/models.py` and commit `site/models.json`.
+The names carry no version, so `releases/latest/download/NAME` always works.
+
+A system whose tests fail is left out and named in the notes; the others are
+published. Linux and Windows do not wait for the Mac, whose machines can take a
+day to get: its file is added when its job has passed. A release without Mac
+files has no `latest/download` link for the Mac until then.
+
+## Once, to set up
+
+1. Create the branch: `git push origin main:release`. This releases the current
+   version at once if it has a section in `CHANGELOG.md`.
+2. GitHub → Settings → Actions → General → Workflow permissions: tick "Allow
+   GitHub Actions to create and approve pull requests".
+3. Settings → Pages → Source: GitHub Actions (for the website).
+
+No secret or token of your own is needed.
+
+## Each month
+
+On the 1st, the workflow "Monthly release pull request" opens a pull request
+from `monthly-release` (main plus a new version number) into `release`, when
+main has something new and its tests are green.
+
+1. In the pull request, open `CHANGELOG.md` and put the new section into plain
+   words: it becomes the release notes. Commit on `monthly-release`.
+2. Merge the pull request. Your merge starts the release (a pull request made
+   by a workflow starts no checks of its own; that is why it looks at main's).
+3. When the "Release" run is done, try the downloads from the website.
+
+The version number and the notes of earlier releases live on `release`; the
+next month's pull request brings them along. A repair made directly on
+`release` is kept; where main changed the same lines, main wins.
+
+## At any other time
+
+Write a section `## X.Y.Z` into `CHANGELOG.md`, raise `version` in `Cargo.toml`
+(run `cargo build` so that `Cargo.lock` follows), commit to `main`, and merge
+`main` into `release`. Or run the monthly workflow by hand (Actions → Run
+workflow; "dry run" only shows what it would propose).
+
+## When something fails
+
+- A system's job failed: fix it on `release` (and on `main`), then push. What is
+  already published stays; only missing files are added, and only as long as the
+  version is the same. These are built from the commit of the release's tag, so a
+  fix in the code needs a new version; a failure of GitHub's machines only needs
+  "Re-run failed jobs".
+- The Mac job never got a machine: "Re-run failed jobs" later, or "Run workflow"
+  on `release` with "dry run" unticked.
+- To rehearse: "Run workflow" with "dry run" ticked builds and tests everything
+  and prints what it would publish.
+
+After a change to the models, run `python3 tests/site/models.py` and commit
+`site/models.json`; the website is published by itself when `site/` changes on
+`main`.

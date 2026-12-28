@@ -181,6 +181,7 @@ def test_themes(open_page):
         p.shot(theme)
     p.light = seen[0]
     equal("each theme has its picture", len(set(seen)), 3)
+    check("boxes are rounded and lettered in a serif", all('rx="10"' in s and "Georgia" in s for s in seen), seen[0][:600])
     p.pg.emulate_media(media="print")
     equal("printing shows the light picture and no source", p.js("""[...document.querySelectorAll('.vi-diagram img')].slice(0, 2)
         .map(i => getComputedStyle(i).display !== 'none' && i.offsetHeight > 0)"""), [False, True])

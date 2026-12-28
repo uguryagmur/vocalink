@@ -3,10 +3,16 @@
 
 mod common;
 
-use common::{send, Temp, BIN};
+use common::BIN;
+#[cfg(unix)]
+use common::{send, Temp};
 use serde_json::{json, Value};
-use std::{path::Path, sync::Arc};
-use vocalink::{assistant::Assistant, models, web};
+use std::path::Path;
+#[cfg(unix)]
+use std::sync::Arc;
+#[cfg(unix)]
+use vocalink::web;
+use vocalink::{assistant::Assistant, models};
 
 const TOOLS: &str = include_str!("../experiments/assistant/tools.json");
 const MODEL: &str = "qwen3.5-4b";

@@ -1,30 +1,49 @@
-//! The app's own window on a Mac. It is not a web browser: no extensions and no
-//! browser cloud services ever see the manuscript.
+//! The app's own window: part of the program on a Mac and on Windows, and the
+//! program `vocalink-window` on Linux. It is not a web browser: no extensions
+//! and no browser cloud services ever see the manuscript.
 
-use crate::dialogs::{Answer, Request};
+use crate::dialogs::Request;
 use anyhow::Result;
+#[cfg(target_os = "macos")]
 use muda::{
     accelerator::{Accelerator, Code, Modifiers},
     Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
 };
-use std::{future::Future, path::PathBuf, sync::mpsc, sync::Arc, sync::Mutex};
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::sync::{Arc, Mutex};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy},
     window::WindowBuilder,
 };
-use wry::{NewWindowResponse, WebViewBuilder};
+use wry::{NewWindowResponse, PermissionKind, PermissionResponse, WebContext, WebViewBuilder};
 
-enum Signal {
+#[cfg(target_os = "linux")]
+#[path = "window/linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::show as show_dialog;
+#[cfg(not(target_os = "linux"))]
+#[path = "window/native.rs"]
+mod native;
+
+pub enum Signal {
+    #[cfg(target_os = "macos")]
     Menu(MenuEvent),
     Print,
     Exit,
     Dialog(Request),
+    /// Another start of the program: come to the front.
+    Show,
+    /// The page to show, once the program that serves it is ready.
+    Load(String),
 }
 
 /// Menu entries that the page carries out: its own name for each, the title and
 /// the key, with ⇧ when marked.
+#[cfg(target_os = "macos")]
 const FILE_ITEMS: [(&str, &str, Code, bool); 5] = [
     ("new", "New", Code::KeyN, false),
     ("open", "Open…", Code::KeyO, false),
@@ -33,6 +52,7 @@ const FILE_ITEMS: [(&str, &str, Code, bool); 5] = [
     ("close", "Close", Code::KeyW, false),
 ];
 
+#[cfg(target_os = "macos")]
 fn item(id: &str, title: &str, key: Code, shift: bool) -> MenuItem {
     let mut modifiers = Modifiers::META;
     if shift {
@@ -41,6 +61,7 @@ fn item(id: &str, title: &str, key: Code, shift: bool) -> MenuItem {
     MenuItem::with_id(id, title, true, Some(Accelerator::new(modifiers, key)))
 }
 
+#[cfg(target_os = "macos")]
 /// What a menu entry does in the page. The older page has no `vocalink`, and
 /// its undo is the browser's.
 fn script(id: &str) -> Option<String> {
@@ -53,80 +74,13 @@ fn script(id: &str) -> Option<String> {
     }
 }
 
-/// The panel is a sheet on the window; its answer arrives later, so the event
-/// loop is not held up.
-fn show(request: Request, window: &tao::window::Window, runtime: &tokio::runtime::Runtime) {
-    let panel = rfd::AsyncFileDialog::new().set_parent(window);
-    match request {
-        Request::Open { extensions, reply } => {
-            let chosen = panel.add_filter("Documents", &extensions).pick_files();
-            runtime.spawn(async move {
-                let answer = match chosen.await {
-                    Some(files) => {
-                        Answer::Chosen(files.iter().map(|f| f.path().to_path_buf()).collect())
-                    }
-                    None => Answer::Cancelled,
-                };
-                let _ = reply.send(answer);
-            });
-        }
-        Request::Save {
-            name,
-            extension,
-            reply,
-        } => {
-            let path = PathBuf::from(name);
-            let mut panel = panel.add_filter("Documents", &[extension]);
-            if let Some(folder) = path.parent().filter(|p| p.is_absolute()) {
-                panel = panel.set_directory(folder);
-            }
-            if let Some(file) = path.file_name() {
-                panel = panel.set_file_name(file.to_string_lossy());
-            }
-            let chosen = panel.save_file();
-            runtime.spawn(async move {
-                let answer = match chosen.await {
-                    Some(file) => Answer::Chosen(file.path().to_path_buf()),
-                    None => Answer::Cancelled,
-                };
-                let _ = reply.send(answer);
-            });
-        }
-    }
-}
-
 /// Lets the page save before the program ends; if it never loaded, just ends.
 const QUIT: &str = "typeof quitApp === 'function' ? quitApp() : window.ipc.postMessage('exit')";
 
-/// Shows `url` until the server stops (the page asks it to when she quits).
-pub fn run(
-    runtime: tokio::runtime::Runtime,
-    server: impl Future<Output = std::io::Result<()>> + Send + 'static,
-    origin: String,
-    url: String,
-    dialogs: mpsc::Receiver<Request>,
-    open: Arc<dyn Fn(Vec<PathBuf>) + Send + Sync>,
-) -> Result<()> {
-    let event_loop = EventLoopBuilder::<Signal>::with_user_event().build();
-
-    let proxy = event_loop.create_proxy();
-    runtime.spawn(async move {
-        if let Err(e) = server.await {
-            eprintln!("server stopped: {e}");
-        }
-        let _ = proxy.send_event(Signal::Exit);
-    });
-
-    let proxy = event_loop.create_proxy();
-    std::thread::spawn(move || {
-        for request in dialogs {
-            if proxy.send_event(Signal::Dialog(request)).is_err() {
-                break;
-            }
-        }
-    });
-
-    // Without these menus macOS offers no ⌘C, ⌘V, ⌘Z…
+/// The menus of a Mac, and the id of "Quit". Without them macOS offers no ⌘C,
+/// ⌘V, ⌘Z… Elsewhere the page has all the keys and there is no menu.
+#[cfg(target_os = "macos")]
+fn menus(proxy: EventLoopProxy<Signal>) -> Result<(Menu, MenuItem)> {
     let quit = MenuItem::new(
         "Quit VocalInk",
         true,
@@ -161,74 +115,258 @@ pub fn run(
     }
     let menu = Menu::with_items(&[&app_menu, &file_menu, &edit_menu])?;
     menu.init_for_nsapp();
-    let proxy = Mutex::new(event_loop.create_proxy());
+    let proxy = Mutex::new(proxy);
     MenuEvent::set_event_handler(Some(Arc::new(move |event| {
         if let Ok(proxy) = proxy.lock() {
             let _ = proxy.send_event(Signal::Menu(event));
         }
     })));
+    Ok((menu, quit))
+}
 
-    let window = WindowBuilder::new()
-        .with_title("VocalInk")
-        .with_inner_size(LogicalSize::new(1280.0, 860.0))
-        .build(&event_loop)?;
-    let proxy = event_loop.create_proxy();
-    let webview = WebViewBuilder::new()
-        .with_url(url)
-        // The window never leaves this program's own page.
-        .with_navigation_handler(move |to| {
-            to.strip_prefix(&origin)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        })
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        .with_ipc_handler(move |request| {
-            let signal = match request.body().as_str() {
-                "print" => Signal::Print,
-                "exit" => Signal::Exit,
-                _ => return,
-            };
-            let _ = proxy.send_event(signal);
-        })
-        .build(&window)?;
+/// The size the window had when it was last closed.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Size {
+    width: f64,
+    height: f64,
+    maximized: bool,
+}
 
-    let ask_to_quit = move |webview: &wry::WebView| {
-        if let Err(e) = webview.evaluate_script(QUIT) {
-            eprintln!("cannot reach the page: {e}");
+const SIZE: &str = "size.json";
+
+impl Size {
+    /// Without a folder to remember it in (a Mac), or before the first close.
+    fn read(folder: Option<&Path>) -> Size {
+        let stored = folder
+            .and_then(|f| std::fs::read(f.join(SIZE)).ok())
+            .and_then(|b| serde_json::from_slice::<Size>(&b).ok());
+        match stored {
+            // Nothing that could not be used.
+            Some(s) if s.width >= 300.0 && s.height >= 200.0 => s,
+            _ => Size {
+                width: 1280.0,
+                height: 860.0,
+                maximized: false,
+            },
         }
-    };
-    event_loop.run(move |event, _, control_flow| {
-        // Owned by the loop so that they live as long as it does.
-        let (runtime, _menu, window) = (&runtime, &menu, &window);
-        *control_flow = ControlFlow::Wait;
-        match event {
-            Event::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => ask_to_quit(&webview),
-            Event::UserEvent(Signal::Menu(e)) if e.id() == quit.id() => ask_to_quit(&webview),
-            Event::UserEvent(Signal::Menu(e)) => {
-                if let Some(script) = script(e.id().0.as_str()) {
-                    if let Err(e) = webview.evaluate_script(&script) {
-                        eprintln!("cannot reach the page: {e}");
+    }
+}
+
+/// The window, made but not yet showing a page.
+pub struct Window {
+    event_loop: EventLoop<Signal>,
+    window: tao::window::Window,
+    webview: wry::WebView,
+    /// Where the window's own files are kept; `None` on a Mac.
+    folder: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    menu: (Menu, MenuItem),
+    // Owned so that it lives as long as the web view.
+    _context: WebContext,
+}
+
+/// Whether `url` is one of this program's own pages.
+fn own(url: &str, origin: &str) -> bool {
+    url.strip_prefix(origin)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// A link that the user's browser should take.
+fn outside(url: &str) -> bool {
+    let scheme = url.split_once(':').map(|parts| parts.0);
+    matches!(scheme, Some("http" | "https" | "mailto"))
+}
+
+impl Window {
+    /// A window for the pages below `origin`. `folder` keeps what the window
+    /// remembers; `browser` opens links that lead elsewhere. Fails when this
+    /// computer cannot show web pages in a window.
+    pub fn create(origin: &str, folder: Option<&Path>, browser: fn(&str)) -> Result<Window> {
+        #[cfg(target_os = "linux")]
+        linux::prepare();
+        let event_loop = EventLoopBuilder::<Signal>::with_user_event().build();
+        #[cfg(target_os = "macos")]
+        let menu = menus(event_loop.create_proxy())?;
+
+        let size = Size::read(folder);
+        let builder = WindowBuilder::new()
+            .with_title("VocalInk")
+            .with_inner_size(LogicalSize::new(size.width, size.height))
+            .with_maximized(size.maximized);
+        #[cfg(windows)]
+        let builder = native::with_icon(builder);
+        let window = builder.build(&event_loop)?;
+        #[cfg(target_os = "linux")]
+        linux::set_icon(&window);
+
+        if let Some(folder) = folder {
+            std::fs::create_dir_all(folder)?;
+        }
+        let mut context = WebContext::new(folder.map(Path::to_path_buf));
+        let proxy = event_loop.create_proxy();
+        let (own_origin, new_origin) = (origin.to_string(), origin.to_string());
+        let mut builder = WebViewBuilder::new_with_web_context(&mut context)
+            .with_url("about:blank")
+            // The window never leaves this program's own page.
+            .with_navigation_handler(move |to| {
+                if to == "about:blank" || own(&to, &own_origin) {
+                    return true;
+                }
+                if !cfg!(target_os = "macos") && outside(&to) {
+                    browser(&to);
+                }
+                false
+            })
+            .with_new_window_req_handler(move |to, _| {
+                if !cfg!(target_os = "macos") && outside(&to) && !own(&to, &new_origin) {
+                    browser(&to);
+                }
+                NewWindowResponse::Deny
+            })
+            .with_ipc_handler(move |request| {
+                let signal = match request.body().as_str() {
+                    "print" => Signal::Print,
+                    "exit" => Signal::Exit,
+                    _ => return,
+                };
+                let _ = proxy.send_event(signal);
+            });
+        // Only this program's page can be in the window, so what is allowed
+        // here is allowed to it alone.
+        if !cfg!(target_os = "macos") {
+            builder = builder
+                .with_clipboard(true)
+                .with_permission_handler(|kind| match kind {
+                    PermissionKind::Microphone | PermissionKind::ClipboardRead => {
+                        PermissionResponse::Allow
+                    }
+                    _ => PermissionResponse::Deny,
+                });
+        }
+        #[cfg(not(target_os = "linux"))]
+        let webview = native::build(builder, &window)?;
+        #[cfg(target_os = "linux")]
+        let webview = linux::build(builder, &window, event_loop.create_proxy())?;
+
+        Ok(Window {
+            event_loop,
+            window,
+            webview,
+            folder: folder.map(Path::to_path_buf),
+            #[cfg(target_os = "macos")]
+            menu,
+            _context: context,
+        })
+    }
+
+    pub fn proxy(&self) -> EventLoopProxy<Signal> {
+        self.event_loop.create_proxy()
+    }
+
+    /// Draws the window until the process ends. `dialog` shows one of the
+    /// computer's dialogs, `opened` is given files the system hands over.
+    pub fn show_until_closed(
+        self,
+        mut dialog: impl FnMut(Request, &tao::window::Window) + 'static,
+        opened: impl Fn(Vec<PathBuf>) + 'static,
+    ) -> ! {
+        let Window {
+            event_loop,
+            window,
+            webview,
+            folder,
+            #[cfg(target_os = "macos")]
+            menu,
+            _context,
+        } = self;
+        let ask_to_quit = |webview: &wry::WebView| {
+            if let Err(e) = webview.evaluate_script(QUIT) {
+                eprintln!("cannot reach the page: {e}");
+            }
+        };
+        let mut size = Size::read(folder.as_deref());
+        event_loop.run(move |event, _, control_flow| {
+            // Owned by the loop so that they live as long as it does.
+            let (window, _context) = (&window, &_context);
+            *control_flow = ControlFlow::Wait;
+            match event {
+                Event::WindowEvent {
+                    event: WindowEvent::CloseRequested,
+                    ..
+                } => ask_to_quit(&webview),
+                Event::WindowEvent {
+                    event: WindowEvent::Resized(to),
+                    ..
+                } => {
+                    size.maximized = window.is_maximized();
+                    // A maximized window keeps the size it will go back to.
+                    if !size.maximized && to.width > 0 {
+                        let to = to.to_logical(window.scale_factor());
+                        (size.width, size.height) = (to.width, to.height);
                     }
                 }
-            }
-            // From Finder, or dropped onto the Dock icon.
-            Event::Opened { urls } => {
-                let files: Vec<PathBuf> =
-                    urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
-                let open = open.clone();
-                // The page looks for them by itself.
-                runtime.spawn_blocking(move || open(files));
-            }
-            Event::UserEvent(Signal::Dialog(request)) => show(request, window, runtime),
-            Event::UserEvent(Signal::Print) => {
-                if let Err(e) = webview.print() {
-                    eprintln!("cannot print: {e}");
+                Event::LoopDestroyed => {
+                    let stored = folder.as_ref().zip(serde_json::to_vec(&size).ok());
+                    if let Some((folder, bytes)) = stored {
+                        let _ = std::fs::write(folder.join(SIZE), bytes);
+                    }
                 }
+                #[cfg(target_os = "macos")]
+                Event::UserEvent(Signal::Menu(e)) if e.id() == menu.1.id() => ask_to_quit(&webview),
+                #[cfg(target_os = "macos")]
+                Event::UserEvent(Signal::Menu(e)) => {
+                    let _ = &menu.0;
+                    if let Some(script) = script(e.id().0.as_str()) {
+                        if let Err(e) = webview.evaluate_script(&script) {
+                            eprintln!("cannot reach the page: {e}");
+                        }
+                    }
+                }
+                // From Finder, or dropped onto the Dock icon.
+                #[cfg(target_os = "macos")]
+                Event::Opened { urls } => {
+                    opened(urls.iter().filter_map(|u| u.to_file_path().ok()).collect())
+                }
+                Event::UserEvent(Signal::Dialog(request)) => dialog(request, window),
+                Event::UserEvent(Signal::Print) => {
+                    if let Err(e) = webview.print() {
+                        eprintln!("cannot print: {e}");
+                    }
+                }
+                Event::UserEvent(Signal::Show) => {
+                    window.set_visible(true);
+                    window.set_minimized(false);
+                    window.set_focus();
+                }
+                Event::UserEvent(Signal::Load(url)) => {
+                    if let Err(e) = webview.load_url(&url) {
+                        eprintln!("cannot show the page: {e}");
+                        *control_flow = ControlFlow::Exit;
+                    }
+                }
+                Event::UserEvent(Signal::Exit) => *control_flow = ControlFlow::Exit,
+                _ => {}
             }
-            Event::UserEvent(Signal::Exit) => *control_flow = ControlFlow::Exit,
-            _ => {}
+            // Only a Mac is told of files this way.
+            let _ = &opened;
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_programs_own_pages_stay_in_the_window() {
+        let origin = "http://localhost:8737";
+        assert!(own("http://localhost:8737/?k=1", origin));
+        assert!(own(origin, origin));
+        assert!(!own("http://localhost:87370/", origin));
+        assert!(!own("http://localhost:8737.example.org/", origin));
+        assert!(outside("https:example") && outside("mailto:a@b.c"));
+        for never in ["file:/etc/passwd", "javascript:alert(1)", "ms-settings:x"] {
+            assert!(!outside(never), "{never}");
         }
-    })
+    }
 }

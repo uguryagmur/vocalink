@@ -3,6 +3,7 @@
 
 import { tools } from "../actions.js";
 import { hostOf, throughNetwork } from "./network.js";
+import { encodeWav, RATE } from "./wav.js";
 
 const SILENCE_MS = 900, MAX_MS = 25000, MIN_VOICE_MS = 120;
 
@@ -157,19 +158,11 @@ export function createDictation(app) {
     const source = new AudioBuffer({ length, sampleRate: rate });
     let at = 0;
     for (const c of chunk) { source.copyToChannel(c, 0, at); at += c.length; }
-    const offline = new OfflineAudioContext(1, Math.ceil((length * 16000) / rate), 16000);
+    const offline = new OfflineAudioContext(1, Math.ceil((length * RATE) / rate), RATE);
     const node = new AudioBufferSourceNode(offline, { buffer: source });
     node.connect(offline.destination);
     node.start();
-    const samples = (await offline.startRendering()).getChannelData(0);
-    const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
-    const text = (o, s) => [...s].forEach((ch, i) => view.setUint8(o + i, ch.charCodeAt(0)));
-    text(0, "RIFF"); view.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVEfmt ");
-    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-    view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-    text(36, "data"); view.setUint32(40, samples.length * 2, true);
-    samples.forEach((x, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
-    return view.buffer;
+    return encodeWav((await offline.startRendering()).getChannelData(0));
   }
 
   async function transcribe(wav, passage) {
@@ -179,7 +172,12 @@ export function createDictation(app) {
       // Asked only now: the passage before this one may have opened a quotation.
       quote: docId === app.docs.current?.id && app.editor.quoteOpen() ? 1 : 0,
     };
-    const post = (once) => app.api("/api/transcribe?" + new URLSearchParams(once ? { ...params, once: 1 } : params), { method: "POST", body: wav });
+    const post = (once) => {
+      // Said yes for one file: not asked again for each passage of it.
+      passage.agreed ||= once;
+      return app.api("/api/transcribe?" + new URLSearchParams(once ? { ...params, once: 1 } : params), { method: "POST", body: wav });
+    };
+    if (passage.agreed) return post(true);
     if (used === "apple") return app.withNetwork("Apple", "Apple dictation has to download its data for this language first.", post);
     if (used !== "cloud") return post(false);
     return throughNetwork(app, "speech", (host) => `Your recording and your list of names are sent to ${host}, which writes it down.`, post);
@@ -229,6 +227,12 @@ export function createDictation(app) {
     get busy() { return Boolean(recording || starting || waiting.size); },
     start,
     stop,
+    // Writes down the passages of a sound file for document `docId`; null when
+    // the user would not send them. Words are left as they were heard.
+    writer(docId, lang) {
+      const passage = { ...settled(docId, lang, false), commands: 0, smart: "" };
+      return (wav) => transcribe(wav, passage);
+    },
     toggle: () => (recording ? stop() : start()),
     // Words of this document (of any without one) are still on their way.
     // `except`: the passage that is asking.

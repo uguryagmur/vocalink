@@ -14,7 +14,22 @@ fn walk(dir: &Path, out: &mut Vec<String>) {
     }
 }
 
+/// The icon and the version that Windows shows for the program.
+fn windows_resource() {
+    println!("cargo:rerun-if-changed=windows/vocalink.rc");
+    println!("cargo:rerun-if-changed=windows/vocalink.ico");
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let numbers = format!("VERSION_NUMBERS={},0", version.replace('.', ","));
+    let text = format!("VERSION_TEXT=\"{version}\"");
+    embed_resource::compile_for("windows/vocalink.rc", ["vocalink"], [numbers, text])
+        .manifest_optional()
+        .unwrap();
+}
+
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+        windows_resource();
+    }
     println!("cargo:rerun-if-changed=ui");
     let mut files = Vec::new();
     walk(Path::new("ui"), &mut files);

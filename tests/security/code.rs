@@ -126,6 +126,9 @@ fn the_only_outside_addresses_are_reviewed_ones() {
     ];
     let mut reviewed =
         vec!["src/models/download.rs: https://{HOST}/{}/resolve/main/{}".to_string()];
+    // An example in a question, and what is put before an address without it.
+    reviewed.push("ui/js/actions/format.js: https://example.com,".into());
+    reviewed.push("ui/js/editor/format.js: https://".into());
     reviewed.extend(services.map(|url| format!("src/web/settings.rs: {url}")));
     downloads.sort();
     reviewed.sort();
@@ -199,9 +202,10 @@ fn nothing_else_uses_the_network() {
             let allowed: &[&str] = match word {
                 // The one door: every connection needs a permit.
                 "ureq" => &["src/net.rs"],
-                "TcpStream" => &["src/main.rs", "src/sandbox.rs"],
-                "UdpSocket" => &["src/sandbox.rs"],
-                "TcpListener" => &["src/main.rs"],
+                "TcpStream" => &["src/main.rs", "src/sandbox.rs", "src/sandbox/windows.rs"],
+                "UdpSocket" => &["src/sandbox.rs", "src/sandbox/windows.rs"],
+                // On Windows the helper's own proof: something to be refused.
+                "TcpListener" => &["src/main.rs", "src/sandbox/windows.rs"],
                 // Where every connection of a permit is checked.
                 "to_socket_addrs" => &["src/net.rs"],
                 _ => &[],
@@ -212,11 +216,15 @@ fn nothing_else_uses_the_network() {
             );
         }
         // The server connects to and listens on this computer only.
-        if name == "src/main.rs" {
+        if name == "src/main.rs" || name == "src/sandbox/windows.rs" {
             for call in ["TcpStream::connect", "TcpListener::bind"] {
                 for (at, _) in code.match_indices(call) {
                     let rest = &code[at + call.len()..];
-                    assert!(rest.starts_with("((\"127.0.0.1\""), "{call} in {name}");
+                    assert!(
+                        rest.starts_with("((\"127.0.0.1\"")
+                            || rest.starts_with("(\"127.0.0.1:0\")"),
+                        "{call} in {name}"
+                    );
                 }
             }
         }
@@ -242,8 +250,17 @@ fn no_unreviewed_dependency() {
         "wry",
         "tao",
         "muda",
-        // macOS only: the system's own open and save panels.
+        // macOS and Windows: the system's own open and save panels.
         "rfd",
+        // Linux window: the toolkit under wry and tao, for the microphone and
+        // the file dialogs.
+        "gtk",
+        "webkit2gtk",
+        // Build only: puts the icon into the Windows program.
+        "embed-resource",
+        // Windows: the system's own functions (voices, app container).
+        "windows",
+        "windows-sys",
         "libc",
         "seccompiler",
         "llama-cpp-2",
@@ -303,7 +320,6 @@ fn the_page_loads_nothing_from_outside() {
             "EventSource",
             "sendBeacon",
             "RTCPeerConnection",
-            "window.open",
             "location.href",
             "location.assign",
             "location.replace",
@@ -316,6 +332,9 @@ fn the_page_loads_nothing_from_outside() {
         ] {
             assert!(!text.contains(word), "{name} contains {word}");
         }
+        // A link of the user's text, after a click and naming who sees the address.
+        let links = usize::from(name == "ui/js/actions/base.js");
+        assert_eq!(text.matches("window.open(").count(), links, "{name}");
         for attribute in ["src=\"", "href=\""] {
             for (at, _) in text.match_indices(attribute) {
                 let value = &text[at + attribute.len()..];

@@ -3,7 +3,7 @@
 voice modules; only what the models answer is given here. Needs what run.py
 needs:  python tests/ui/joined.py [name...] [part/parts]"""
 
-import shutil, sys, tempfile, traceback
+import random, shutil, sys, tempfile, traceback
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -14,7 +14,7 @@ sys.path[:0] = [str(HERE), str(HERE / "voice")]
 import run  # noqa: E402
 import harness  # noqa: E402
 from run import BINARY, WRITE, check, equal, failed, model, start_server  # noqa: E402
-from sound import speech_like  # noqa: E402
+from sound import speech_like, wav  # noqa: E402
 
 Base = run.Fake
 
@@ -466,6 +466,156 @@ def test_language_of_a_waiting_passage(open_page):
     turkish = [q for q in p.fake.ai.queries if q["lang"] == "tr"]
     check("a passage waiting its turn keeps its language's model and names",
           turkish and all(q["model"] == "speech-tr" and q["names"] == "Ayşe" for q in turkish), p.fake.ai.queries)
+    p.close()
+
+
+# ------------------------------------------------------------------ recordings
+
+def recording(passages=3, rate=16000):
+    """A sound file with bursts of noise and pauses between them."""
+    random.seed(2)
+    burst = lambda: [random.uniform(-0.5, 0.5) for _ in range(rate * 3)]
+    samples = []
+    for _ in range(passages):
+        samples += burst() + [0.0] * rate
+    return wav(samples, rate)
+
+
+def drop(p, data, name="Interview.wav"):
+    p.set_input_files("#file", files=[{"name": name, "mimeType": "audio/wav", "buffer": data}])
+
+
+def test_recording(open_page):
+    p = open_page()
+    new(p, "Mine.", title="Mine")
+    drop(p, recording())
+    asks(p, "Write down “Interview.wav”?")
+    p.button("Cancel")
+    equal("nothing happens without a yes", [p.tabs(), p.fake.ai.queries], [["Mine"], []])
+
+    p.fake.ai.replies = ["The first, comma.", "Delete the last sentence.", "The third."]
+    drop(p, recording())
+    asks(p, "Write down")
+    p.button("Write it down")
+    p.wait("document.querySelector('#toasts').textContent.includes('is written down')")
+    equal("a new document, passage after passage, nothing carried out", [p.doc()["title"], p.texts(), p.fake.ai.asked],
+          ["Interview", ["The first, comma.", "Delete the last sentence.", "The third."], []])
+    equal("without spoken punctuation", [(q["commands"], q["smart"], q["doc"] == p.doc()["id"]) for q in p.fake.ai.queries], [("0", "", True)] * 3)
+    check("the progress goes", p.js("!document.querySelector('.recording-job')"))
+    p.js("app.editor.undo()")
+    equal("a passage is one Undo step", p.texts(), ["The first, comma.", "Delete the last sentence."])
+
+    p.fake.ai.replies = ["A.", 500, "C."]
+    with p.pg.expect_file_chooser() as chooser:
+        p.js("() => void app.run('write_down')")
+    chooser.value.set_files(files=[{"name": "Two.wav", "mimeType": "audio/wav", "buffer": recording()}])
+    asks(p, "Write down “Two.wav”?")
+    p.locator("dialog[open] #stamps").check()
+    p.button("Write it down")
+    p.wait("document.querySelector('#toasts').textContent.includes('“Two.wav” is written down')")
+    texts = p.texts()
+    check("times, and a passage that failed is marked", texts[0] == "[00:00:00] A." and texts[1].startswith("[Not written down: 00:00:0")
+          and texts[2].startswith("[00:00:0") and texts[2].endswith("C."), texts)
+    p.errors.clear()  # the failure was on purpose
+
+    # Cancelled, with another document shown meanwhile.
+    p.fake.ai.hold.add("transcribe")
+    drop(p, recording(), "Three.wav")
+    asks(p, "Write down")
+    p.button("Write it down")
+    wait_held(p)
+    id = p.doc()["id"]
+    p.js("app.docs.create({ title: 'Meanwhile' })")
+    p.fake.ai.answer(p.fake.ai.held.pop(0), "Into its own document.")
+    wait_held(p)
+    equal("the shown one is left alone", p.texts(), [""])
+    equal("the words go into theirs", p.js("(id) => app.editor.blocks(id)[0].runs[0].text", id), "Into its own document.")
+    p.click(".recording-job button:has-text('Cancel')")
+    p.fake.ai.answer(p.fake.ai.held.pop(0), "Too late.")
+    p.wait("document.querySelector('#toasts').textContent.includes('Stopped. What was written')")
+    equal("cancel keeps what was written and adds nothing", p.js("(id) => app.editor.blocks(id).length", id), 1)
+
+    drop(p, wav([0.0] * (3000 * 7300), 3000), "Long.wav")
+    asks(p, "Write down")
+    p.button("Write it down")
+    p.wait("document.querySelector('#toasts').textContent.includes('up to 2 hours')")
+    check("a very long one is refused with the limit", True)
+    pieces = p.js("""async () => { const { cut } = await import('/js/voice/recordings.js');
+        const s = new Float32Array(16000 * 60).map((_, i) => Math.sin(i) * 0.3);
+        return cut(s).map(([a, b]) => [a, b]); }""")
+    check("speech without a pause is cut at 25 s at most, and nothing is left out", pieces[0][0] == 0 and pieces[-1][1] == 16000 * 60
+          and all(a[1] == b[0] for a, b in zip(pieces, pieces[1:])) and max(b - a for a, b in pieces) <= 25 * 16000, pieces)
+
+    # A service on the internet: asked about once for the whole file.
+    p.context.request.patch(p.base + "/api/settings", headers=WRITE,
+                            data={"cloud": {"speech": {"kind": "openai", "url": "https://speech.example/v1"}}})
+    p.reload()
+    p.js("app.prefs.set('engine', 'cloud')")
+    sent = []
+
+    def cloud(route):
+        query = parse_qs(urlparse(route.request.url).query)
+        if query.get("once") != ["1"]:
+            return route.fulfill(**OFFLINE)
+        sent.append(query)
+        route.fulfill(json={"text": "Heard.", "raw": "Heard.", "action": None, "warning": None})
+
+    p.context.route("**/api/transcribe?*", cloud)
+    drop(p, recording(), "Cloud.wav")
+    asks(p, "Write down")
+    p.button("Write it down")
+    asks(p, "speech.example")
+    p.button("Just this once")
+    p.wait("document.querySelector('#toasts').textContent.includes('“Cloud.wav” is written down')")
+    equal("asked once, all passages sent", [len(sent), p.no_dialog()], [3, True])
+    p.errors.clear()  # the refusal was on purpose
+    p.close()
+
+
+# ------------------------------------------------------------------ names
+
+def test_names(open_page):
+    p = open_page()
+    new(p, title="Names")
+    hear(p, "We met Heidi at the old Harbour.")
+    p.js("app.editor.replaceText({ find: 'old', with: 'cold' })")
+    p.js("app.editor.replaceText({ find: 'Heidi', with: 'Haydee' })")
+    p.wait("document.querySelector('#toasts').textContent.includes('Remember „Haydee“ for this document?')")
+    equal("never without asking", p.doc()["settings"].get("names", ""), "")
+    press(p, "Remember")
+    equal("added to the document's names", p.doc()["settings"]["names"], "Haydee")
+    hear(p, "Then Heidi left.")
+    p.js("app.editor.replaceText({ find: 'Heidi', with: 'Haydee', all: true })")
+    p.wait_for_timeout(2500)
+    check("offered once", "Remember „" not in p.toasts(), p.toasts())
+    p.close()
+
+
+# ------------------------------------------------------------------ settings
+
+def test_voice_settings(open_page):
+    p = open_page()
+    new(p, "Start.")
+    p.js("app.show('settings/voice')")
+    p.wait("Boolean(document.querySelector('#phrase-say'))")
+    check("changes are shown first unless switched off", p.pg.is_checked("#review"))
+    p.pg.fill("#phrase-say", "my sign off")
+    p.pg.fill("#phrase-write", "Kind regards, Ayşe")
+    p.locator(".phrase button[type=submit]").click()
+    p.wait("app.settings.phrases.length === 1 && document.querySelectorAll('.phrases li').length === 1")
+    equal("kept by the server", p.context.request.get(p.base + "/api/settings").json()["phrases"], [{"say": "my sign off", "write": "Kind regards, Ayşe"}])
+    p.locator(".phrases button", has_text="Delete").click()
+    p.wait("app.settings.phrases.length === 0")
+    p.js("document.querySelector('dialog[open]').close()")
+    press(p, "Undo")
+    p.wait("app.settings.phrases.length === 1")
+    hear(p, "My sign off.")
+    equal("and used", p.texts(), ["Start. Kind regards, Ayşe"])
+    p.js("app.show('settings/shortcuts')")
+    p.wait("Boolean(document.querySelector('#wordkeys'))")
+    p.pg.check("#wordkeys")
+    equal("Word's keys", p.js("app.prefs.get('word_keys')"), "1")
+    p.js("app.prefs.set('word_keys', '0')")
     p.close()
 
 

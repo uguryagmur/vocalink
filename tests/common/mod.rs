@@ -118,6 +118,7 @@ impl Server {
                 .arg(dir.0.join("models"))
                 // On a Mac, "Save as Word" writes below the home folder.
                 .env("HOME", &dir.0)
+                .env("USERPROFILE", &dir.0)
                 .envs(variables.iter().copied())
                 .stdout(Stdio::piped())
                 .spawn()

@@ -1,23 +1,11 @@
 // The status line: how much is written, whether it is stored, language, network.
 
 import { $ } from "../core/dom.js";
-
-const WORDS_A_MINUTE = 230;
+import { createProgress, readingTime } from "./progress.js";
 
 export function createStatus(app) {
-  // Words each document had when it was first seen, to count this session's.
-  const start = new Map();
+  const progress = createProgress(app);
   let timer = null;
-
-  function written() {
-    const doc = app.docs.current;
-    if (!doc) return 0;
-    const words = app.editor.stats().words;
-    if (!start.has(doc.id)) start.set(doc.id, { at: words, now: words });
-    start.get(doc.id).now = words;
-    return words;
-  }
-  const session = () => [...start.values()].reduce((n, x) => n + Math.max(0, x.now - x.at), 0);
 
   function render() {
     clearTimeout(timer);
@@ -25,9 +13,9 @@ export function createStatus(app) {
     const doc = app.docs.current;
     for (const el of document.querySelectorAll("#status .of-doc")) el.hidden = !doc;
     if (doc) {
-      const words = written();
+      const words = progress.count();
       $("#count").textContent = `${words.toLocaleString()} word${words === 1 ? "" : "s"}`;
-      $("#minutes").textContent = `${Math.ceil(words / WORDS_A_MINUTE)} min read`;
+      $("#minutes").textContent = readingTime(words);
       $("#saved").textContent = app.docs.failed() ? "NOT SAVED" : doc.pending ? "Saving…" : !doc.unsaved ? "Saved" : doc.home.kind === "file" ? "Not saved to the file" : "Draft";
       $("#saved").classList.toggle("bad", app.docs.failed());
     }
@@ -37,7 +25,7 @@ export function createStatus(app) {
     $("#network").textContent = on ? "Network on" : "Network off";
     $("#network").classList.toggle("on", Boolean(on));
     const goal = +app.prefs.get("goal") || 0;
-    const done = session();
+    const done = progress.today();
     $("#goal-text").textContent = goal ? `${done.toLocaleString()} / ${goal.toLocaleString()} words${done >= goal ? " ✓" : ""}` : "Set a goal";
     $("#goal meter").hidden = !goal;
     $("#goal meter").value = goal ? Math.min(1, done / goal) : 0;
@@ -47,7 +35,7 @@ export function createStatus(app) {
   $("#goal").onclick = async () => {
     const answer = await app.ask({
       title: "Words to write today",
-      text: "Counted from when you opened VocalInk. Leave empty for no goal.",
+      text: "Words you type or dictate in a day. Leave empty for no goal.",
       input: app.prefs.get("goal") || "",
       buttons: [{ label: "Cancel", value: null }, { label: "Set", value: true, kind: "primary" }],
     });
@@ -59,7 +47,7 @@ export function createStatus(app) {
   $("#network").onclick = () => app.show("settings/network");
 
   app.on("changed", soon);
-  app.on("document", () => (written(), render()));
+  app.on("document", () => (progress.rebase(), render()));
   app.on("documents", soon);
   app.on("settings", render);
 }

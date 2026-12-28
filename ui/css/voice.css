@@ -1,0 +1,21 @@
+/* New wording to decide on, the progress of a recording (ui/js/voice), and the
+   user's own voice commands in the settings. */
+
+.review, .recording-job {
+  position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: 150px; width: min(640px, calc(100vw - 32px));
+  padding: 12px 16px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--field); box-shadow: var(--shadow);
+}
+.review-text { max-height: 35vh; overflow: auto; margin: 0 0 8px; white-space: pre-wrap; font: 16px/1.6 var(--serif); }
+.review-text del { color: var(--error); text-decoration: line-through; }
+.review-text ins { background: var(--highlight); text-decoration: underline; }
+.review-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--gap); }
+.recording-job { bottom: 16px; z-index: 19; display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap); }
+.recording-job span { flex: 1 1 100%; overflow-wrap: anywhere; }
+.recording-job progress { flex: 1; }
+
+.phrases { list-style: none; margin: 0; padding: 0; }
+.phrases li { display: flex; align-items: center; gap: var(--gap); padding: 2px 0; }
+.phrases span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.phrase textarea { width: 100%; resize: vertical; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
+
+@media print { .review, .recording-job { display: none; } }

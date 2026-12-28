@@ -11,3 +11,8 @@ export const fixed = [
   [/^(?:haz|convierte) (?:eso|esto) (?:en )?una lista (numerada|con viñetas)$/, (m, that) => call("list", { target: that, kind: m[1] === "numerada" ? "numbers" : "bullets" })],
   [/^pon (?:eso|esto) en (mayúsculas|minúsculas)$/, (m, that) => call("change_case", { target: that, to: m[1] === "mayúsculas" ? "capitals" : "small" })],
 ];
+
+// Answers to what the page offers; each is a passage of its own.
+export const answers = {
+  use: /^(úsalo)$/, keep: /^(deja el anterior|quédate con el anterior)$/, again: /^(inténtalo otra vez|inténtalo de nuevo)$/, yes: /^(sí hazlo)$/,
+};

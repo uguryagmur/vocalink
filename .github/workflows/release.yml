@@ -1,27 +1,89 @@
-# Builds the downloads of a release from a tag vX.Y.Z (docs/releasing.md). The
-# file names carry no version, so that the website can link to
-# releases/latest/download/NAME.
+# Releases (docs/releasing.md). A push to the branch `release` whose version in
+# Cargo.toml has no release yet builds and tests every system, and publishes the
+# files of those that pass, with their checksums in SHA256SUMS. Run again (by hand, or with "Re-run failed jobs"),
+# it adds what is still missing. The file names carry no version, so that the
+# website can link to releases/latest/download/NAME.
 name: Release
 
 on:
   push:
-    tags: ["v*.*.*"]
+    branches: [release]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: do everything but publish
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # Anything but a push to `release` or an explicit order only rehearses.
+  DRY_RUN: ${{ (github.ref_name != 'release' || inputs.dry_run == true) && '1' || '' }}
+
 jobs:
-  mac:
-    runs-on: macos-26
-    timeout-minutes: 45
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      commit: ${{ steps.plan.outputs.commit }}
+      mac: ${{ steps.plan.outputs.mac }}
+      windows: ${{ steps.plan.outputs.windows }}
+      linux: ${{ steps.plan.outputs.linux }}
     steps:
       # actions/checkout cannot read SHA-256 repositories like this one.
       - name: Get the code
         run: |
           git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
 
-      - name: The tag is the version
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: What is to be built
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          # A release that was begun is completed from its own commit. Not so in
+          # a rehearsal, which is about the code of this run.
+          commit=$GITHUB_SHA
+          have=
+          if [ -z "$DRY_RUN" ]; then
+            tagged=$(git ls-remote origin "refs/tags/v$version^{}" "refs/tags/v$version" | tail -n 1 | cut -f1)
+            commit=${tagged:-$GITHUB_SHA}
+            have=$(gh release view "v$version" --json assets,isDraft --jq 'select(.isDraft | not) | .assets[].name' 2>/dev/null || true)
+          fi
+          want() { grep -q "VocalInk-$1-" <<<"$have" && echo false || echo true; }
+          mac=$(want macos)
+          # Macs are few: a rehearsal from a work branch leaves them alone.
+          case "$GITHUB_REF_NAME" in wp/*) mac=false ;; esac
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "mac=$mac"
+            echo "windows=$(want windows)"
+            echo "linux=$(want linux)"
+          } | tee -a "$GITHUB_OUTPUT"
+          # Better to stop here than after an hour of building.
+          .github/release/notes.sh "$version" >/dev/null || [ -n "$DRY_RUN" ]
+
+  mac:
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Get the code
+        env:
+          REF: ${{ needs.plan.outputs.commit }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
+          git checkout -q FETCH_HEAD
 
       - name: Tests
         run: cargo test --release
@@ -45,7 +107,16 @@ jobs:
           path: VocalInk-macos-arm64.zip
           if-no-files-found: error
 
+  windows:
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    uses: ./.github/workflows/windows.yml
+    with:
+      ref: ${{ needs.plan.outputs.commit }}
+
   linux:
+    needs: plan
+    if: needs.plan.outputs.linux == 'true'
     # The oldest free image, so that the programs run on older systems too (they
     # need its glibc or newer). GitHub retires 22.04 in April 2027: then build in
     # an ubuntu:22.04 container instead.
@@ -53,16 +124,17 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Get the code
+        env:
+          REF: ${{ needs.plan.outputs.commit }}
         run: |
-          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
-
-      - name: The tag is the version
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          git init -q --object-format=sha256 .
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
+          git checkout -q FETCH_HEAD
 
       - name: Install the tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake espeak-ng strace
+          sudo apt-get install -y cmake espeak-ng strace libwebkit2gtk-4.1-dev libgtk-3-dev rpm file xvfb dbus-x11
 
       # Without a speech model the security test ends before it has watched
       # anything, and fails.
@@ -74,13 +146,16 @@ jobs:
 
       # The same engine settings as in the package, so it is compiled once.
       - name: Tests
+        env:
+          TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
         run: |
-          VOCALINK_MODELS="$RUNNER_TEMP/models" TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=OFF cargo test --release
+          VOCALINK_MODELS="$RUNNER_TEMP/models" cargo test --release
+          cargo test --release -p vocalink --features window --bin vocalink-window
 
       - name: Pack
         run: ./linux/package.sh
 
-      - name: The package installs, starts and leaves again
+      - name: The tar.gz installs, starts and leaves again
         run: |
           mkdir try home
           tar -C try -xzf dist/VocalInk-linux-x86_64.tar.gz
@@ -95,24 +170,43 @@ jobs:
           HOME="$PWD/home" home/.local/share/vocalink/uninstall.sh
           test ! -e home/.local/bin/vocalink
 
+      - name: The .deb installs and its window runs the editor
+        run: |
+          sudo apt-get install -y ./dist/VocalInk-linux-x86_64.deb
+          printf '# From the file manager\n\nHello.\n' > "$PWD/note.md"
+          mkdir deb-home
+          # A session of its own: the runner's D-Bus address is not one that works.
+          HOME="$PWD/deb-home" dbus-run-session -- xvfb-run -a vocalink > window.log 2>&1 &
+          for i in $(seq 90); do curl -sf localhost:8737/api/ping && break; sleep 1; done
+          echo
+          ./mac/check-page.sh 8737 deb-home/VocalInk "$PWD/note.md" || { cat window.log; exit 1; }
+          pgrep -f /usr/lib/vocalink/vocalink-window || { cat window.log; exit 1; }
+          pkill -x vocalink
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: dist/VocalInk-linux-x86_64.tar.gz
+          path: |
+            dist/VocalInk-linux-x86_64.tar.gz
+            dist/VocalInk-linux-x86_64.deb
+            dist/VocalInk-linux-x86_64.rpm
           if-no-files-found: error
 
-  release:
-    needs: [mac, linux]
+  # Linux and Windows are published without waiting for a Mac, which can take a
+  # day to get. Whichever passed goes in; the notes name the rest.
+  publish:
+    needs: [plan, windows, linux]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.windows.result == 'success' || needs.linux.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      # The clone is for the tag's message, which becomes the release notes.
       - name: Get the code
         run: |
-          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" code
-          git -C code fetch --depth 1 --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
 
       - uses: actions/download-artifact@v4
         with:
@@ -122,8 +216,34 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
-          (cd files && sha256sum VocalInk-* > SHA256SUMS && cat SHA256SUMS)
-          cd code
-          gh release create "$GITHUB_REF_NAME" ../files/* --verify-tag \
-            --title "VocalInk ${GITHUB_REF_NAME#v}" --notes-from-tag
+          rm -f files/screen.png
+          .github/release/publish.sh "$VERSION" "$COMMIT" files
+
+  publish-mac:
+    needs: [plan, mac, publish]
+    if: "!cancelled() && needs.mac.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Get the code
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        run: |
+          rm -f files/screen.png
+          .github/release/publish.sh "$VERSION" "$COMMIT" files

@@ -126,7 +126,53 @@ fn found() -> Found {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn found() -> Found {
+    use windows_sys::Win32::System::{
+        Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ},
+        SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
+    };
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        // SAFETY: a structure of numbers only.
+        ..unsafe { std::mem::zeroed() }
+    };
+    // SAFETY: `status` says its own size.
+    let told = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
+    let mut name = [0u16; 128];
+    let mut len = size_of_val(&name) as u32;
+    // SAFETY: the strings end in zero and `len` is the size of `name`.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            wide("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0").as_ptr(),
+            wide("ProcessorNameString").as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            name.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    let cpu = match code {
+        0 => String::from_utf16_lossy(&name[..(len as usize / 2).saturating_sub(1)]),
+        _ => String::new(),
+    };
+    let cores = threads::core_strengths().len();
+    Found {
+        memory: if told {
+            status.ullTotalPhys
+        } else {
+            UNKNOWN_MEMORY
+        },
+        cpu: cpu.trim().to_string(),
+        cores: if cores > 0 { cores } else { logical_cores() },
+        // Built without GPU support: everything runs on the processor.
+        gpu: String::new(),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn found() -> Found {
     let read = |path| std::fs::read_to_string(path).unwrap_or_default();
     let cpuinfo = read("/proc/cpuinfo");
@@ -146,7 +192,7 @@ fn found() -> Found {
 }
 
 /// Reading what Linux says.
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
 mod linux {
     /// The memory of the computer, or the container's share of it.
     pub fn memory(meminfo: &str, limits: &[String]) -> Option<u64> {
