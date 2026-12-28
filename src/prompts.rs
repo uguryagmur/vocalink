@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(system.matches("target = {unit: word|").count(), 1);
         assert!(system.contains("count?: number"), "{system}");
         assert!(
-            system.contains("format(target, mark: bold|italic|underline|plain): Make text bold")
+            system.contains("format(target, mark: bold|italic|underline|strikethrough|subscript|superscript|plain): Make text bold")
         );
     }
 

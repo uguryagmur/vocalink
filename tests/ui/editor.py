@@ -229,7 +229,7 @@ def test_toolbar(open_page):
     equal("italic and a heading", p.source(), "## say *it* loud")
     p.js("editor.setStyle('p'); editor.toggleMark('u'); editor.setFont('Arial'); editor.setSize(20); editor.setAlign('center')")
     equal("Markdown has no underline, fonts or alignment", p.source(), "say *it* loud")
-    equal("and says so", p.js("editor.active().can"), {"b": True, "i": True, "u": False, "style": True, "align": False, "font": False, "size": False})
+    equal("and says so", p.js("Object.entries(editor.active().can).filter(([, v]) => v).map(([k]) => k)"), ["b", "i", "s", "style", "list", "link", "indent"])
     p.cursor(0, 13)
     p.js("editor.toggleMark('b')")
     p.type("X")
@@ -287,6 +287,218 @@ def test_clipboard(open_page):
     p.key("Control+a")
     p.key("Control+c")
     equal("copying Markdown gives the source", p.js("navigator.clipboard.readText()"), "**a**\n\nb")
+    p.close()
+
+
+# ------------------------------------------------------------------ Word's formatting
+
+def paragraph(text, **more):
+    return {"style": "p", "runs": [{"text": text}] if text else [], **more}
+
+
+def item(text, kind="bullet", level=0):
+    return paragraph(text, list={"kind": kind, "level": level})
+
+
+def numbers(p):
+    return p.js("[...document.querySelectorAll('.vi-page > *')].map(e => e.dataset.num || '')")
+
+
+FORMATTED = [
+    block({"text": "gone", "s": True}, " H", {"text": "2", "v": "sub"}, "O x", {"text": "2", "v": "sup"}, " ",
+          {"text": "a ", "link": "https://example.com/a"}, {"text": "link", "b": True, "link": "https://example.com/a"}),
+    item("one", "number"), item("deeper", "number", 1), item("dot", "bullet", 1), item("two", "number"), item("dot"),
+    item("again", "number"), paragraph("in", indent=2, line=1.5), {**item("head", "number"), "style": "h2"}, paragraph("x\fy", line=2),
+]
+
+
+def test_word_formats(open_page):
+    p = open_page()
+    p.open(FORMATTED)
+    equal("the new fields go in and out unchanged", p.blocks(), FORMATTED)
+    equal("numbers are counted, not written", numbers(p), ["", "1.", "a.", "", "2.", "", "1.", "", "1.", ""])
+    check("and shown by CSS", p.js("getComputedStyle(document.querySelector('[data-num]'), '::before').content.length") > 2)
+    equal("the page has no <a> to open", p.js("document.querySelectorAll('.vi-page a').length"), 0)
+    p.open([{**paragraph("x"), "list": {"kind": "roman", "level": 0}, "indent": 99, "line": 40,
+             "runs": [{"text": "x", "v": "up", "link": "javascript:alert(1)"}]}])
+    equal("unknown values are dropped", p.blocks(), [paragraph("x")])
+
+    p.open([item("first", "number")])
+    p.key("Enter")
+    p.type("second")
+    equal("Enter makes the next item", [p.texts(), numbers(p)], [["first", "second"], ["1.", "2."]])
+    p.key("Tab")
+    equal("Tab goes a level in", [p.blocks()[1]["list"]["level"], numbers(p)], [1, ["1.", "a."]])
+    p.key("Shift+Tab")
+    p.key("Enter")
+    p.key("Enter")
+    p.type("after")
+    equal("Enter in an empty item ends the list", p.blocks()[-1], paragraph("after"))
+    p.cursor(1, 0)
+    p.key("Backspace")
+    equal("Backspace at the start takes it out", [p.blocks()[1], numbers(p)[:2]], [paragraph("second"), ["1.", ""]])
+    p.cursor(0, 2)
+    p.key("Escape")
+    p.key("Tab")
+    equal("Esc then Tab leaves a list", [p.blocks()[0]["list"]["level"], p.js("document.activeElement.classList.contains('vi-page')")], [0, False])
+    p.open([paragraph("plain")])
+    p.key("Tab")
+    equal("Tab elsewhere leaves the page", [p.blocks(), p.js("document.activeElement.classList.contains('vi-page')")], [[paragraph("plain")], False])
+
+    for typed, kind in (("- ", "bullet"), ("* ", "bullet"), ("1. ", "number")):
+        p.open()
+        p.type(typed + "milk")
+        equal(f"{typed!r} makes a list", p.blocks(), [item("milk", kind)])
+        p.key("Control+z")
+        p.key("Control+z")
+        equal(f"{typed!r}: Undo gives the characters back", p.texts(), [typed])
+    p.open([block("Title", style="h1")])
+    p.cursor(0, 0)
+    p.type("- ")
+    equal("not in a heading", p.texts(), ["- Title"])
+
+    p.open([paragraph("Water is H2O and more")])
+    p.cursor(0, 3)
+    p.js("editor.toggleMark('s')")
+    equal("the word at the cursor", p.blocks()[0]["runs"][0], {"text": "Water", "s": True})
+    p.js("editor.toggleMark('s'); editor.toggleMark('sub')")
+    p.js("editor.toggleMark('sup')")
+    equal("never both below and above", p.blocks()[0]["runs"][0], {"text": "Water", "v": "sup"})
+    p.js("editor.clearFormat()")
+    equal("clear formatting", p.blocks(), [paragraph("Water is H2O and more")])
+    p.cursor(0, 0, (0, 5))
+    p.js("editor.toggleMark('b')")
+    p.cursor(0, 0, (0, 8))
+    p.js("editor.toggleMark('b')")
+    equal("a partly bold passage becomes bold", p.blocks()[0]["runs"][0], {"text": "Water is", "b": True})
+    p.js("editor.growFont(1)")
+    equal("the next size", p.blocks()[0]["runs"][0]["size"], 14)
+    p.js("editor.growFont(1, true)")
+    equal("one point", p.blocks()[0]["runs"][0]["size"], 15)
+    p.js("editor.copyFormat()")
+    p.cursor(0, 13, (0, 16))
+    p.js("editor.pasteFormat()")
+    equal("copied formatting", p.blocks()[0]["runs"][-2], {"text": "and", "b": True, "size": 15})
+    p.open([block({"text": "HEAD", "b": True}, style="h1", align="center"), paragraph("tail")])
+    p.cursor(0, 0, (0, 4))
+    p.js("editor.copyFormat()")
+    p.cursor(1, 0, (1, 4))
+    p.js("editor.pasteFormat()")
+    equal("a whole paragraph takes its looks too", p.blocks()[1], block({"text": "tail", "b": True}, style="h1", align="center"))
+
+    p.open([paragraph("one"), paragraph("two")])
+    p.cursor(0, 0, (1, 3))
+    p.js("editor.toggleList('bullet')")
+    equal("a list of two", p.blocks(), [item("one"), item("two")])
+    p.js("editor.indent(1); editor.toggleList('number')")
+    equal("numbered keeps the level", p.blocks(), [item("one", "number", 1), item("two", "number", 1)])
+    p.js("editor.toggleList('number'); editor.indent(1); editor.indent(1); editor.indent(-1); editor.setLine(1.5)")
+    equal("indent and spacing", p.blocks()[0], paragraph("one", indent=1, line=1.5))
+    p.js("editor.setLine(0)")
+    check("normal spacing is no field", "line" not in p.blocks()[0])
+
+    p.open([paragraph("see here now")])
+    p.cursor(0, 4, (0, 8))
+    p.js("editor.setLink('https://example.com/x')")
+    p.cursor(0, 6)
+    equal("a link", [p.js("editor.link()"), p.blocks()[0]["runs"][1]], ["https://example.com/x", {"text": "here", "link": "https://example.com/x"}])
+    equal("an unsafe address is refused", p.js("editor.setLink('javascript:alert(1)')"), False)
+    p.js("editor.setLink(null)")
+    equal("removed at the cursor", p.blocks(), [paragraph("see here now")])
+    p.cursor(0, 12)
+    p.js("editor.setLink('mailto:a@b.de')")
+    p.type("!")
+    equal("an inserted link; typing after it is none", p.blocks()[0]["runs"][1:], [{"text": "a@b.de", "link": "mailto:a@b.de"}, {"text": "!"}])
+
+    p.open([paragraph("ab")])
+    p.cursor(0, 1)
+    p.js("editor.insertBreak('page')")
+    equal("a page break is shown as one", [p.texts(), p.locator(".pagebreak").count()], [["a\fb"], 1])
+    p.open([paragraph("ıi İstanbul")], lang="tr")
+    p.cursor(0, 0, (0, 11))
+    p.js("editor.changeCase('upper')")
+    equal("Turkish capitals", p.texts(), ["Iİ İSTANBUL"])
+    p.js("editor.changeCase()")
+    equal("the next case is small", p.texts(), ["ıi istanbul"])
+    p.js("editor.changeCase()")
+    equal("then title", p.texts(), ["Ii İstanbul"])
+    p.open([block("go ", {"text": "home", "b": True})])
+    p.js("editor.changeCase('upper')")
+    equal("the word at the cursor, marks kept", p.blocks()[0]["runs"], [{"text": "go "}, {"text": "HOME", "b": True}])
+    p.close()
+
+
+def test_word_paste(open_page):
+    p = open_page()
+    paste = """(html) => { const data = new DataTransfer(); data.setData('text/html', html); data.setData('text/plain', 'x');
+        document.querySelector('.vi-page').dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true})) }"""
+    bullet = "<![if !supportLists]><span style='mso-list:Ignore'>{}<span style='font:7.0pt Times'>&nbsp;&nbsp;</span></span><![endif]>"
+    word = ("<html><body>"
+            f"<p class=MsoListParagraph style='text-indent:-.25in;mso-list:l0 level1 lfo1'>{bullet.format('·')}dot</p>"
+            f"<p class=MsoListParagraph style='mso-list:l1 level2 lfo2'>{bullet.format('a)')}letter</p>"
+            "<p class=MsoNormal style='margin-left:1.0in;line-height:200%'><s>old</s> <sub>low</sub><sup>high</sup> <a href='https://example.com/'>site</a> <a href='file:///x'>file</a></p>"
+            "</body></html>")
+    p.open()
+    p.js(paste, word)
+    equal("Word's lists", p.blocks()[:2], [item("dot"), item("letter", "number", 1)])
+    last = p.blocks()[2]
+    equal("Word: indent and spacing", [last.get("indent"), last.get("line")], [2, 2])
+    equal("Word: marks and links", last["runs"], [{"text": "old", "s": True}, {"text": " "}, {"text": "low", "v": "sub"}, {"text": "high", "v": "sup"},
+                                                  {"text": " "}, {"text": "site", "link": "https://example.com/"}, {"text": " file"}])
+    p.open()
+    p.js(paste, "<ul><li>a<ol><li>b</li></ol></li><li><p>c</p></li></ul><p style='line-height:1.38'><span style='text-decoration: underline line-through'>d</span></p>")
+    equal("a web page's lists", p.blocks(), [item("a"), item("b", "number", 1), item("c"), block({"text": "d", "u": True, "s": True})])
+    p.open(FORMATTED)
+    p.key("Control+a")
+    p.key("Control+c")
+    p.open()
+    p.key("Control+v")
+    equal("own copy keeps all of it", p.blocks(), FORMATTED)
+    p.close()
+
+
+def test_word_markdown(open_page):
+    p = open_page()
+
+    def does(mode, source, expr, want, line=0, at=2, to=None):
+        p.open(source, mode)
+        p.cursor(line, at, to)
+        p.js(f"editor.{expr}")
+        equal(f"{mode} {source!r} {expr}", p.source(), want)
+
+    for name, wrap in (("b", "**"), ("i", "*"), ("s", "~~")):
+        does("markdown", "one two", f"toggleMark('{name}')", f"{wrap}one{wrap} two")
+        does("markdown", f"{wrap}one{wrap} two", f"toggleMark('{name}')", "one two", at=len(wrap) + 1)
+        does("markdown", "ab ", f"toggleMark('{name}'); editor.toggleMark('{name}')", "ab ", at=3)
+    does("markdown", "a **b** c", "toggleMark('b')", "**a b c**", at=0, to=(0, 9))
+    for name in ("u", "sub", "sup"):
+        does("markdown", "one", f"toggleMark('{name}')", "one")
+        does("text", "one", f"toggleMark('{name}')", "one")
+    does("text", "one", "toggleMark('b')", "one")
+    does("markdown", "a\n\nb", "toggleList('bullet')", "- a\n\n- b", at=0, to=(2, 1))
+    does("markdown", "- a\n- b", "toggleList('number')", "1. a\n2. b", at=0, to=(1, 3))
+    does("markdown", "1. a\n2. b", "toggleList('number')", "a\nb", at=0, to=(1, 4))
+    does("markdown", "1. a\nb", "toggleList('number')", "1. a\n2. b", line=1, at=0)
+    does("markdown", "- a", "indent(1)", "  - a")
+    does("markdown", "  - a", "indent(-1)", "- a", at=4)
+    does("markdown", "a", "indent(1)", "a")
+    does("text", "a", "toggleList('bullet')", "- a", at=1)
+    does("text", "a", "toggleList('number')", "a")
+    does("markdown", "see here", "setLink('https://x.de/a_(b)')", "see [here](https://x.de/a_%28b%29)", at=4, to=(0, 8))
+    does("markdown", "see [here](https://x.de) now", "setLink('https://y.de')", "see [here](https://y.de) now", at=7)
+    does("markdown", "see [here](https://x.de) now", "setLink(null)", "see here now", at=7)
+    does("markdown", "a ", "setLink('https://x.de')", "a [https://x.de](https://x.de)", at=2)
+    does("text", "see", "setLink('https://x.de')", "see")
+    for mode in ("markdown", "text"):
+        does(mode, "one two", "changeCase('upper')", "ONE two")
+    does("markdown", "**see** [the site](https://x.de/Ab)", "changeCase('upper')", "**SEE** [THE SITE](https://x.de/Ab)", at=0, to=(0, 35))
+    does("markdown", "a", "setStyle('h2')", "## a")
+    p.open("[here](https://x.de)", "markdown")
+    p.cursor(0, 3)
+    equal("the link at the cursor", [p.js("editor.link()"), p.js("editor.active().link")], ["https://x.de", "https://x.de"])
+    p.open("- a", "markdown")
+    p.key("Tab")
+    equal("Tab in a list line", p.source(), "  - a")
     p.close()
 
 
@@ -447,7 +659,7 @@ def test_text_mode(open_page):
     p.key("Control+b")
     p.type("z")
     equal("lines and no formatting", p.blocks()[-2:], [block(), block("yz")])
-    equal("can", p.js("Object.values(editor.active().can).some(Boolean)"), False)
+    equal("only lists", p.js("Object.entries(editor.active().can).filter(([, v]) => v).map(([k]) => k)"), ["list", "indent"])
     p.js("document.querySelector('#mount').className = 'vi-mono'")
     check("monospace by a class", "mono" in p.js("getComputedStyle(document.querySelector('.vi-page')).fontFamily"))
     p.close()

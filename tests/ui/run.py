@@ -764,7 +764,8 @@ def test_toolbar_and_modes(open_page):
 
     p.new_doc("word", mode="markdown")
     equal("Markdown offers style, bold, italic", p.js("""[...document.querySelectorAll('#formatbar button, #formatbar select')]
-        .filter(e => e.offsetParent).map(e => e.id || e.dataset.mark || e.dataset.align)"""), ["style", "b", "i"])
+        .filter(e => e.offsetParent).filter(e => !e.closest('.menu')).map(e => e.id || e.dataset.mark || e.dataset.list || e.dataset.action || e.dataset.align)"""),
+          ["style", "b", "i", "s", "bullet", "number", "indent_less", "indent_more", "link", "more"])
     p.key("Control+Alt+2")
     equal("a Markdown heading", p.texts(), ["## word"])
     p.new_doc("plain", mode="text")
@@ -841,9 +842,9 @@ def test_shortcuts(open_page):
     p = open_page()
     p.new_doc("One. Two.")
     p.key("Control+Slash")
-    rows = dict(p.js("[...document.querySelectorAll('dialog.sheet tr')].map(r => [r.cells[0].textContent, [...r.querySelectorAll('kbd')].map(k => k.textContent).join(' ')])"))
+    rows = dict(p.js("[...document.querySelectorAll('dialog.sheet tr')].map(r => [r.cells[0].firstChild.textContent, [...r.querySelectorAll('kbd')].map(k => k.textContent).join(' ')])"))
     for name, keys in (("Start or stop dictating", "Ctrl+Space Ctrl+D"), ("Read aloud: chapter", "Ctrl+3"), ("Read aloud from here", "Ctrl+4"), ("Heading 2", "Ctrl+Alt+2"), ("Title", "Ctrl+Alt+T"),
-                       ("Centre", "Ctrl+Shift+E"), ("Save", "Ctrl+S"), ("Save as…", "Ctrl+Shift+S"), ("Open a file…", "Ctrl+O"), ("Print", "Ctrl+P"),
+                       ("Centre", "Ctrl+E Ctrl+Shift+E"), ("Save", "Ctrl+S"), ("Save as…", "Ctrl+Shift+S F12"), ("Open a file…", "Ctrl+O Ctrl+F12"), ("Print", "Ctrl+P Ctrl+F2"),
                        ("Settings", "Ctrl+,"), ("Change theme", "Ctrl+Shift+D"), ("Stop reading", "Esc Ctrl+."), ("All actions", "Ctrl+K")):
         equal(f"shortcut list: {name}", rows.get(name), keys)
     for keys in ("Control+Comma", "Control+d", "Control+2", "Control+k"):
@@ -890,6 +891,245 @@ def test_shortcuts(open_page):
     p.close()
 
 
+def test_no_key_means_two_things(open_page):
+    for mac in (False, True):
+        p = open_page(mac=mac)
+        p.new_doc("x")
+        for word in ("0", "1"):
+            p.js("(w) => app.prefs.set('word_keys', w)", word)
+            rows = p.js("""async () => { const { keyLabel } = await import('/js/shell/keys.js');
+                return app.keys.shortcuts().map(s => [s.title, s.keys.filter(k => navigator.platform.startsWith('Mac') || !k.split('+').includes('ctrl')).map(keyLabel)]) }""")
+            taken = {}
+            for title, keys in rows:
+                for key in keys:
+                    taken.setdefault(key, []).append(title)
+            name = f"{'Mac' if mac else 'others'}, Word's keys {word}"
+            equal(f"{name}: no key twice", {k: t for k, t in taken.items() if len(t) > 1}, {})
+            dictate = dict(rows)["Start or stop dictating"]
+            check(f"{name}: dictation keeps an easy key", ("⌘D" if mac else "Ctrl+D") in dictate, dictate)
+        p.close()
+
+
+# Keys as a US keyboard sends them: what each does, checked on the document.
+def test_word_keys_in_every_kind(open_page):
+    p = open_page()
+
+    def press(keys, mode="rich", text="one two", at=3):
+        p.new_doc(text, mode=mode)
+        # Inside the first word.
+        p.js("(from) => app.editor.select({ from })", at)
+        for key in keys.split():
+            p.key(key)
+        return p.blocks()[0], p.texts()
+
+    run = lambda block: block["runs"][0]
+    for key, want in (("Control+b", {"text": "one", "b": True}), ("Control+i", {"text": "one", "i": True}),
+                      ("Control+u", {"text": "one", "u": True}), ("Control+Shift+X", {"text": "one", "s": True}),
+                      ("Control+Equal", {"text": "one", "v": "sub"}), ("Control+Shift+Equal", {"text": "one", "v": "sup"}),
+                      ("Control+BracketRight", {"text": "one", "size": 13}), ("Control+Shift+A", {"text": "ONE two"}),
+                      ("Shift+F3", {"text": "One two"}), ("Control+b F4", {"text": "one two"})):
+        equal(f"rich {key}", run(press(key)[0]), want)
+    equal("Ctrl+[", run(press("Control+BracketLeft")[0]), {"text": "one", "size": 11})
+    for key, field, want in (("Control+e", "align", "center"), ("Control+r", "align", "right"), ("Control+j", "align", "justify"),
+                             ("Control+j Control+l", "align", None), ("Control+m", "indent", 1), ("Control+m Control+Shift+M", "indent", None),
+                             ("Control+Shift+Digit8", "list", {"kind": "bullet", "level": 0}), ("Control+Shift+Digit7", "list", {"kind": "number", "level": 0})):
+        equal(f"rich {key}", press(key)[0].get(field), want)
+    equal("Ctrl+Shift+N", press("Control+Alt+1 Control+Shift+N")[0]["style"], "p")
+    equal("page break", press("Control+Enter")[1], ["on\fe two"])
+    equal("non-breaking hyphen", press("Control+Shift+Minus")[1], ["on‑e two"])
+    check("today's date", str(time.localtime().tm_year) in press("Alt+Shift+D")[1][0], p.texts())
+    press("Control+Shift+C")
+    check("copy formatting says so", "copied" in p.toasts(), p.toasts())
+    press("Control+b Control+Shift+C ArrowRight ArrowRight ArrowRight Control+Shift+V")
+    equal("paste formatting", p.blocks()[0]["runs"], [{"text": "one", "b": True}, {"text": " "}, {"text": "two", "b": True}])
+
+    for key, want in (("Control+b", "**one** two"), ("Control+i", "*one* two"), ("Control+Shift+X", "~~one~~ two"),
+                      ("Control+Shift+Digit8", "- one two"), ("Control+Shift+Digit7", "1. one two"), ("Control+Alt+2", "## one two"),
+                      ("Shift+F3", "One two"), ("Control+Shift+A", "ONE two")):
+        equal(f"markdown {key}", press(key, "markdown")[1], [want])
+    for key, want in (("Control+Shift+Digit8", "- one two"), ("Shift+F3", "One two"), ("Control+Shift+Minus", "on‑e two")):
+        equal(f"text {key}", press(key, "text")[1], [want])
+    for mode, keys in (("markdown", ("Control+u", "Control+Equal", "Control+e", "Control+m", "Control+Enter", "Control+BracketRight")),
+                       ("text", ("Control+b", "Control+i", "Control+u", "Control+k", "Control+Shift+K", "Control+Shift+Digit7", "Control+Alt+1", "Control+Shift+C"))):
+        for key in keys:
+            text = press(key, mode)[1]
+            if key != "Control+k":
+                equal(f"{mode} {key} changes nothing", text, ["one two"])
+                check(f"{mode} {key} says what to do", "to use it." in p.toasts(), p.toasts())
+            p.js("document.querySelector('#toasts').replaceChildren(); document.querySelector('dialog[open]')?.close()")
+    press("Control+u Control+u", "markdown")
+    equal("the hint comes once", p.toasts().count("cannot hold underline"), 1)
+
+    p.new_doc("first")
+    p.key("Enter")
+    p.type("second")
+    p.key("Alt+Shift+ArrowUp")
+    equal("the paragraph moves up", p.texts(), ["second", "first"])
+    p.key("Alt+Shift+ArrowDown")
+    equal("and down", p.texts(), ["first", "second"])
+    p.key("Control+Home")
+    p.key("Control+Delete")
+    equal("delete the word after", p.texts()[0], "")
+    p.key("Control+End")
+    p.key("Control+Backspace")
+    equal("delete the word before", p.texts()[1], "")
+    p.key("Control+z")
+    equal("undo", p.texts()[1], "second")
+    p.key("Control+y")
+    equal("redo", p.texts()[1], "")
+    p.key("Control+Shift+G")
+    check("word count", "word" in p.toasts(), p.toasts())
+
+    p.new_doc("alpha beta alpha")
+    p.key("Control+Home")
+    p.key("Control+h")
+    equal("Ctrl+H opens find and replace", [p.is_visible("#findbar"), p.js("document.activeElement.id")], [True, "find-text"])
+    p.fill("#find-text", "alpha")
+    p.key("Control+b")
+    equal("a field keeps its editing keys", p.blocks()[0]["runs"], [{"text": "alpha beta alpha"}])
+    p.key("F3")
+    equal("F3 goes on", p.inner_text("#find-count"), "2 of 2")
+    p.key("Escape")
+    p.key("Control+Home")
+    p.key("F3")
+    equal("and without the bar", p.js("app.editor.textAround(99).selection"), "alpha")
+    p.key("Control+g")
+    p.type("1")
+    p.key("Enter", 200)
+    equal("Ctrl+G goes to a paragraph", p.js("app.editor.textAround(99).before"), "")
+
+    p.new_doc("see here")
+    p.key("Control+Shift+K")
+    check("the link question", "web address" in p.dialog(), p.dialog())
+    p.type("example.com/page")
+    p.key("Enter", 200)
+    equal("an address gets https", p.blocks()[0]["runs"][-1], {"text": "https://example.com/page", "link": "https://example.com/page"})
+    p.js("window.opened = []; window.open = (url) => opened.push(url); 1")
+    p.click("#mount .link")
+    p.wait("!document.querySelector('.linkbox').hidden")
+    p.click(".linkbox >> text=Open")
+    check("opening asks and names the host", "example.com" in p.dialog() and "IP address" in p.dialog(), p.dialog())
+    equal("nothing is opened before", p.js("opened"), [])
+    p.button("Not now")
+    equal("nor after no", p.js("opened"), [])
+    p.click("#mount .link")
+    p.click(".linkbox >> text=Open")
+    p.button("Just this once")
+    equal("opened after yes", [p.js("opened"), p.js("app.settings.network")], [["https://example.com/page"], False])
+    p.click("#mount .link")
+    p.click(".linkbox >> text=Remove")
+    p.wait("!app.editor.blocks()[0].runs.some(r => r.link)")
+    check("removed, and the box gone", not p.is_visible(".linkbox"))
+
+    p.new_doc("word")
+    p.key("ArrowLeft")
+    p.js("app.prefs.set('word_keys', '1'); app.emit('settings')")
+    for key, check_ in (("Control+2", lambda b: b.get("line") == 2), ("Control+5", lambda b: b.get("line") == 1.5),
+                        ("Control+1", lambda b: b.get("line") == 1), ("Control+Shift+L", lambda b: b.get("list", {}).get("kind") == "bullet"),
+                        ("Control+Shift+Period", lambda b: b["runs"][0].get("size") == 14), ("Control+Space", lambda b: "size" not in b["runs"][0]),
+                        ("Control+Shift+Space", lambda b: "\u00a0" in b["runs"][0]["text"])):
+        p.key(key)
+        check(f"Word's {key}", check_(p.blocks()[0]), p.blocks())
+    equal("nothing was read aloud or dictated", [p.js("reader.calls"), p.js("voice.started")], [[], 0])
+    p.key("Control+d")
+    check("Ctrl+D still dictates", p.js("voice.on"))
+    p.key("Control+d")
+    p.key("Alt+Shift+Digit3")
+    equal("reading moved", p.js("reader.calls.at(-1)"), "start chapter")
+    p.key("Control+k")
+    check("Ctrl+K is the link", "web address" in p.dialog(), p.dialog())
+    p.key("Escape")
+    p.key("Control+Shift+K")
+    check("and all actions moved", p.is_visible("dialog.palette"))
+    p.key("Escape")
+    equal("tooltips follow", p.get_attribute("#formatbar [data-action=link]", "title"), "Link… (Ctrl+K)")
+
+    p.key("Control+Slash")
+    check("the list has headings", "Paragraphs" in p.locator("dialog.sheet th").all_inner_texts()[2] or
+          "PARAGRAPHS" in p.locator("dialog.sheet th").all_inner_texts(), p.locator("dialog.sheet th").all_inner_texts())
+    p.fill(".shortcut-search", "strike")
+    equal("and is searched", p.locator("dialog.sheet td:first-child").all_inner_texts(), ["Strikethrough"])
+    p.uncheck("dialog.sheet input[type=checkbox]")
+    p.fill(".shortcut-search", "All actions")
+    equal("the switch is there", p.locator("dialog.sheet kbd").all_inner_texts(), ["Ctrl+K"])
+    p.key("Escape")
+    p.close()
+
+
+def test_format_bar(open_page):
+    p = open_page()
+    p.new_doc("A line")
+    p.click("#formatbar [data-list=number]")
+    pressed = lambda sel: f"document.querySelector('#formatbar {sel}').getAttribute('aria-pressed') === 'true'"
+    p.wait(pressed("[data-list=number]"))
+    equal("a numbered list by button", p.blocks()[0]["list"]["kind"], "number")
+    p.click("#more")
+    p.wait("document.activeElement.textContent.startsWith('Subscript')")
+    p.key("ArrowDown")
+    p.key("Enter", 200)
+    check("by keyboard", p.blocks()[0]["runs"][0].get("v") is None and p.js("document.activeElement.classList.contains('vi-page')"), p.blocks())
+    p.click("#more")
+    p.click("#more-menu >> text=Line spacing: Double")
+    equal("line spacing from the menu", p.blocks()[0].get("line"), 2)
+    p.click("#more")
+    equal("and checked there", p.get_attribute("#more-menu button:has-text('Line spacing: Double')", "aria-checked"), "true")
+    p.shot("format-menu")
+    check("alignment is in the bar", p.is_visible("#formatbar [data-align=center]") and not p.is_visible("#more-menu >> text=Centre"))
+    p.key("Escape")
+    p.set_viewport_size({"width": 720, "height": 760})
+    check("narrow: not in the bar", not p.is_visible("#formatbar [data-align=center]"))
+    p.click("#more")
+    p.click("#more-menu >> text=Centre")
+    equal("narrow: from the menu", p.blocks()[0].get("align"), "center")
+    p.close()
+
+
+def test_format_screens(open_page):
+    for theme, scheme in (("light", "light"), ("dark", "dark"), ("sepia", "light")):
+        p = open_page(color_scheme=scheme)
+        if theme == "sepia":
+            p.js("app.view.set('theme', 'sepia')")
+        p.new_doc(title="Formats")
+        p.js("""() => app.editor.edit((tr) => tr.insertText('Shopping'))""")
+        p.key("Control+Alt+1")
+        p.key("Enter")
+        p.type("Water is H2O, ")
+        p.key("Control+Shift+X")
+        p.type("not beer")
+        p.key("Control+Shift+X")
+        p.type(" and see ")
+        p.js("app.editor.setLink('https://example.com/recipes')")
+        p.key("Enter")
+        p.type("1. milk")
+        p.key("Enter")
+        p.type("bread")
+        p.key("Enter")
+        p.key("Tab")
+        p.type("rye")
+        p.key("Enter")
+        p.key("Enter")
+        p.type("- apples")
+        p.key("Enter")
+        p.key("Enter")
+        p.type("Indented and double spaced, a longer paragraph that wraps over more than one line to show the spacing between lines.")
+        p.js("app.editor.indent(1); app.editor.setLine(2)")
+        p.key("Control+Enter")
+        p.type("Next page.")
+        p.saved()
+        p.shot(f"{theme}-formats")
+        p.click("#mount .link")
+        p.shot(f"{theme}-linkbox")
+        p.click("#more")
+        p.shot(f"{theme}-more")
+        p.key("Escape")
+        p.key("Control+Slash")
+        p.shot(f"{theme}-shortcuts")
+        p.key("Escape")
+        p.set_viewport_size({"width": 720, "height": 760})
+        p.shot(f"{theme}-formats-narrow")
+        p.close()
+
+
 def test_shortcuts_on_a_mac(open_page):
     p = open_page(mac=True)
     p.new_doc("A line")
@@ -908,8 +1148,20 @@ def test_shortcuts_on_a_mac(open_page):
     for key, code, want in ((";", "Backslash", "0.9"), (":", "Slash", "1"), ("<", "Comma", "0.9"), (">", "Period", "1")):
         p.press_event(key=key, code=code, metaKey=True, shiftKey=True)
         equal(f"⌘⇧ with {key}", p.js("app.prefs.get('rate')"), want)
+    p.new_doc("one two")
+    p.js("app.editor.select({ from: 3 })")
+    p.key("Meta+b")
+    equal("⌘B", p.blocks()[0]["runs"][0], {"text": "one", "b": True})
+    p.key("Control+Shift+M")
+    equal("⌃⇧M indents", p.blocks()[0].get("indent"), 1)
+    p.key("Meta+Shift+M")
+    equal("⌘⇧M outdents", p.blocks()[0].get("indent"), None)
+    p.key("Control+h")
+    check("⌃H replaces", p.is_visible("#findbar") and p.texts() == ["one two"], p.texts())
+    p.key("Escape")
+    tabs = len(p.js("app.docs.tabs"))
     p.js("window.vocalink.run('new')")
-    p.wait("app.docs.tabs.length === 2")
+    p.wait(f"app.docs.tabs.length === {tabs + 1}")
     check("the Mac menu reaches the actions", True)
     p.close()
 

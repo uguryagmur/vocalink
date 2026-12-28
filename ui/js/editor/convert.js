@@ -2,11 +2,13 @@
 // goes out through the clipboard.
 
 import { DOMSerializer, Fragment, Slice } from "../../vendor/prosemirror.js";
-import { schema } from "./schema.js";
+import { blockAttrs, isLink, schema } from "./schema.js";
 
 function marksOf(run) {
   const marks = [];
-  for (const name of ["b", "i", "u"]) if (run[name]) marks.push(schema.marks[name].create());
+  if (isLink(run.link)) marks.push(schema.marks.link.create({ href: run.link }));
+  for (const name of ["b", "i", "u", "s"]) if (run[name]) marks.push(schema.marks[name].create());
+  if (run.v === "sub" || run.v === "sup") marks.push(schema.marks[run.v].create());
   if (run.size != null) marks.push(schema.marks.size.create({ pt: run.size }));
   if (run.font != null) marks.push(schema.marks.font.create({ name: run.font }));
   return marks;
@@ -29,8 +31,7 @@ export function toDoc(blocks, mode) {
       const text = block.runs.map((r) => r.text).join("");
       return paragraph(text ? schema.text(text) : null);
     }
-    return paragraph(block.runs.flatMap((run) => inline(run.text, marksOf(run))),
-      { style: block.style, align: block.align ?? null });
+    return paragraph(block.runs.flatMap((run) => inline(run.text, marksOf(run))), blockAttrs(block));
   });
   return schema.nodes.doc.create(null, list);
 }
@@ -42,7 +43,11 @@ function toBlock(node) {
   let block = made.get(node);
   if (block) return block;
   block = { style: node.attrs.style, runs: [] };
-  if (node.attrs.align) block.align = node.attrs.align;
+  const { align, list, level, indent, line } = node.attrs;
+  if (align) block.align = align;
+  if (list) block.list = { kind: list, level };
+  if (indent) block.indent = indent;
+  if (line) block.line = line;
   let marks = null;
   node.forEach((child) => {
     const text = child.isText ? child.text : child.type.spec.leafText(child);
@@ -53,6 +58,8 @@ function toBlock(node) {
       for (const mark of child.marks) {
         if (mark.type.name === "size") run.size = mark.attrs.pt;
         else if (mark.type.name === "font") run.font = mark.attrs.name;
+        else if (mark.type.name === "link") run.link = mark.attrs.href;
+        else if (mark.type.name === "sub" || mark.type.name === "sup") run.v = mark.type.name;
         else run[mark.type.name] = true;
       }
       block.runs.push(run);
@@ -81,7 +88,8 @@ export function toBlocks(doc) {
 // wrapped: our own copy keeps everything.
 export const clipboardSerializer = new DOMSerializer(
   { ...DOMSerializer.nodesFromSchema(schema), hard_break: () => ["span", { "data-break": "" }, ["br"]] },
-  DOMSerializer.marksFromSchema(schema),
+  // Other programs know a link only as <a>.
+  { ...DOMSerializer.marksFromSchema(schema), link: (mark) => ["a", { href: mark.attrs.href }, 0] },
 );
 
 export const clipboardText = (slice) =>
