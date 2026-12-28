@@ -161,6 +161,9 @@ app.engines                      // the last answer of GET /api/engines for app.
 app.lang                         // language of the current document, "en" without one
 app.on(event, fn); app.emit(event, detail);   // "document" (another is shown), "documents", "settings", "engines", "dictation", "reading", "changed"
 
+// "dictation": {state: "idle" | "listening" | "thinking", level: 0..1, heard}; level comes often while
+// listening, heard is the last passage. "reading": {on, paused}. Fields without news are left out.
+
 app.message(text, { kind, actions: [{ label, run }], sticky })   // toast; kind: "info" | "done" | "error"; returns { close() }
 app.ask({ title, text, buttons: [{ label, value, kind }], input })   // -> value (or {value, input}), null when dismissed
 app.allowNetwork(host, why)      // -> "once" | "always" | null; says that the service sees the IP address
@@ -195,6 +198,12 @@ print rename_document next_tab previous_tab toggle_dictation undo_dictated bold
 italic underline pause_reading read_next read_previous read_faster read_slower
 palette library sidebar versions settings models shortcuts setup theme
 focus_mode quit`.
+
+Choices kept in the browser that more than one module reads (`app.prefs`, all
+strings): `engine` local, apple or cloud; `model.<lang>` speech model, empty for
+the recommended one; `assistant` model id, `cloud` or `off`, empty for the
+recommended one; `commands` 1 or 0, spoken punctuation; `instructions` 1 or 0;
+`voice.<lang>` reading voice; `rate` 0.6 to 1.6. A change emits "settings".
 
 ### Actions
 

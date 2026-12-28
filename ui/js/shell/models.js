@@ -1,0 +1,49 @@
+// The AI models as the settings and the first run show them.
+
+import { h, size } from "../core/dom.js";
+
+const HOST = "huggingface.co";
+
+export const accuracy = (m) => (m.error_rate == null ? "" : `about ${Math.round(100 - m.error_rate)} of 100 words right`);
+export const memory = (m) => `needs ${size(m.memory)} of memory`;
+export const facts = (m) => [size(m.bytes) + " download", memory(m), accuracy(m), m.fit === "tight" && "a tight fit: close other programs",
+  m.fit === "too_big" && "too large for this computer", m.licence].filter(Boolean).join(" · ");
+
+export const progressBar = (m) => [
+  h("progress", { max: m.bytes, value: m.progress, "aria-label": "Download of " + m.name }),
+  h("span", { class: "percent" }, Math.floor((100 * m.progress) / m.bytes) + " %"),
+];
+
+// Starts a download, asking first when the network is off. False: not wanted.
+export async function download(app, models) {
+  const total = models.reduce((n, m) => n + m.bytes, 0);
+  const what = models.map((m) => `“${m.name}”`).join(" and ");
+  const choice = await app.allowNetwork(HOST, `Download ${what} (${size(total)}) once; afterwards it works offline.`);
+  if (!choice) return false;
+  for (const m of models) {
+    await app.api(`/api/models/${m.id}${choice === "once" ? "?once=1" : ""}`, { method: "POST" });
+  }
+  await app.refreshEngines();
+  return true;
+}
+
+export const cancel = async (app, m) => {
+  await app.api(`/api/models/${m.id}`, { method: "DELETE" });
+  await app.refreshEngines();
+};
+
+export async function remove(app, m) {
+  const yes = await app.ask({
+    title: `Delete “${m.name}”?`,
+    text: `This frees ${size(m.bytes)}. You can download it again later.`,
+    buttons: [{ label: "Cancel", value: false }, { label: "Delete", value: true, kind: "danger" }],
+  });
+  if (!yes) return;
+  if (app.voiceBusy()) return app.message("Stop dictating before deleting a model.", { kind: "error" });
+  await cancel(app, m);
+  // A deleted model must not stay chosen.
+  for (const key of ["assistant", ...app.languages.map((l) => "model." + l.code)]) {
+    if (app.prefs.get(key) === m.id) app.prefs.set(key, null);
+  }
+  app.emit("settings");
+}

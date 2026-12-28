@@ -1,0 +1,214 @@
+// Settings: language and models, voice, network, looks, the document, keys.
+
+import { dialog } from "../core/dialogs.js";
+import { h, size } from "../core/dom.js";
+import { THEMES } from "./view.js";
+import { FONTS, SIZES } from "./toolbar.js";
+import * as models from "./models.js";
+
+const SECTIONS = [["models", "Language & models"], ["voice", "Voice"], ["network", "Network & cloud"], ["look", "Look"], ["document", "Document"], ["shortcuts", "Shortcuts"]];
+const PAGES = [["a4", "A4"], ["letter", "US Letter"], ["a5", "A5"], ["b5", "B5"], ["6x9", "6 × 9 in"]];
+
+const row = (label, control, note) => h("label", { class: "row" }, h("span", {}, label), control, note && h("small", {}, note));
+const select = (id, options, value, change) => {
+  const el = h("select", { id }, options.map(([v, text, off]) => h("option", { value: v, disabled: off }, text)));
+  el.value = value;
+  el.onchange = () => change(el.value);
+  return el;
+};
+const check = (id, label, checked, change, note) => h("label", { class: "check" },
+  h("input", { id, type: "checkbox", checked, onchange: (e) => change(e.target.checked) }), h("span", {}, label, note && h("small", {}, note)));
+
+export function createSettings(app) {
+  let open = null;
+
+  const pref = (key, value) => {
+    app.prefs.set(key, value);
+    app.emit("settings");
+  };
+
+  // The one that is used when none was chosen.
+  const chosen = (key, list, recommended) => {
+    const wanted = app.prefs.get(key);
+    if (wanted === "cloud" || wanted === "off") return wanted;
+    const ready = list.filter((m) => m.downloaded);
+    return (ready.find((m) => m.id === wanted) || ready.find((m) => m.id === recommended) || ready[0])?.id || "";
+  };
+
+  function modelItem(m, key, used, recommended) {
+    const busy = app.voiceBusy();
+    return h("li", { class: "model", "data-id": m.id },
+      h("div", { class: "about" },
+        h("b", {}, m.name), m.id === recommended && h("span", { class: "badge" }, "Recommended"),
+        h("small", {}, models.facts(m)), m.note && h("small", {}, m.note), m.error && h("small", { class: "bad" }, m.error)),
+      h("div", { class: "actions" },
+        m.downloaded
+          ? [used === m.id ? h("span", { class: "badge used" }, "In use") : h("button", { onclick: () => pref(key, m.id) }, "Use"),
+            h("button", { class: "danger-text", disabled: busy, title: busy ? "Stop dictating first." : null, onclick: () => models.remove(app, m).catch(app.report) }, "Delete")]
+          : m.progress != null
+            ? [models.progressBar(m), h("button", { onclick: () => models.cancel(app, m).catch(app.report) }, "Cancel")]
+            : h("button", { onclick: () => models.download(app, [m]).catch(app.report) }, m.error ? "Retry" : "Download")));
+  }
+
+  const sections = {
+    models() {
+      const engines = app.engines;
+      const lang = app.lang;
+      const language = select("lang", app.languages.map((l) => [l.code, l.native === l.name ? l.name : `${l.native} (${l.name})`]), lang, async (code) => {
+        if (app.docs.current) app.docs.change({ lang: code });
+        await app.changeSettings({ language: code });
+        await app.refreshEngines();
+      });
+      const speech = chosen("model." + lang, engines.speech, engines.recommended.speech);
+      const engine = app.prefs.get("engine") || "local";
+      const assistant = chosen("assistant", engines.assistant, engines.recommended.assistant);
+      const assistants = engines.assistant;
+      return [
+        row("Language you speak", language, app.docs.current ? "For this document, and new ones." : null),
+        row("Speech recognition", select("engine", [["local", "A model on this computer"], ["apple", "Apple dictation" + (engines.apple.available ? "" : ` (${engines.apple.reason})`), !engines.apple.available], ["cloud", "A service on the internet"]], engine, (v) => pref("engine", v))),
+        h("h3", {}, "Writes down what you say"),
+        h("ul", { class: "models" }, engines.speech.map((m) => modelItem(m, "model." + lang, speech, engines.recommended.speech))),
+        h("h3", {}, "Understands instructions"),
+        !engines.helper.available && h("p", { class: "muted" }, "Not available: " + engines.helper.reason + "."),
+        h("ul", { class: "models" }, assistants.map((m) => modelItem(m, "assistant", assistant, engines.recommended.assistant))),
+        row("Or use", select("assistant-other", [["", "The model above"], ["cloud", "A service on the internet"], ["off", "No assistant"]],
+          ["cloud", "off"].includes(assistant) ? assistant : "", (v) => pref("assistant", v || null))),
+        engines.hidden > 0 && h("p", { class: "muted" }, `${engines.hidden} more models are not listed: they do not know this language or are too large for this computer.`),
+        h("p", { class: "muted" }, "Free, downloaded once, then used offline. Downloading contacts huggingface.co, which sees your IP address."),
+      ];
+    },
+
+    voice() {
+      const lang = app.lang;
+      const voice = select("voice", [["", "Default"]], "", (v) => pref("voice." + lang, v || null));
+      app.api(`/api/voices?lang=${lang}`).then((list) => {
+        voice.replaceChildren(h("option", { value: "" }, "Default"), ...list.map((v) => h("option", { value: v.name }, v.name)));
+        voice.value = list.some((v) => v.name === app.prefs.get("voice." + lang)) ? app.prefs.get("voice." + lang) : "";
+      }).catch(app.report);
+      const rate = app.prefs.get("rate") || "1";
+      const shown = h("output", {}, (+rate).toFixed(1) + "×");
+      return [
+        h("h3", {}, "While you dictate"),
+        check("commands", "Spoken punctuation", app.prefs.get("commands") !== "0", (on) => pref("commands", on ? "1" : "0"), "“comma”, “new paragraph”, “scratch that” (English and Turkish)."),
+        check("instructions", "Instructions by voice", app.prefs.get("instructions") !== "0", (on) => pref("instructions", on ? "1" : "0"), "“delete the last sentence”, “make this a heading”."),
+        h("h3", {}, "Reading aloud"),
+        row("Voice", voice),
+        row("Speed", h("span", { class: "range" }, h("input", { id: "rate", type: "range", min: "0.6", max: "1.6", step: "0.1", value: rate,
+          oninput: (e) => (shown.textContent = (+e.target.value).toFixed(1) + "×"), onchange: (e) => pref("rate", e.target.value) }), shown)),
+      ];
+    },
+
+    network() {
+      const { network, cloud, services = [] } = app.settings;
+      const service = (which, title, kinds, what) => {
+        const value = cloud[which];
+        const kind = select(`${which}-kind`, [["", "Not used"], ...kinds], value.kind, () => {});
+        const url = h("input", { id: `${which}-url`, type: "url", value: value.url, spellcheck: "false" });
+        const model = h("input", { id: `${which}-model`, type: "text", value: value.model, spellcheck: "false" });
+        const key = h("input", { id: `${which}-key`, type: "password", autocomplete: "off", placeholder: value.has_key ? "A key is saved. Type to replace it." : "Your own key" });
+        const fill = select(`${which}-service`, [["", "Choose a service…"], ...services.filter((s) => s[which + "_model"] || which === "assistant").map((s) => [s.id, s.name])], "", (id) => {
+          const s = services.find((x) => x.id === id);
+          if (!s) return;
+          kind.value = s.kind;
+          url.value = s.url;
+          model.value = s[which + "_model"] || "";
+          help.textContent = s.key_url ? `Get a key at ${s.key_url}` : "No key is needed.";
+        });
+        const help = h("small", { class: "muted" });
+        const patch = async (part) => {
+          await app.changeSettings({ cloud: { [which]: part } });
+          app.message("Saved.", { kind: "done" });
+        };
+        return h("form", { class: "service", onsubmit: (e) => {
+          e.preventDefault();
+          patch({ kind: kind.value, url: url.value, model: model.value, ...(key.value ? { key: key.value } : {}) }).catch(app.report);
+        } },
+          h("h3", {}, title), h("p", { class: "muted" }, what),
+          row("Service", fill), row("Kind", kind), row("Address", url), row("Model", model), row("Key", key), help,
+          h("div", { class: "buttons" },
+            value.has_key && h("button", { type: "button", class: "danger-text", onclick: () => patch({ key: "" }).catch(app.report) }, "Forget the key"),
+            h("button", { type: "submit" }, "Save")));
+      };
+      return [
+        check("network-switch", "Allow the internet", network, (on) => app.changeSettings({ network: on }).catch(app.report),
+          "Off by default. While off, nothing leaves this computer: a download or service asks first."),
+        h("p", { class: "muted" }, "The AI models themselves can never reach the internet, whatever this says."),
+        service("speech", "Writing down speech in the cloud", [["openai", "OpenAI-compatible"]], "Your recordings go to this service, which also sees your IP address."),
+        service("assistant", "Instructions in the cloud", [["openai", "OpenAI-compatible"], ["anthropic", "Anthropic"]], "Your instruction and the text around the cursor go to this service, which also sees your IP address."),
+      ];
+    },
+
+    look() {
+      const zoom = app.prefs.get("zoom") || "1";
+      return [
+        row("Theme", select("theme", THEMES, app.prefs.get("theme") || "auto", (v) => app.view.set("theme", v))),
+        row("Page zoom", select("zoom", ["0.85", "1", "1.15", "1.3", "1.5"].map((z) => [z, Math.round(z * 100) + " %"]), zoom, (v) => app.view.set("zoom", v))),
+        check("focus", "Focus mode", app.prefs.get("focus") === "1", (on) => app.view.set("focus", on ? "1" : "0"), "Dims all but the paragraph you write and hides the bars."),
+        check("typewriter", "Typewriter scrolling", app.prefs.get("typewriter") === "1", (on) => app.view.set("typewriter", on ? "1" : "0"), "The line you write stays in the middle."),
+        check("mono", "Monospace for plain text", app.prefs.get("mono") === "1", (on) => app.view.set("mono", on ? "1" : "0")),
+      ];
+    },
+
+    document() {
+      const doc = app.docs.current;
+      if (!doc) return [h("p", { class: "muted" }, "Open a document first.")];
+      const s = doc.settings;
+      const set = (key) => (v) => app.docs.change({ [key]: v });
+      const rich = doc.mode === "rich";
+      const fonts = FONTS.includes(s.font) ? FONTS : [...FONTS, s.font];
+      return [
+        rich && row("Font", select("docfont", fonts.map((f) => [f, f]), s.font, set("font"))),
+        rich && row("Size of normal text", select("docsize", [...new Set([...SIZES, s.size])].sort((a, b) => a - b).map((n) => [String(n), n + " pt"]), String(s.size), (v) => set("size")(+v))),
+        row("Paper", select("page-size", PAGES, s.page, set("page"))),
+        row("Direction", select("orientation", [["p", "Portrait"], ["l", "Landscape"]], s.landscape ? "l" : "p", (v) => set("landscape")(v === "l"))),
+        row("Language", select("doclang", app.languages.map((l) => [l.code, l.native]), s.lang, (v) => (set("lang")(v), app.refreshEngines()))),
+        row("Names to spell right", h("input", { id: "names", type: "text", value: s.names || "", placeholder: "Comma separated", onchange: (e) => set("names")(e.target.value) }),
+          "Character and place names. Used by models that take them."),
+      ];
+    },
+
+    shortcuts: () => [app.keys.table()],
+  };
+
+  function show(section = "models") {
+    if (open) return open.go(section);
+    let part = section, body, nav, closing;
+    function render() {
+      // What is being typed in a field stays.
+      const active = body.contains(document.activeElement) ? document.activeElement : null;
+      if (active?.matches("input[type=text], input[type=url], input[type=password]") && part === "network") return;
+      const scroll = body.scrollTop;
+      const id = active?.id, model = active?.closest(".model")?.dataset.id;
+      body.replaceChildren(h("h2", {}, SECTIONS.find(([s]) => s === part)[1]), ...sections[part]().flat().filter(Boolean));
+      body.scrollTop = scroll;
+      if (id) body.querySelector("#" + id)?.focus();
+      else if (model) body.querySelector(`.model[data-id="${model}"] button`)?.focus();
+      for (const b of nav.children) b.setAttribute("aria-current", String(b.dataset.section === part));
+      app.decorate(body);
+    }
+    const offs = [app.on("settings", () => render()), app.on("engines", () => render())];
+    closing = dialog({ title: "Settings", className: "settings" }, (el, close) => {
+      nav = h("nav", { "aria-label": "Sections of the settings" }, SECTIONS.map(([id, title]) =>
+        h("button", { "data-section": id, onclick: () => open.go(id), autofocus: id === part }, title)));
+      body = h("div", { class: "body" });
+      el.append(nav, body, h("button", { class: "close", onclick: () => close() }, "Done"));
+      // A click beside it closes. (A property handler returning false would cancel clicks.)
+      el.addEventListener("click", (e) => e.target === el && close());
+      open = {
+        go(to) {
+          part = to;
+          body.scrollTop = 0;
+          render();
+        },
+      };
+      render();
+    }).then(() => {
+      offs.forEach((off) => off());
+      open = null;
+    });
+    app.refreshEngines().catch(app.report);
+    return closing;
+  }
+
+  return { show };
+}

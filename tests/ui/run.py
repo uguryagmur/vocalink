@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Browser tests of the page. Needs Python Playwright (with Chromium) and a built
-target/release/vocalink:  python tests/ui/run.py [name...]
+target/release/vocalink:  python tests/ui/run.py [name...] [part/parts]
 
-It starts its own server with temporary folders and answers the engine, model,
-transcription and speech routes itself, so no model or network is used."""
+It starts its own server with temporary folders. Documents, files and settings
+are the real ones; only what needs models or the internet is answered here, and
+the voice modules are stand-ins (tests/ui/voice.py tests the real ones)."""
 
-import io, json, math, os, random, shutil, socket, struct, subprocess, sys, tempfile, time, traceback, urllib.request, wave
+import json, os, shutil, socket, subprocess, sys, tempfile, time, traceback
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -28,23 +28,6 @@ def equal(name, got, want):
     check(name, got == want, f"got {got!r}, wanted {want!r}")
 
 
-def wav(samples, rate=16000):
-    out = io.BytesIO()
-    with wave.open(out, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(b"".join(struct.pack("<h", int(s * 32767)) for s in samples))
-    return out.getvalue()
-
-
-def speech_like(rate=48000):
-    """Bursts of loud noise with pauses, which the page cuts into passages."""
-    random.seed(1)
-    burst = [random.uniform(-0.5, 0.5) * abs(math.sin(i / rate * 12)) for i in range(int(rate * 0.8))]
-    return wav([0.0] * (rate // 2) + burst + [0.0] * int(rate * 1.5), rate)
-
-
 # ------------------------------------------------------------------ server
 
 def free_port():
@@ -54,13 +37,15 @@ def free_port():
 
 
 def start_server(tmp):
+    # No dialog of the computer's may open on the screen of whoever runs this.
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
     for _ in range(5):
         # Another program may take the port in between: then it says so and ends.
         port = free_port()
         with open(tmp / "server.log", "w") as log:
             server = subprocess.Popen(
                 [BINARY, "--port", str(port), "--data", tmp / "data", "--models", tmp / "models", "--no-open"],
-                stdout=log, stderr=subprocess.STDOUT)
+                stdout=log, stderr=subprocess.STDOUT, env=env)
         for _ in range(150):
             # Only our own server counts: its first line says it has the port.
             if (tmp / "server.log").read_text().startswith("VocalInk: http"):
@@ -75,85 +60,108 @@ def start_server(tmp):
 
 # ------------------------------------------------------------------ fakes
 
-def model(id, name, bytes, langs=("en", "tr"), downloaded=False, note=""):
-    return {"id": id, "name": name, "bytes": bytes, "langs": list(langs), "names": True, "note": note,
-            "downloaded": downloaded, "progress": None, "error": None}
+def model(id, name, bytes, downloaded=False, error_rate=4.0, fit="good", note=""):
+    return {"id": id, "name": name, "bytes": bytes, "memory": bytes + 500_000_000, "licence": "MIT", "names": True,
+            "note": note, "error_rate": error_rate, "fit": fit, "downloaded": downloaded, "progress": None, "error": None}
+
+
+# Stand-ins for ui/js/voice: they only report what the page shows.
+VOICE = {
+    "dictation": """export function createDictation(app) {
+      const d = window.voice = { on: false, started: 0, stopped: 0, hold: false,
+        say: (detail) => app.emit("dictation", detail),
+        async start() { d.on = true; d.started++; app.emit("dictation", { state: "listening", level: 0.5 }); },
+        async stop() { d.on = false; d.stopped++; app.emit("dictation", { state: d.hold ? "thinking" : "idle" }); },
+        toggle() { return d.on ? d.stop() : d.start(); } };
+      return d; }""",
+    "reading": """export function createReading(app) {
+      const r = window.reader = { on: false, paused: false, calls: [],
+        tell() { app.emit("reading", { on: r.on, paused: r.paused }); },
+        start(scope) { r.calls.push("start " + scope); r.on = true; r.paused = false; r.tell(); },
+        pause() { r.paused = !r.paused; r.calls.push("pause"); r.tell(); },
+        skip(by) { r.calls.push("skip " + by); },
+        stop() { r.on = false; r.calls.push("stop"); r.tell(); } };
+      return r; }""",
+    "assistant": "export const createAssistant = () => ({ model: '', write: async () => '' });",
+}
 
 
 class Fake:
-    """The routes of the contract, answered in the test."""
+    """What needs a model or the internet, answered in the test."""
 
     def __init__(self):
-        self.models = [
-            model("cohere-transcribe-2.0", "Cohere Transcribe 2", 2_352_361_856, ("en",), True),
-            model("whisper-large-v3-turbo", "Whisper large v3 turbo", 886_381_728, downloaded=True),
-            model("whisper-small", "Whisper small", 269_751_136),
-        ]
-        self.command_models = [
-            model("judge-small", "Small judge", 1_100_000_000, downloaded=True, note="Needs 8 GB of memory"),
-            model("judge-big", "Big judge", 2_500_000_000),
-        ]
-        self.judge = {"available": True, "reason": None}
-        self.replies, self.queries, self.spoken, self.deleted, self.downloaded = [], [], [], [], []
-        self.hold, self.held = False, []
+        self.speech = [model("speech-best", "Best speech", 2_400_000_000, error_rate=3.3),
+                       model("speech-light", "Light speech", 500_000_000, error_rate=6.0, note="Quick")]
+        self.assistant = [model("helper-small", "Small helper", 1_500_000_000, error_rate=None)]
+        self.downloaded, self.deleted = [], []
+        self.voice = True
 
     def all(self):
-        return self.models + self.command_models
+        return self.speech + self.assistant
 
     def attach(self, context):
-        context.route("**/api/engines", lambda r: r.fulfill(json={
-            "models": self.models, "command_models": self.command_models,
-            "apple": {"available": False, "reason": "needs a Mac"}, "judge": self.judge}))
+        context.route("**/api/engines?*", lambda r: r.fulfill(json={
+            "speech": self.speech, "assistant": self.assistant,
+            "recommended": {"speech": "speech-best", "assistant": "helper-small"},
+            "apple": {"available": False, "reason": "needs a Mac"}, "helper": {"available": True, "reason": None}, "hidden": 3}))
         context.route("**/api/models/*", self.model_route)
-        context.route("**/api/transcribe?*", self.transcribe)
         context.route("**/api/voices?*", lambda r: r.fulfill(json=[{"name": "Test voice"}]))
-        context.route("**/api/speak", self.speak)
+        context.route("**/js/voice/*.js", self.voice_route)
+
+    def voice_route(self, route):
+        name = route.request.url.rsplit("/", 1)[1][:-3]
+        if self.voice and name in VOICE:
+            route.fulfill(body=VOICE[name], content_type="text/javascript")
+        else:
+            route.fulfill(status=404)
 
     def model_route(self, route):
         id, _, query = route.request.url.rsplit("/", 1)[1].partition("?")
         m = next(m for m in self.all() if m["id"] == id)
-        assert route.request.headers.get("x-vocalink") == "1"
         if route.request.method == "DELETE":
             self.deleted.append(id)
             m.update(downloaded=False, progress=None)
         else:
-            assert query == "once=1", "the program refuses a download without leave"
-            self.downloaded.append(id)
+            self.downloaded.append((id, query))
             m.update(progress=m["bytes"] // 4)
         route.fulfill(json={})
-
-    def transcribe(self, route):
-        self.queries.append({k: v[0] for k, v in parse_qs(urlparse(route.request.url).query, keep_blank_values=True).items()})
-        if self.hold:
-            self.held.append(route)
-            return
-        reply = self.replies.pop(0) if self.replies else ""
-        if isinstance(reply, str):
-            reply = {"text": reply}
-        route.fulfill(json={"text": "", "action": None, "warning": None, **reply})
-
-    def speak(self, route):
-        self.spoken.append(json.loads(route.request.post_data)["text"])
-        route.fulfill(body=wav([0.0] * 32000), content_type="audio/wav")
 
 
 # ------------------------------------------------------------------ page helpers
 
+WRITE = {"x-vocalink": "1"}
+# Set by main(): where the server keeps its data, and its port.
+server_dir = server_port = None
+
+
 class Page:
-    def __init__(self, browser, url, mac=False, **options):
+    def __init__(self, browser, url, mac=False, setup=False, voice=True, width=1280, height=860, **options):
         self.fake = Fake()
-        self.context = browser.new_context(viewport={"width": 1280, "height": 900}, **options)
-        self.context.grant_permissions(["microphone"])
+        self.fake.voice = voice
+        self.context = browser.new_context(viewport={"width": width, "height": height}, **options)
+        self.context.add_init_script("""window.violations = [];
+            addEventListener('securitypolicyviolation', (e) => violations.push(e.violatedDirective + ' ' + e.blockedURI));""")
         if mac:
             self.context.add_init_script("Object.defineProperty(navigator, 'platform', {get: () => 'MacIntel'})")
         self.fake.attach(self.context)
         self.url = url
-        self.errors = []
+        self.base = url.split("/?")[0]
+        self.errors, self.requests = [], []
+        self.context.on("request", lambda r: self.requests.append(r.url))
+        # The settings are the server's and outlive a test.
+        self.context.request.get(url)
+        self.context.request.patch(self.base + "/api/settings", headers=WRITE,
+                                   data={"setup_done": not setup, "network": False, "language": "" if setup else "en"})
         self.pg = self.context.new_page()
-        self.pg.on("pageerror", lambda e: self.errors.append(str(e)))
-        self.pg.on("console", lambda m: m.type == "error" and "409" not in m.text and self.errors.append(m.text))
+        self.watch(self.pg)
         self.pg.goto(url)
-        self.wait("doc && doc.id")
+        self.ready()
+
+    def watch(self, pg):
+        pg.on("pageerror", lambda e: self.errors.append(str(e)))
+        # Refusals the page asks about (offline, conflict) show up as failed loads.
+        pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and self.errors.append(m.text))
+        pg.on("response", lambda r: r.status >= 500 and self.errors.append(f"{r.status} {r.url}"))
 
     def __getattr__(self, name):
         return getattr(self.pg, name)
@@ -161,42 +169,85 @@ class Page:
     def js(self, expr, arg=None):
         return self.pg.evaluate(expr, arg)
 
-    def wait(self, expr, timeout=15):
+    def wait(self, expr, timeout=10, pg=None):
+        pg = pg or self.pg
         end = time.time() + timeout
-        while not self.js(expr):
+        while not pg.evaluate(expr):
             if time.time() > end:
                 raise TimeoutError(expr)
-            self.pg.wait_for_timeout(50)
+            pg.wait_for_timeout(50)
 
-    def key(self, combo, wait=60):
+    def ready(self):
+        self.wait("Boolean(document.body.dataset.ready)")
+
+    def reload(self):
+        self.pg.reload()
+        self.ready()
+
+    def key(self, combo, wait=80):
         self.pg.keyboard.press(combo)
         self.pg.wait_for_timeout(wait)
 
-    def new_doc(self):
+    def type(self, text):
+        self.pg.keyboard.type(text)
+        self.pg.wait_for_timeout(50)
+
+    def doc(self):
+        return self.js("app.docs.current")
+
+    def new_doc(self, text="", mode="rich", title="Test"):
         """A fresh document with the cursor in it."""
-        old = self.js("doc.id")
-        self.js("create('Test')")
-        self.wait(f"doc.id !== '{old}'")
-        self.pg.click("#page")
+        self.js("([title, mode]) => app.docs.create({ title, mode })", [title, mode])
+        self.js("app.editor.focus()")
+        if text:
+            self.type(text)
+        return self.doc()["id"]
 
     def texts(self):
-        return self.js("serialize(editor).map(b => b.runs.map(r => r.text).join(''))")
+        return self.js("app.editor.blocks().map(b => b.runs.map(r => r.text).join(''))")
 
     def blocks(self):
-        return self.js("serialize(editor)")
+        return self.js("app.editor.blocks()")
 
     def saved(self):
-        self.wait("changes === savedChanges")
+        self.wait("app.docs.stored")
 
-    def say(self, *replies):
-        """Sends one passage for each reply, as if it had been spoken."""
-        for reply in replies:
-            self.fake.replies.append(reply)
-            self.js("send([new Float32Array(1600)], 16000, $('#lang').value)")
-            self.wait("pending === 0")
+    def stored(self, id=None):
+        """What the server holds."""
+        self.saved()
+        id = id or self.doc()["id"]
+        doc = self.context.request.get(f"{self.base}/api/docs/{id}").json()
+        return ["".join(r["text"] for r in b["runs"]) for b in doc["blocks"]]
 
-    def message(self):
-        return self.js("$('#message').hidden ? '' : $('#message span').textContent")
+    def listed(self):
+        return [d["id"] for d in self.context.request.get(self.base + "/api/docs").json()]
+
+    def tabs(self):
+        return self.pg.locator("#tabs .tab .name").all_inner_texts()
+
+    def toasts(self):
+        return " | ".join(self.pg.locator(".toast > span").all_inner_texts())
+
+    def dialog(self):
+        return self.pg.inner_text("dialog[open] >> nth=-1")
+
+    def button(self, name):
+        self.pg.locator("dialog[open]").last.get_by_role("button", name=name, exact=True).click()
+        self.pg.wait_for_timeout(150)
+
+    def no_dialog(self):
+        return self.pg.locator("dialog[open]").count() == 0
+
+    def open_outside(self, path):
+        """As a file opened from the Finder: a second start hands it over."""
+        subprocess.run([BINARY, "--data", server_dir / "data", "--models", server_dir / "models", "--port", str(server_port), "--no-open", path],
+                       capture_output=True, timeout=20, check=True)
+        self.wait(f"app.docs.current?.home.path?.endsWith('{path.name}')", timeout=12)
+
+    def shot(self, name):
+        SCREENS.mkdir(exist_ok=True)
+        self.pg.wait_for_timeout(350)
+        self.pg.screenshot(path=SCREENS / f"{name}.png")
 
     def press_event(self, **event):
         """A key event the keyboard cannot produce here; true if the page took it."""
@@ -205,263 +256,394 @@ class Page:
 
     def close(self):
         check("no script errors", not self.errors, self.errors)
+        if not self.pg.is_closed():
+            equal("no policy violations", self.js("violations"), [])
+        outside = [u for u in self.requests if not u.startswith((self.base + "/", "data:", "blob:"))]
+        equal("nothing is asked outside this computer", outside, [])
         self.context.close()
 
 
 # ------------------------------------------------------------------ tests
 
+def test_first_run(open_page):
+    p = open_page(setup=True)
+    p.wait("Boolean(document.querySelector('dialog.setup[open]'))")
+    p.key("Escape")
+    check("Esc does not end the first run", p.is_visible("dialog.setup"))
+    p.fill(".setup input[type=search]", "turk")
+    equal("languages are searched by both names", p.locator(".languages button").all_inner_texts(), ["Türkçe\nTurkish"])
+    p.fill(".setup input[type=search]", "arab")
+    equal("right-to-left languages are written their way", p.get_attribute(".languages button span", "dir"), "rtl")
+    p.fill(".setup input[type=search]", "")
+    p.shot("setup-1-language")
+    p.click('.languages [data-lang="tr"]')
+    p.button("Continue")
+    text = p.dialog()
+    for part in ("Your computer:", "Best speech", "Recommended", "2.4 GB download", "needs 2.9 GB of memory", "about 97 of 100 words right",
+                 "huggingface.co", "IP address", "More choices", "Small helper"):
+        check("step 2 shows " + part, part in text, text)
+    check("no Apple dictation where there is none", "Apple" not in text)
+    p.shot("setup-2-models")
+    p.button("Download (3.9 GB)")
+    check("downloading asks and names who sees the address", "huggingface.co" in p.dialog() and "IP address" in p.dialog(), p.dialog())
+    equal("nothing starts before the answer", p.fake.downloaded, [])
+    p.button("Just this once")
+    equal("once=1 for each model", p.fake.downloaded, [("speech-best", "once=1"), ("helper-small", "once=1")])
+    equal("the network stays off", p.js("app.settings.network"), False)
+    p.wait("document.querySelectorAll('.setup progress').length === 2")
+    p.shot("setup-3-download")
+    check("progress in percent", "25 %" in p.dialog(), p.dialog())
+    p.fake.speech[0].update(progress=None, error="The download stopped.")
+    p.wait("document.querySelector('dialog.setup').textContent.includes('The download stopped.')")
+    p.button("Retry")
+    p.button("Just this once")
+    for m in (p.fake.speech[0], p.fake.assistant[0]):
+        m.update(downloaded=True, progress=None, error=None)
+    p.wait("document.querySelector('dialog.setup').textContent.includes('Ready')")
+    p.button("Continue")
+    check("a page to try it", "scratch that" in p.dialog())
+    p.shot("setup-4-try")
+    p.button("Open a page and try it")
+    p.wait("Boolean(app.docs.current)")
+    equal("the choices are kept", p.js("[app.settings.setup_done, app.settings.language, app.prefs.get('model.tr'), app.prefs.get('assistant')]"),
+          [True, "tr", "speech-best", "helper-small"])
+    equal("the new page is in that language", p.doc()["settings"]["lang"], "tr")
+    p.reload()
+    check("the first run does not come back", p.no_dialog())
+
+    p.js("app.run('setup')")
+    p.wait("Boolean(document.querySelector('dialog.setup[open]'))")
+    p.button("Continue")
+    p.wait("document.querySelector('dialog.setup').textContent.includes('Continue')")
+    p.fake.speech[0]["downloaded"] = p.fake.assistant[0]["downloaded"] = True
+    p.button("Skip for now")
+    p.wait("!document.querySelector('dialog.setup')")
+    check("it can be skipped", True)
+    p.js("app.run('setup')")
+    p.wait("Boolean(document.querySelector('dialog.setup[open]'))")
+    p.button("Continue")
+    p.button("Continue")
+    check("with everything downloaded it goes straight on", "Try it" in p.dialog(), p.dialog())
+    p.close()
+
+
 def test_typing_and_saving(open_page):
     p = open_page()
-    p.new_doc()
-    p.fill("#title", "My Book")
-    p.click("#page")
-    p.keyboard.type("Chapter One")
-    p.click("#tab-style")
+    check("empty state without a document", p.is_visible("#empty") and not p.is_visible("#dock"))
+    p.click("#empty >> text=New document")
+    p.wait("Boolean(app.docs.current)")
+    p.type("Chapter One")
     p.select_option("#style", "h1")
-    p.keyboard.press("End")
-    p.keyboard.press("Enter")
-    p.keyboard.type("It was dark. ")
-    p.click('[data-cmd="bold"]')
-    p.keyboard.type("Very dark.")
-    p.saved()
-    equal("saved label", p.inner_text("#saved"), "Saved")
+    p.key("End")
+    p.key("Enter")
+    p.type("It was dark. ")
+    p.click("#formatbar [data-mark=b]")
+    p.type("Very dark.")
+    p.wait("app.docs.stored", timeout=1.5)
+    check("stored within a second", True)
+    equal("what the server holds", p.stored(), ["Chapter One", "It was dark. Very dark."])
+    p.wait("document.querySelector('#count').textContent === '7 words'")
+    p.wait("document.querySelector('#saved').textContent === 'Draft'")
+    check("a draft says so", True)
     p.reload()
-    p.wait("doc && doc.title === 'My Book'")
-    equal("typed text survives a reload", p.texts(), ["Chapter One", "It was dark. Very dark."])
-    equal("styles survive a reload", [p.blocks()[0]["style"], p.blocks()[1]["runs"][-1].get("b")], ["h1", True])
-    p.wait("$('#outline').textContent.includes('Chapter One')")
-    check("outline and word count", "7 words" in p.inner_text("#count"), p.inner_text("#count"))
+    equal("text and tab survive a restart", [p.tabs(), p.texts()], [["Untitled"], ["Chapter One", "It was dark. Very dark."]])
+    equal("styles survive", [p.blocks()[0]["style"], p.blocks()[1]["runs"][-1].get("b")], ["h1", True])
 
-    p.click("#tab-style")
-    p.select_option("#page-size", "a5")
-    p.select_option("#docsize", "14")
-    p.click("#page p")
-    p.key("Control+a")
-    p.select_option("#selsize", "18")
-    p.saved()
-    equal("page and size settings", [p.js("doc.settings.page"), p.js("doc.settings.size")], ["a5", 14])
+    p.js("app.sidebar.show('outline')")
+    p.wait("document.querySelector('#outline').textContent.includes('Chapter One')")
+    p.click("#outline button")
+    equal("a click in the outline goes there", p.js("app.editor.textAround(20).after[0]"), "C")
 
+    id = p.doc()["id"]
     other = p.context.new_page()
+    p.watch(other)
     other.goto(p.url)
-    for _ in range(100):
-        if other.evaluate("Boolean(doc && doc.title === 'My Book')"):
-            break
-        other.wait_for_timeout(50)
-    p.click("#page")
-    p.keyboard.type("first window")
+    p.wait("Boolean(document.body.dataset.ready)", pg=other)
+    p.js("app.editor.focus()")
+    p.key("Control+End")
+    p.type(" first window")
     p.saved()
-    other.click("#page")
-    other.keyboard.type("second window")
-    for _ in range(100):
-        if "(copy)" in other.input_value("#title"):
-            break
-        other.wait_for_timeout(50)
-    check("a conflicting save becomes a copy", "(copy)" in other.input_value("#title"), other.input_value("#title"))
+    other.evaluate("app.editor.focus()")
+    other.keyboard.press("Control+End")
+    other.keyboard.type(" second window")
+    p.wait("app.docs.current.title.endsWith('(copy)')", pg=other)
+    check("a conflicting save becomes a copy", other.evaluate("app.docs.current.id") != id)
+    other.wait_for_timeout(1000)
+    check("both are kept", "first window" in str(p.stored(id)) and "second window" in str(p.stored(other.evaluate("app.docs.current.id"))))
+    check("and it says so", "another window" in other.inner_text("#toasts"))
     other.close()
 
+    p.new_doc("own words")
+    p.key("Control+z")
+    check("undo does not cross documents", "window" not in str(p.texts()), p.texts())
+
     p.new_doc()
-    p.keyboard.press("Control+z")
-    check("undo does not cross documents", "window" not in p.inner_text("#page"), p.inner_text("#page"))
-    p.click("#tab-file")
-    before = p.locator("#docs option").count()
-    p.click("#delete")
-    p.click("#ask button[value=ok]")
-    p.wait(f"$('#docs').options.length === {before - 1}")
-    check("delete a document", True)
-    p.click("#history")
-    p.wait("$('#history-dialog').open")
-    check("history opens", True)
+    p.context.route("**/api/docs/*", lambda r: r.abort() if r.request.method == "PUT" else r.fallback())
+    p.type("while the server is away")
+    p.wait("document.querySelector('#saved').textContent === 'NOT SAVED'")
+    check("a gone server is said plainly", "VocalInk is not running" in p.toasts(), p.toasts())
+    equal("closing is refused while unsaved", p.js("app.docs.close()"), False)
+    check("leaving the page warns", p.js("!dispatchEvent(new Event('beforeunload', {cancelable: true}))"))
+    p.context.unroute("**/api/docs/*")
+    p.wait("app.docs.stored", timeout=8)
+    equal("then it is saved by itself", p.stored(), ["while the server is away"])
+    p.wait("!document.querySelector('#toasts').textContent.includes('not running')")
+
+    p.js("app.editor.focus()")
+    p.type(" and on leaving")
+    p.js("dispatchEvent(new Event('pagehide'))")
+    p.wait("app.docs.stored", timeout=0.5)
+    check("leaving the page saves at once", True)
     p.close()
 
 
 def test_tabs(open_page):
     p = open_page()
-    equal("four tabs", p.locator('[role=tablist] [role=tab]').all_inner_texts(), ["File", "Style", "Voice & AI", "Settings"])
-    for sel in (".brand", "#title", "#saved", "#dictate", "#level"):
-        for tab in ("file", "settings"):
-            p.click("#tab-" + tab)
-            if sel != "#saved":
-                check(f"top bar shows {sel} on {tab}", p.is_visible(sel))
-    p.click("#tab-file")
-    p.focus("#tab-file")
-    for key, want in (("ArrowRight", "style"), ("ArrowRight", "voice"), ("End", "settings"), ("ArrowRight", "file"), ("ArrowLeft", "settings"), ("Home", "file")):
+    for name in ("One", "Two", "Three"):
+        p.new_doc(name, title=name)
+    equal("tabs", p.tabs(), ["One", "Two", "Three"])
+    check("an unsaved draft has a dot", p.locator("#tabs .tab .dot").count() == 3)
+    p.click("#tabs .tab .name >> text=One")
+    equal("a click shows it", p.texts(), ["One"])
+    p.focus("#tabs [aria-selected=true]")
+    for key, want in (("ArrowRight", "Two"), ("End", "Three"), ("ArrowRight", "One"), ("ArrowLeft", "Three"), ("Home", "One")):
         p.key(key)
-        equal(f"{key} goes to {want}", p.js("[document.activeElement.id, document.activeElement.ariaSelected]"), ["tab-" + want, "true"])
-        equal(f"only the {want} panel shows", p.js("[...document.querySelectorAll('[role=tabpanel]')].filter(e => !e.hidden).map(e => e.id)"), ["panel-" + want])
-    p.new_doc()
-    p.keyboard.type("hello world")
-    for _ in range(5):
-        p.keyboard.press("Shift+ArrowLeft")
-    p.click("#tab-style")
-    equal("clicking a tab keeps the selection", p.js("getSelection().toString()"), "world")
-    p.click('[data-cmd="italic"]')
-    equal("a tab's button acts on the selection", p.blocks()[0]["runs"][-1], {"text": "world", "i": True})
-    p.click("#tab-voice")
-    p.click("#names")
-    p.click("#tab-style")
-    p.click('[data-cmd="bold"]')
-    check("selection survives typing in another tab", p.blocks()[0]["runs"][-1].get("b"), p.blocks())
-    p.click("#tab-voice")
+        equal(f"{key} goes to {want}", [p.doc()["title"], p.js("document.activeElement.textContent")], [want, want])
+    p.key("Alt+PageDown")
+    equal("next document", p.doc()["title"], "Two")
+    p.key("Alt+PageUp")
+    equal("previous document", p.doc()["title"], "One")
+    p.drag_and_drop("#tabs .tab:nth-child(3)", "#tabs .tab:nth-child(1)")
+    equal("drag to reorder", p.tabs(), ["Three", "One", "Two"])
     p.reload()
-    p.wait("doc && doc.id")
-    check("the tab is remembered", p.is_visible("#panel-voice") and not p.is_visible("#panel-file"))
+    equal("tabs are restored, with the shown one", [p.tabs(), p.doc()["title"]], [["Three", "One", "Two"], "One"])
+    p.click("#tabs .tab:nth-child(2) .shut")
+    check("closing a draft asks", "no file yet" in p.dialog())
+    p.button("Keep in VocalInk")
+    equal("the cross closes", p.tabs(), ["Three", "Two"])
+    p.click("#tabs .tab .name >> text=Two", button="middle")
+    p.button("Keep in VocalInk")
+    equal("a middle click closes", p.tabs(), ["Three"])
+    p.click("[data-run=new_document]")
+    p.wait("app.docs.tabs.length === 2")
+    empty = p.doc()["id"]
+    p.key("Control+w")
+    p.wait("app.docs.tabs.length === 1")
+    check("an empty draft just closes", p.no_dialog() and empty not in p.listed())
+    for n in range(12):
+        p.new_doc(title=f"A long title number {n}")
+    check("many tabs scroll", p.js("(() => { const t = document.querySelector('#tabs'); return t.scrollWidth > t.clientWidth && t.scrollLeft > 0 })()"))
+    check("the window does not", p.js("document.documentElement.scrollWidth <= innerWidth"))
     p.close()
 
 
-DARK = "rgb(36, 36, 40)"
-
-
-def test_theme(open_page):
-    p = open_page(color_scheme="dark")
-    theme = "document.documentElement.dataset.theme"
-    background = "getComputedStyle(editor).backgroundColor"
-    equal("default is Match the Mac", p.input_value("#theme"), "auto")
-    equal("follows a dark Mac", [p.js(theme), p.js(background)], ["dark", DARK])
-    p.emulate_media(color_scheme="light")
-    p.wait(theme + " === 'light'")
-    check("follows the Mac changing", True)
-    p.click("#tab-settings")
-    p.select_option("#theme", "dark")
-    p.reload()
-    p.wait("doc && doc.id")
-    equal("Dark is remembered", [p.js(theme), p.input_value("#theme")], ["dark", "dark"])
-    p.click("#tab-settings")
-    p.emulate_media(media="print")
-    equal("printing is black on white", p.js("[getComputedStyle(editor).color, getComputedStyle(editor).backgroundColor, getComputedStyle(document.body).color]"),
-          ["rgb(0, 0, 0)", "rgb(255, 255, 255)", "rgb(0, 0, 0)"])
-    check("menus are not printed", not p.is_visible("header"))
-    p.emulate_media(media="screen")
-    p.select_option("#theme", "light")
-    equal("Light", [p.js(theme), p.js(background)], ["light", "rgb(255, 255, 255)"])
-    p.close()
-
-
-def test_screens(open_page):
-    SCREENS.mkdir(exist_ok=True)
-    for theme in ("light", "dark"):
-        p = open_page(color_scheme=theme)
-        p.new_doc()
-        p.fill("#title", "The Secret Garden")
-        p.click("#page")
-        p.keyboard.type("Chapter One")
-        p.js("setStyle('h1')")
-        p.keyboard.press("End")
-        p.keyboard.press("Enter")
-        p.keyboard.type("“It was a nightmare,” she said. The door was open. Nobody answered.")
-        p.saved()
-        p.wait("$('#outline').textContent.includes('Chapter')")
-        for tab in ("file", "style", "voice"):
-            p.click("#tab-" + tab)
-            p.screenshot(path=SCREENS / f"{theme}-{tab}.png")
-        p.key("Control+Home")
-        p.click("#page p")
-        p.key("Home")
-        p.key("Control+2")
-        p.wait("CSS.highlights.has('reading')")
-        p.screenshot(path=SCREENS / f"{theme}-reading.png")
-        p.key("Escape")
-        p.click("#tab-settings")
-        p.screenshot(path=SCREENS / f"{theme}-settings.png")
-        p.key("Control+Slash")
-        p.screenshot(path=SCREENS / f"{theme}-shortcuts.png")
-        p.click("#models-section li button >> text=Delete")
-        p.screenshot(path=SCREENS / f"{theme}-dialog.png")
-        p.click("#ask button >> text=Cancel")
-        p.set_viewport_size({"width": 900, "height": 700})
-        p.click("#tab-voice")
-        p.screenshot(path=SCREENS / f"{theme}-narrow.png")
-        p.close()
-    check("screenshots saved", len(list(SCREENS.glob("*.png"))) >= 14)
-
-
-# The contract's table, as the list in Settings shows it off a Mac.
-LIST = {
-    "Start or stop dictating": "Ctrl+Space  or  Ctrl+D",
-    "Read aloud: sentence": "Ctrl+1", "Read aloud: paragraph": "Ctrl+2", "Read aloud: chapter": "Ctrl+3",
-    "Read aloud: from cursor": "Ctrl+4", "Read aloud: selection": "Ctrl+5",
-    "Pause or resume reading": "Ctrl+Shift+Space", "Stop reading": "Esc  or  Ctrl+.",
-    "Previous sentence while reading": "Alt+↑", "Next sentence while reading": "Alt+↓",
-    "Slower voice": "Ctrl+Shift+,", "Faster voice": "Ctrl+Shift+.",
-    "Normal text": "Ctrl+Alt+0", "Heading 1": "Ctrl+Alt+1", "Heading 2": "Ctrl+Alt+2", "Heading 3": "Ctrl+Alt+3", "Title": "Ctrl+Alt+T",
-    "Align left": "Ctrl+Shift+L", "Centre": "Ctrl+Shift+E", "Align right": "Ctrl+Shift+R", "Justify": "Ctrl+Shift+J",
-    "Save": "Ctrl+S", "Save as Word": "Ctrl+Shift+S", "Open Word file": "Ctrl+O", "Print": "Ctrl+P",
-    "Settings": "Ctrl+,", "Keyboard shortcuts": "Ctrl+/", "Change theme": "Ctrl+Shift+D",
-}
-
-
-def test_shortcuts(open_page):
+def test_closing_drafts(open_page):
     p = open_page()
-    rows = p.js("[...$('#shortcuts').rows].map(r => [r.cells[0].textContent, r.cells[1].textContent])")
-    equal("the shortcut list matches the contract", dict(rows), LIST)
-    equal("tooltip of Dictate", p.get_attribute("#dictate", "title"), "Start or stop dictating (Ctrl+Space, Ctrl+D)")
-    for sel, text in (('[data-read="chapter"]', "Ctrl+3"), ("#prev", "Alt+↑"), ('[data-cmd="justifyFull"]', "Ctrl+Shift+J"),
-                      ("#export", "Ctrl+Shift+S"), ("#print", "Ctrl+P"), ("#style", "Ctrl+Alt+T"), ("#tab-settings", "Ctrl+,")):
-        check(f"tooltip of {sel}", text in p.get_attribute(sel, "title"), p.get_attribute(sel, "title"))
+    id = p.new_doc("keep me", title="Draft")
+    p.key("Control+w")
+    text = p.dialog()
+    check("asks what to do with a draft", all(w in text for w in ("Save “Draft”?", "Save…", "Keep in VocalInk", "Delete", "Cancel")), text)
+    p.shot("close-question")
+    p.key("Escape")
+    equal("Esc keeps it open", p.tabs(), ["Draft"])
+    p.key("Control+w")
+    p.button("Cancel")
+    equal("Cancel keeps it open", p.tabs(), ["Draft"])
+    p.key("Control+w")
+    p.button("Keep in VocalInk")
+    equal("kept", [p.tabs(), id in p.listed(), p.context.request.get(f"{p.base}/api/docs/{id}").json()["home"]["kind"]], [[], True, "library"])
+    p.js("(id) => app.docs.open(id)", id)
+    p.key("Control+w")
+    check("a kept one closes without a word", p.no_dialog() and p.tabs() == [])
 
-    p.new_doc()
-    for keys in ("Control+Space", "Control+d"):
-        p.key(keys)
-        p.wait("Boolean(recording)")
-        p.key(keys)
-        p.wait("!recording && pending === 0")
-        check(keys + " starts and stops dictating", True)
+    id = p.new_doc("throw me", title="Trash")
+    p.key("Control+w")
+    p.button("Delete")
+    equal("Delete closes and trashes", [p.tabs(), id in p.listed()], [[], False])
+    check("the words are in the trash folder", (server_dir / "data" / "trash" / f"{id}.json").exists())
 
-    p.new_doc()
-    p.keyboard.type("One here. Two here. Three here.")
-    p.keyboard.press("Enter")
-    p.keyboard.type("Last one.")
-    p.js("() => { const t = editor.children[0].firstChild; getSelection().collapse(t, 12) }")
-    p.wait_for_timeout(100)
+    id = p.new_doc("save me", title="Exported")
+    p.key("Control+w")
+    p.button("Save…")
+    check("Save asks for the kind of file", "Word" in p.dialog(), p.dialog())
+    p.button("Save")
+    p.wait("app.docs.tabs.length === 0")
+    saved = list((server_dir / "data" / "exports").glob("Exported*"))
+    check("without a dialog of the computer a copy goes to Downloads", len(saved) == 1, saved)
+    equal("and the document is kept", p.context.request.get(f"{p.base}/api/docs/{id}").json()["home"]["kind"], "library")
+    p.close()
 
-    def reads(keys, want):
-        p.js("() => { const t = editor.children[0].firstChild; editor.focus(); getSelection().setBaseAndExtent(t, 12, t, 14) }")
-        p.wait_for_timeout(100)
-        p.fake.spoken.clear()
-        p.key(keys)
-        p.wait("CSS.highlights.has('reading')")
-        equal(keys + " reads", p.fake.spoken[0], want)
-        p.key("Escape")
-        equal("Esc stops reading", p.js("reading"), None)
 
-    reads("Control+1", "Two here.")
-    reads("Control+2", "One here.")
-    reads("Control+3", "One here.")
-    reads("Control+4", "Two here.")
-    reads("Control+5", "o")
+def test_files(open_page):
+    p = open_page()
+    path = server_dir / "story.txt"
+    path.write_text("First line.\n")
+    p.open_outside(path)
+    equal("a file opened from outside shows", [p.tabs(), p.doc()["mode"], p.doc()["unsaved"]], [["story"], "text", False])
+    p.js("app.editor.focus()")
+    p.key("Control+End")
+    p.type("Second.")
+    check("a changed file has a dot", p.locator("#tabs .dot").count() == 1)
+    p.wait("document.querySelector('#saved').textContent === 'Not saved to the file'")
+    p.saved()
+    check("the file waits for Save", "Second" not in path.read_text())
+    p.key("Control+s", 400)
+    check("Ctrl+S writes the file", "Second." in path.read_text(), path.read_text())
+    equal("dot gone", p.locator("#tabs .dot").count(), 0)
 
-    now = "reading && reading.list[reading.i].toString().trim()"
-    for keys, start in (("Control+4", "Two here."), ("Control+1", "Two here.")):
-        p.js("() => { const t = editor.children[0].firstChild; editor.focus(); getSelection().collapse(t, 12) }")
-        p.wait_for_timeout(100)
-        p.key(keys)
-        p.wait("CSS.highlights.has('reading')")
-        equal("reading starts", p.js(now), start)
-        p.key("Control+Shift+Space")
-        equal("pause", [p.inner_text("#pause"), p.js("audio.state")], ["Resume", "suspended"])
-        p.key("Control+Shift+Space")
-        equal("resume", p.js("audio.state"), "running")
-        p.key("Alt+ArrowDown")
-        equal("Alt+Down: next sentence", p.js(now), "Three here.")
-        p.key("Alt+ArrowUp")
-        p.key("Alt+ArrowUp")
-        equal("Alt+Up: previous sentence", p.js(now), "One here.")
-        p.fake.spoken.clear()
-        p.key("Control+Period")
-        equal("Ctrl+. stops reading", p.js("reading"), None)
-        equal("cursor is left at that sentence", p.js("getSelection().anchorOffset"), 0)
-    p.key("Control+1")
-    p.wait("reading === null")
-    check("one sentence reads to its end and stops", p.inner_text("#pause") == "Pause" and p.is_disabled("#next"))
+    path.write_text("Changed elsewhere.\n")
+    p.type(" Third.")
+    p.key("Control+s", 400)
+    check("a file changed by another program asks", "changed by another program" in p.dialog(), p.dialog())
+    p.button("Cancel")
+    equal("Cancel leaves it", path.read_text(), "Changed elsewhere.\n")
+    p.key("Control+s", 400)
+    p.button("Overwrite")
+    check("Overwrite writes", "Third." in path.read_text(), path.read_text())
 
-    rate = lambda: float(p.input_value("#rate"))
-    p.key("Control+Shift+Period")
-    equal("faster", rate(), 1.1)
-    p.key("Control+Shift+Comma")
-    p.key("Control+Shift+Comma")
-    equal("slower", rate(), 0.9)
+    before = path.read_text()
+    p.type(" Fourth.")
+    check("the cursor is back after a question", "Fourth." in str(p.texts()), p.texts())
+    p.key("Control+w")
+    text = p.dialog()
+    check("closing a changed file asks", all(w in text for w in ("Save the changes to “story”?", "Don’t save", "Save", "Cancel")), text)
+    p.button("Don’t save")
+    equal("the file is as it was", path.read_text(), before)
+    p.open_outside(path)
+    check("and opens with its own content", "Fourth" not in str(p.texts()), p.texts())
+    p.js("app.editor.focus()")
+    p.key("Control+End")
+    p.type(" Fifth.")
+    p.key("Control+w")
+    p.button("Save")
+    p.wait("app.docs.tabs.length === 0")
+    check("Save on closing writes", "Fifth." in path.read_text())
+    p.close()
 
-    p.new_doc()
-    p.keyboard.type("A line")
+
+def test_open_drop_and_formats(open_page):
+    p = open_page()
+    md = server_dir / "notes.md"
+    md.write_text("# Title\n\nSome **bold** words.\n")
+    with p.expect_file_chooser(timeout=3000) as chooser:
+        p.key("Control+o")
+    chooser.value.set_files(md)
+    p.wait("app.docs.current?.title === 'notes'")
+    equal("Ctrl+O opens a file, by upload without a dialog", p.doc()["mode"], "markdown")
+    p.js("""() => { const data = new DataTransfer(); data.items.add(new File(['dropped text'], 'dropped.txt'));
+        document.querySelector('#scroll').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })) }""")
+    p.wait("app.docs.current?.title === 'dropped'")
+    equal("a dropped file opens", p.texts(), ["dropped text"])
+    p.js("""() => { const data = new DataTransfer(); data.items.add(new File(['x'], 'photo.xyz'));
+        dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })) }""")
+    p.wait("document.querySelector('#toasts').textContent.includes('cannot open')")
+    check("an unknown kind is said", True)
+
+    p.context.route("**/api/formats", lambda r: r.fulfill(json=r.fetch().json() + [
+        {"id": "nope", "name": "Impossible", "extensions": ["nope"], "mode": "rich", "available": False, "reason": "Needs a program you do not have."}]))
+    p.key("Control+Shift+s")
+    p.wait("Boolean(document.querySelector('dialog.formats'))")
+    check("an unavailable format is greyed with the reason", p.is_disabled("input[value=nope]") and "do not have" in p.dialog(), p.dialog())
+    p.check("input[value=markdown]")
+    p.button("Save")
+    p.wait("document.querySelector('#toasts').textContent.includes('Saved as')")
+    check("save as, without a dialog, exports", (server_dir / "data" / "exports" / "dropped.md").exists())
+
+    p.context.route("**/api/docs/*/save-as", lambda r: r.fulfill(json={"home": {"kind": "file", "path": "/tmp/x/chosen.md", "format": "markdown", "saved_rev": 0, "sum": ""},
+                                                                  "notes": ["Fonts are not kept."]}))
+    p.js("app.docs.saveAs(app.docs.current.id, 'markdown')")
+    p.wait("document.querySelector('#toasts').textContent.includes('Fonts are not kept.')")
+    check("notes from the server are shown", True)
+    p.context.route("**/api/files/open", lambda r: r.fulfill(json={"cancelled": True}))
+    tabs = p.tabs()
+    p.js("app.docs.openFile()")
+    equal("a cancelled dialog does nothing", p.tabs(), tabs)
+
+    p.js("() => { window.printed = 0; window.print = () => { window.printed++ } }")
+    p.key("Control+p")
+    equal("Ctrl+P prints", p.js("window.printed"), 1)
+    p.js("window.ipc = { postMessage: (m) => (window.posted = m) }")
+    p.key("Control+p")
+    equal("in the app's window it asks the window", p.js("window.posted"), "print")
+    p.close()
+
+
+def test_quit(open_page):
+    p = open_page()
+    p.context.route("**/api/quit", lambda r: r.fulfill(json={}))
+    first = p.new_doc("first draft", title="First")
+    second = p.new_doc("second draft", title="Second")
+    p.js("() => void window.quitApp()")
+    p.wait("Boolean(document.querySelector('dialog[open]'))")
+    check("quit asks about each unsaved document", "First" in p.dialog(), p.dialog())
+    p.button("Keep in VocalInk")
+    check("then the next", "Second" in p.dialog(), p.dialog())
+    p.button("Cancel")
+    check("Cancel stays", p.no_dialog() and "has stopped" not in p.inner_text("body"))
+    p.js("() => { voice.hold = true; voice.on = true; voice.say({ state: 'listening' }) }")
+    # A passage that could not be written keeps the app open.
+    p.js("voice.on = true; voice.finished = async () => false")
+    p.js("() => window.quitApp()")
+    p.wait_for_timeout(300)
+    check("a lost passage stops quitting", p.no_dialog() and "has stopped" not in p.inner_text("body"))
+    p.js("delete voice.finished; voice.on = true; voice.stopped = 0; voice.say({ state: 'listening' })")
+    p.js("() => void app.run('quit')")
+    p.wait_for_timeout(300)
+    check("quitting stops dictation and waits for the words", p.js("voice.stopped") == 1 and p.no_dialog())
+    p.js("voice.say({ state: 'idle' })")
+    p.wait("Boolean(document.querySelector('dialog[open]'))")
+    p.button("Delete")
+    p.wait("document.body.textContent.startsWith('VocalInk has stopped')")
+    equal("then quits", [first in p.listed(), second in p.listed()], [True, False])
+    p.close()
+
+
+def test_library(open_page):
+    p = open_page()
+    id = p.new_doc("unique words here", title="Zebra story")
+    p.key("Control+w")
+    p.button("Keep in VocalInk")
+    p.key("Control+\\")
+    p.wait("document.querySelector('#library').textContent.includes('Zebra story')")
+    p.fill("#search", "zebr")
+    equal("search", p.locator("#library li .name").all_inner_texts(), ["Zebra story"])
+    p.fill("#search", "nothing like this")
+    check("nothing found is said", p.is_visible("#library-empty"))
+    p.fill("#search", "zebra")
+    p.click("#library .item")
+    p.wait(f"app.docs.current?.id === '{id}'")
+    p.click("#library li .trash")
+    p.wait("app.docs.tabs.length === 0")
+    check("delete moves to the trash", id not in p.listed() and "trash" in p.toasts(), p.toasts())
+    p.click(".toast >> text=Undo")
+    p.wait("app.docs.current?.title === 'Zebra story'")
+    equal("Undo brings it back", [p.texts(), p.doc()["home"]["kind"]], [["unique words here"], "library"])
+    p.reload()
+    check("the sidebar is remembered", p.is_visible("#sidebar"))
+    p.key("Control+\\")
+    check("and hides", not p.is_visible("#sidebar"))
+
+    doc = p.doc()
+    p.js("app.run('versions')")
+    p.wait("Boolean(document.querySelector('dialog.versions'))")
+    check("no versions yet is said", "No earlier versions" in p.dialog(), p.dialog())
+    p.button("Close")
+    request = p.context.request
+    stored = request.get(f"{p.base}/api/docs/{doc['id']}").json()
+    stored["blocks"] = [{"style": "p", "runs": [{"text": "newer"}]}]
+    # The server keeps a version with the first save.
+    request.put(f"{p.base}/api/docs/{doc['id']}", headers=WRITE, data=stored)
+    p.reload()
+    p.js("app.run('versions')")
+    p.click("dialog.versions li button >> nth=0")
+    p.wait("app.editor.blocks()[0].runs[0]?.text === 'unique words here'")
+    check("a version is restored", p.no_dialog())
+    p.close()
+
+
+def test_toolbar_and_modes(open_page):
+    p = open_page()
+    p.new_doc("A line")
     for n in (1, 2, 3):
         p.key(f"Control+Alt+{n}")
         equal(f"heading {n}", p.blocks()[0]["style"], f"h{n}")
@@ -472,445 +654,397 @@ def test_shortcuts(open_page):
     for key, align in (("e", "center"), ("r", "right"), ("j", "justify"), ("l", None)):
         p.key("Control+Shift+" + key)
         equal(f"align {align or 'left'}", p.blocks()[0].get("align"), align)
+    p.click("#formatbar [data-align=center]")
+    p.wait("document.querySelector('#formatbar [data-align=center]').getAttribute('aria-pressed') === 'true'")
+    equal("align button", [p.blocks()[0].get("align"), p.get_attribute("#formatbar [data-align=center]", "aria-pressed")], ["center", "true"])
+    for _ in range(4):
+        p.key("Shift+ArrowLeft", 10)
+    p.click("#formatbar [data-mark=i]")
+    p.select_option("#selsize", "18")
+    p.select_option("#selfont", "Georgia")
+    equal("italic, size and font of the selection", p.blocks()[0]["runs"][-1], {"text": "line", "i": True, "size": 18, "font": "Georgia"})
+    p.key("Control+b")
+    check("Ctrl+B once", p.blocks()[0]["runs"][-1].get("b") is True, p.blocks())
 
-    p.keyboard.type(" more")
-    p.key("Control+s")
-    p.wait("changes === savedChanges", timeout=0.6)
-    check("Ctrl+S saves at once", True)
-    p.key("Control+Shift+s")
-    p.wait("$('#message span').textContent.startsWith('Saved as')")
-    check("Ctrl+Shift+S saves as Word", True)
-    with p.expect_file_chooser(timeout=3000):
-        p.key("Control+o")
-    check("Ctrl+O opens a Word file", True)
-    p.js("() => { window.printed = 0; window.print = () => { window.printed++ } }")
-    p.key("Control+p")
-    equal("Ctrl+P prints", p.js("window.printed"), 1)
-    p.key("Control+Comma")
-    equal("Ctrl+, opens Settings", p.js("document.activeElement.id"), "tab-settings")
-    p.click("#tab-file")
-    p.click("#page")
-    p.key("Control+Slash")
-    check("Ctrl+/ shows the list", p.js("""(() => { const a = $('#shortcuts-section h2').getBoundingClientRect(), b = $('#panel-settings').getBoundingClientRect();
-        return !$('#panel-settings').hidden && a.top >= b.top - 1 && a.bottom <= b.bottom; })()"""))
-    for want in ("light", "dark", "auto"):
-        p.key("Control+Shift+D")
-        equal("theme cycles to " + want, p.input_value("#theme"), want)
+    p.new_doc("word", mode="markdown")
+    equal("Markdown offers style, bold, italic", p.js("""[...document.querySelectorAll('#formatbar button, #formatbar select')]
+        .filter(e => e.offsetParent).map(e => e.id || e.dataset.mark || e.dataset.align)"""), ["style", "b", "i"])
+    p.key("Control+Alt+2")
+    equal("a Markdown heading", p.texts(), ["## word"])
+    p.new_doc("plain", mode="text")
+    check("plain text has no format bar", not p.is_visible("#formatbar"))
+    p.close()
 
-    p.click("#tab-file")
-    p.click("#new")
-    for keys in ("Control+Comma", "Control+d", "Control+2"):
-        p.key(keys)
-    equal("nothing fires behind a dialog", p.js("[$('#panel-settings').hidden, Boolean(recording || starting), reading]"), [True, False, None])
+
+def test_palette(open_page):
+    p = open_page()
+    p.new_doc("Alpha chapter", title="Alpha")
+    p.key("Control+Alt+1")
+    p.new_doc("beta", title="Beta")
+    p.key("Control+k")
+    check("Ctrl+K opens the palette with keys shown", p.is_visible("dialog.palette") and "Ctrl+N" in p.dialog())
+    p.shot("palette")
+    p.type("go alp")
+    equal("fuzzy, open documents too", p.inner_text(".palette [aria-selected=true]"), "Go to: Alpha")
+    p.key("Enter")
+    equal("Enter runs it", [p.doc()["title"], p.no_dialog()], ["Alpha", True])
+    p.key("Control+k")
+    p.type("head alpha")
+    p.key("Enter")
+    equal("headings", p.js("app.editor.textAround(20).after"), "Alpha chapter")
+    p.key("Control+k")
+    p.key("ArrowDown")
+    p.key("ArrowDown")
+    p.key("ArrowUp")
+    equal("arrows move", p.inner_text(".palette [aria-selected=true] span >> nth=0"), "Open a file…")
+    p.type("zzzqqq")
+    check("nothing found", "Nothing found." in p.dialog())
     p.key("Escape")
-    check("Esc closes the dialog", not p.is_visible("#ask"))
+    check("Esc closes it", p.no_dialog())
+    p.key("Control+k")
+    p.type("theme")
+    p.key("Enter", 200)
+    check("an action runs and says what it did", "Theme: Light" in p.toasts(), p.toasts())
+    p.close()
 
-    p.click("#page")
-    theme = p.input_value("#theme")
+
+def test_find(open_page):
+    p = open_page()
+    p.new_doc("The cat saw a Cat.")
+    p.key("Enter")
+    p.type("No cat here.")
+    p.key("Control+Home")
+    p.key("Control+f")
+    check("Ctrl+F opens find", p.is_visible("#findbar"))
+    p.fill("#find-text", "cat")
+    equal("count", p.inner_text("#find-count"), "1 of 3")
+    p.click("#find-next")
+    equal("next", p.inner_text("#find-count"), "2 of 3")
+    p.click("#find-prev")
+    p.click("#find-prev")
+    equal("previous goes round", p.inner_text("#find-count"), "3 of 3")
+    p.check("#find-case")
+    equal("match case", p.inner_text("#find-count"), "1 of 2")
+    p.uncheck("#find-case")
+    p.fill("#replace-text", "dog")
+    p.click("#replace-one")
+    equal("replace one", [p.texts(), p.inner_text("#find-count")], [["The dog saw a Cat.", "No cat here."], "1 of 2"])
+    p.click("#replace-all")
+    equal("replace all", p.texts(), ["The dog saw a dog.", "No dog here."])
+    p.js("app.editor.undo()")
+    equal("is one undo step", p.texts(), ["The dog saw a Cat.", "No cat here."])
+    p.fill("#find-text", "zebra")
+    equal("not found", p.inner_text("#find-count"), "Not found")
+    p.focus("#find-text")
+    p.key("Escape")
+    check("Esc closes and clears", not p.is_visible("#findbar") and p.locator(".vi-hl-find").count() == 0)
+    p.close()
+
+
+def test_shortcuts(open_page):
+    p = open_page()
+    p.new_doc("One. Two.")
+    p.key("Control+Slash")
+    rows = dict(p.js("[...document.querySelectorAll('dialog.sheet tr')].map(r => [r.cells[0].textContent, [...r.querySelectorAll('kbd')].map(k => k.textContent).join(' ')])"))
+    for name, keys in (("Start or stop dictating", "Ctrl+Space Ctrl+D"), ("Read aloud: chapter", "Ctrl+3"), ("Read aloud from here", "Ctrl+4"), ("Heading 2", "Ctrl+Alt+2"), ("Title", "Ctrl+Alt+T"),
+                       ("Centre", "Ctrl+Shift+E"), ("Save", "Ctrl+S"), ("Save as…", "Ctrl+Shift+S"), ("Open a file…", "Ctrl+O"), ("Print", "Ctrl+P"),
+                       ("Settings", "Ctrl+,"), ("Change theme", "Ctrl+Shift+D"), ("Stop reading", "Esc Ctrl+."), ("All actions", "Ctrl+K")):
+        equal(f"shortcut list: {name}", rows.get(name), keys)
+    for keys in ("Control+Comma", "Control+d", "Control+2", "Control+k"):
+        p.key(keys)
+    equal("nothing fires behind a dialog", [p.locator("dialog[open]").count(), p.js("voice.started"), p.js("reader.calls")], [1, 0, []])
+    p.key("Escape")
+    check("Esc closes it", p.no_dialog())
+    equal("tooltip says the keys", p.get_attribute("#dictate", "title"), "Start or stop dictating (Ctrl+Space, Ctrl+D)")
+    equal("tooltip of settings", p.get_attribute("#top [data-run=settings]", "title"), "Settings (Ctrl+,)")
+
+    for keys in ("Control+Space", "Control+d"):
+        p.key(keys)
+        check(keys + " starts dictating", p.js("voice.on"))
+        p.key(keys)
+        check(keys + " stops it", not p.js("voice.on"))
+    for n, scope in enumerate(("sentence", "paragraph", "chapter", "here", "selection"), 1):
+        p.key(f"Control+{n}")
+        equal(f"Ctrl+{n} reads the {scope}", p.js("reader.calls.at(-1)"), "start " + scope)
+    for keys, call in (("Control+Shift+Space", "pause"), ("Alt+ArrowDown", "skip 1"), ("Alt+ArrowUp", "skip -1"), ("Control+Period", "stop")):
+        p.key(keys)
+        equal(keys, p.js("reader.calls.at(-1)"), call)
+    check("Alt+arrows are left alone when not reading", not p.press_event(key="ArrowUp", code="ArrowUp", altKey=True))
+    p.key("Control+1")
+    p.key("Escape")
+    equal("Esc stops reading", p.js("reader.on"), False)
+    rate = lambda: p.js("app.prefs.get('rate')")
+    p.key("Control+Shift+Period")
+    equal("faster", rate(), "1.1")
+    p.key("Control+Shift+Comma")
+    p.key("Control+Shift+Comma")
+    equal("slower", rate(), "0.9")
+    for want in ("light", "dark", "sepia", "auto"):
+        p.key("Control+Shift+D")
+        equal("theme cycles to " + want, p.js("app.prefs.get('theme')"), want)
+
+    p.js("app.editor.focus()")
+    theme = p.js("app.prefs.get('theme')")
     taken = p.press_event(key="D", code="KeyD", ctrlKey=True, shiftKey=True, repeat=True)
-    equal("a held key does not repeat", [taken, p.input_value("#theme")], [True, theme])
-    p.key("Control+Alt+0")
+    equal("a held key does not repeat", [taken, p.js("app.prefs.get('theme')")], [True, theme])
     check("AltGr with Ctrl+Alt types (₺)", not p.press_event(key="₺", code="KeyT", ctrlKey=True, altKey=True))
     check("AltGr types", not p.press_event(key="t", code="KeyT", ctrlKey=True, altKey=True, modifierAltGraph=True))
     check("AltGr+digit types", not p.press_event(key="}", code="Digit0", ctrlKey=True, altKey=True))
-    equal("the style is unchanged", p.blocks()[0]["style"], "p")
-    check("Alt+arrows are left alone when not reading", not p.press_event(key="ArrowUp", code="ArrowUp", altKey=True))
     check("plain keys type", not p.press_event(key="d", code="KeyD"))
     p.close()
 
 
 def test_shortcuts_on_a_mac(open_page):
     p = open_page(mac=True)
+    p.new_doc("A line")
     equal("Mac tooltip", p.get_attribute("#dictate", "title"), "Start or stop dictating (⌃Space, ⌘Space, ⌘D)")
-    check("Mac list", "⌘⌥T" in p.inner_text("#shortcuts") and "⌥↑" in p.inner_text("#shortcuts") and "Ctrl" not in p.inner_text("#shortcuts"))
-    p.new_doc()
     for keys in ("Control+Space", "Meta+Space", "Meta+d"):
         p.key(keys)
-        p.wait("Boolean(recording)")
+        check("Mac " + keys + " starts", p.js("voice.on"))
         p.key(keys)
-        p.wait("!recording && pending === 0")
-        check("Mac " + keys, True)
     check("Control+D is left to the Mac", not p.press_event(key="d", code="KeyD", ctrlKey=True))
     check("⌘⌥T works although ⌥ changes the letter", p.press_event(key="†", code="KeyT", metaKey=True, altKey=True))
     equal("title", p.blocks()[0]["style"], "title")
     check("⌥ alone types", not p.press_event(key="†", code="KeyT", altKey=True))
-    p.close()
-
-
-def test_models(open_page):
-    p = open_page()
-    p.click("#tab-voice")
-    p.select_option("#model", "cohere-transcribe-2.0")
-    p.click("#models")
-    check("Models… opens Settings", p.is_visible("#models-section"))
-    text = p.inner_text("#models-section")
-    for part in ("Cohere Transcribe 2", "2.4 GB", "886 MB", "Small judge", "Needs 8 GB of memory", "Writes down what you say", "Checks spoken commands"):
-        check("model list shows " + part, part in text, text)
-    equal("disk space", p.inner_text("#disk"), "Disk space used by AI models: 4.3 GB")
-    row = lambda id: f'.models li[data-id="{id}"]'
-
-    p.click(row("cohere-transcribe-2.0") + " >> text=Delete")
-    check("confirmation says the space freed", "frees 2.4 GB" in p.inner_text("#ask"), p.inner_text("#ask"))
-    p.click("#ask >> text=Cancel")
-    equal("Cancel keeps the model", p.fake.deleted, [])
-    p.click(row("cohere-transcribe-2.0") + " >> text=Delete")
-    p.click("#ask >> text=OK")
-    p.wait("!engines.models[0].downloaded")
-    equal("Delete removes it", p.fake.deleted, ["cohere-transcribe-2.0"])
-    equal("another downloaded model is selected", p.input_value("#model"), "whisper-large-v3-turbo")
-    equal("disk space after", p.inner_text("#disk"), "Disk space used by AI models: 2.0 GB")
-
-    p.click(row("whisper-small") + " >> text=Download")
-    check("a download says who sees the IP address", "huggingface.co" in p.inner_text("#ask") and "IP address" in p.inner_text("#ask"))
-    equal("and waits for the answer", p.fake.downloaded, [])
-    p.click("#ask >> text=OK")
-    p.wait(f"""Boolean(document.querySelector('{row("whisper-small")} progress'))""")
-    check("download shows progress", "25 %" in p.inner_text(row("whisper-small")))
-    p.fake.models[2]["progress"] = p.fake.models[2]["bytes"] // 2
-    p.wait(f"""document.querySelector('{row("whisper-small")}').textContent.includes('50 %')""")
-    check("progress is polled", True)
-    p.click(row("whisper-small") + " >> text=Cancel")
-    p.wait(f"""document.querySelector('{row("whisper-small")}').textContent.includes('Download')""")
-    equal("Cancel a download", p.fake.deleted[-1], "whisper-small")
-
-    p.fake.command_models[1].update(downloaded=True)
-    p.js("refreshEngines()")
-    p.wait("$('#smart').options.length === 3")
-    p.select_option("#smart", "judge-big")
-    p.click(row("judge-big") + " >> text=Delete")
-    p.click("#ask >> text=OK")
-    p.wait("$('#smart').options.length === 2")
-    equal("Smart check falls back after delete", p.input_value("#smart"), "judge-small")
-
-    p.key("Control+d")
-    p.wait("Boolean(recording)")
-    check("no delete while dictating", p.is_disabled(row("judge-small") + " >> button"))
-    p.key("Control+d")
-    p.wait("!recording && pending === 0")
-    check("delete again afterwards", p.is_enabled(row("judge-small") + " >> button"))
-    p.fake.hold = True
-    p.js("send([new Float32Array(1600)], 16000, 'en'), refreshModelTables()")
-    check("no delete while words are on the way", p.is_disabled(row("judge-small") + " >> button"))
-    p.wait_for_timeout(200)
-    p.fake.held.pop().fulfill(json={"text": ""})
-    p.wait("pending === 0")
-
-    for m in p.fake.models:
-        m["downloaded"] = False
-    p.js("refreshEngines()")
-    p.wait("engines.models.every(m => !m.downloaded)")
-    check("with no model left one is still selected", p.input_value("#model") != "")
-    p.click("#dictate")
-    p.wait("$('#message span').textContent === 'Download the speech model first.'")
-    check("dictating without a model leads to Settings", p.is_visible("#models-section"))
-    p.close()
-
-
-def test_spoken_commands(open_page):
-    p = open_page()
-    p.new_doc()
-    p.say("He said,")
-    q = p.fake.queries[-1]
-    equal("query", [q["commands"], q["smart"], q["quote"]], ["1", "judge-small", "0"])
-    p.say("“")
-    p.say("it was a nightmare")
-    equal("quote=1 while a quotation is open", p.fake.queries[-1]["quote"], "1")
-    p.say(",", "and more", "”", ".")
-    equal("punctuation and quotes attach", p.texts(), ["He said, “it was a nightmare, and more”."])
-    p.say("Next (")
-    equal("quote=0 once closed", p.fake.queries[-1]["quote"], "0")
-    p.say("aside")
-    p.say(")")
-    equal("no space after an opening bracket", p.texts()[0][-13:], " Next (aside)")
-
-    p.new_doc()
-    p.say("First line\nsecond line\u2029New paragraph.\u2029“Open", "word”")
-    equal("line and paragraph breaks", p.texts(), ["First line\nsecond line", "New paragraph.", "“Open word”"])
-    p.say("\u2029")
-    p.say("After.")
-    equal("a passage that is only a break", p.texts()[3:], ["After."])
-    p.say("\n")
-    p.say("Below.")
-    equal("no space after a line break", p.texts()[-1], "After.\nBelow.")
-
-    p.new_doc()
-    p.keyboard.type("Typed ")
-    p.say(", then")
-    equal("punctuation removes the space before it", p.texts(), ["Typed, then"])
-    p.say({"action": "undo"})
-    equal("undo restores that space too", p.texts(), ["Typed "])
-
-    p.new_doc()
-    p.keyboard.type("Keep this.")
-    p.say("One two.")
-    p.say("Three\u2029four\nfive.")
-    p.say({"action": "undo"})
-    equal("scratch that removes exactly the last passage", p.texts(), ["Keep this. One two."])
-    p.say({"action": "undo"})
-    equal("and again the one before", p.texts(), ["Keep this."])
-    p.say({"action": "undo"})
-    check("nothing left to take back is said", "no dictated words" in p.message(), p.message())
-    equal("text untouched", p.texts(), ["Keep this."])
-
-    p.new_doc()
-    p.say("Dictated.")
-    p.keyboard.type(" typed since")
-    p.say({"action": "undo"})
-    equal("no undo after an edit", p.texts(), ["Dictated. typed since"])
-    check("she is told why", "changed" in p.message(), p.message())
-
-    p.new_doc()
-    p.keyboard.type("typed first ")
-    p.say("then dictated")
-    p.say({"action": "undo"})
-    equal("undo leaves typing alone", p.texts(), ["typed first "])
-    p.say("again")
-    p.key("Control+z")
-    check("⌘Z still works after dictation", "again" not in p.texts()[0], p.texts())
-
-    p.say({"text": "kept words", "warning": "Smart check is not working."})
-    check("warning shown, text kept", p.message() == "Smart check is not working." and "kept words" in p.texts()[0], p.message())
-
-    p.click("#tab-settings")
-    check("help list", all(w in p.inner_text("#command-help") for w in ("begin quote", "scratch that", "tırnak aç", "bunu sil")))
-    p.select_option("#smart", "off")
-    p.say("x")
-    equal("Smart check off", p.fake.queries[-1]["smart"], "")
-    p.uncheck("#commands")
-    p.say("new paragraph")
-    equal("commands off", [p.fake.queries[-1]["commands"], p.fake.queries[-1]["smart"]], ["0", ""])
-    check("then the words are inserted literally", p.texts()[-1].endswith("new paragraph"), p.texts())
-    p.reload()
-    p.wait("doc && doc.id")
-    equal("both settings remembered", [p.is_checked("#commands"), p.input_value("#smart")], [False, "off"])
-    p.fake.judge = {"available": False, "reason": "vocalink-judge is missing"}
-    p.js("refreshEngines()")
-    p.wait("$('#judge-note').textContent.includes('missing')")
-    check("says when Smart check is unavailable", p.is_disabled("#smart"))
-    p.close()
-
-
-def test_read_aloud_and_dictation(open_page):
-    p = open_page()
-    p.new_doc()
-    p.keyboard.type("Read me. And me.")
-    p.click("#tab-voice")
-    p.fake.spoken.clear()
-    p.click('[data-read="paragraph"]')
-    p.wait("reading === null && !$('#pause').disabled === false", timeout=20)
-    p.wait("reading === null", timeout=20)
-    equal("read a paragraph to its end", p.fake.spoken, ["Read me.", "And me."])
-
-    p.new_doc()
-    p.fake.replies = ["Heard you."] * 20
-    p.click("#dictate")
-    p.wait("recording && $('#level i').style.width !== '0%' && parseFloat($('#level i').style.width) > 5", timeout=10)
-    check("the level meter moves", True)
-    p.wait("editor.textContent.includes('Heard you.')", timeout=20)
-    p.click("#dictate")
-    p.wait("pending === 0")
-    check("dictation with a microphone writes text", p.texts()[0].startswith("Heard you."), p.texts())
-
-    p.new_doc()
-    p.fake.hold = True
-    p.js("send([new Float32Array(1600)], 16000, 'en')")
-    p.wait_for_timeout(200)
-    p.click("#quit")
-    p.wait_for_timeout(300)
-    check("quitting waits for passages", "has stopped" not in p.inner_text("body"))
-    p.context.route("**/api/quit", lambda r: r.fulfill(json={}))
-    p.fake.held.pop().fulfill(json={"text": "Last words."})
-    p.wait("document.body.textContent.startsWith('VocalInk has stopped')")
-    check("then quits", True)
-    p.close()
-
-
-def saved_texts(p):
-    """What the server holds for the open document."""
-    p.saved()
-    blocks = p.js("async () => (await (await api('/api/docs/' + doc.id)).json()).blocks")
-    return ["".join(r["text"] for r in b["runs"]) for b in blocks]
-
-
-def test_brackets_and_silent_passages(open_page):
-    p = open_page()
-    p.new_doc()
-    p.say("He left.", "(as I had told him)", "[sic]", "parantez")
-    equal("bracketed passages are written", p.texts(), ["He left. (as I had told him) [sic] parantez"])
-    p.say({"action": "undo"}, "", "", {"action": "undo"})
-    equal("scratch that after a silent passage removes nothing", p.texts(), ["He left. (as I had told him) [sic]"])
-    check("and says so", "nothing was removed" in p.message(), p.message())
-    p.say({"action": "undo"})
-    equal("said again it removes the words before", p.texts(), ["He left. (as I had told him)"])
-    p.close()
-
-
-def test_scratch_that_keeps_the_place(open_page):
-    p = open_page()
-    p.new_doc()
-    p.keyboard.type("First.")
-    p.keyboard.press("Enter")
-    p.keyboard.type("Middle.")
-    p.keyboard.press("Enter")
-    p.keyboard.type("Last.")
-    p.key("ArrowUp")
-    p.key("End")
-    # A browser whose Undo does not give the page back, so the fallback runs.
-    p.js("""() => { const real = document.execCommand.bind(document);
-        document.execCommand = (c, ...a) => c !== 'undo' && c !== 'redo' && real(c, ...a); }""")
-    p.say("Wrong words.")
-    p.say({"action": "undo"})
-    equal("the fallback removes the passage", p.texts(), ["First.", "Middle.", "Last."])
-    p.say("Right words.")
-    equal("the next words go where the removed ones were", p.texts(), ["First.", "Middle. Right words.", "Last."])
-    p.say("One.", "Two.", {"action": "undo"}, {"action": "undo"}, "Three.")
-    equal("also twice in a row", p.texts(), ["First.", "Middle. Right words. Three.", "Last."])
-    p.close()
-
-
-def test_final_line_break(open_page):
-    p = open_page()
-    for name, make in (("dictated", lambda: p.say("One.\n")),
-                       ("typed", lambda: (p.keyboard.type("One."), p.key("Shift+Enter")))):
-        p.new_doc()
-        make()
-        equal(f"{name} line break is saved once", saved_texts(p), ["One.\n"])
-        p.reload()
-        p.wait("doc && doc.id")
-        equal(f"{name}: still once after reload", p.texts(), ["One.\n"])
-        check(f"{name}: the empty line shows", p.js("editor.firstChild.lastChild.nodeName") == "BR", p.js("editor.innerHTML"))
-        p.say("Two.")
-        equal(f"{name}: words go on the new line, without clicking", p.texts(), ["One.\nTwo."])
-    p.new_doc()
-    p.say("A.\n", "B.")
-    p.key("Shift+Enter")
-    p.key("Shift+Enter")
-    equal("two final breaks stay two", saved_texts(p), ["A.\nB.\n\n"])
-    # The shape other engines give: <br> elements.
-    p.js("editor.innerHTML = '<p>Typed.<br><br></p>'")
-    equal("a break written as <br> is one", p.texts(), ["Typed.\n"])
-    p.close()
-
-
-def test_quote_across_paragraphs(open_page):
-    p = open_page()
-    p.new_doc()
-    p.say("“First paragraph.", "\u2029", "more")
-    equal("a quotation stays open in the next paragraph", p.fake.queries[-1]["quote"], "1")
-    p.say("”", "\u2029", "after")
-    equal("until it is closed", p.fake.queries[-1]["quote"], "0")
-    p.close()
-
-
-def test_dash(open_page):
-    p = open_page()
-    p.new_doc()
-    p.say("word —", "next", "and", "—", "then")
-    equal("a dash attaches on both sides", p.texts(), ["word —next and—then"])
-    p.new_doc()
-    p.keyboard.type("typed ")
-    p.say("—last")
-    equal("also over a typed space", p.texts(), ["typed—last"])
-    p.close()
-
-
-def test_punctuation_replaces(open_page):
-    p = open_page()
-    for said, want in (
-            (["home.", "."], "home."), (["home.", ","], "home,"), (["home.", "?"], "home?"),
-            (["home...", "!"], "home!"), (["home.", ", and then"], "home, and then"),
-            (["“Go home.”", ","], "“Go home,”"), (["“Go home.”", "."], "“Go home.”"),
-            (["“Really?”", "."], "“Really?”"), (["“Really?”", ","], "“Really?”"),
-            (["“a nightmare”", "."], "“a nightmare”."), (["at 5 p.m.", ","], "at 5 p.m.,"), (["at 5 p.m.", "."], "at 5 p.m.")):
-        p.new_doc()
-        p.say(*said)
-        equal(f"{said[0]!r} then {said[1]!r}", p.texts(), [want])
-    p.new_doc()
-    p.say("home.", ",")
-    p.say({"action": "undo"})
-    equal("scratch that gives the old mark back", p.texts(), ["home."])
-    p.new_doc()
-    p.keyboard.type("typed.")
-    p.say(",")
-    equal("a mark she typed is left alone", p.texts(), ["typed.,"])
-    p.close()
-
-
-def test_model_while_recording(open_page):
-    p = open_page()
-    p.new_doc()
-    p.click("#tab-voice")
-    p.select_option("#lang", "tr")
-    p.click("#dictate")
-    p.wait("Boolean(recording)")
-    p.select_option("#lang", "en")
-    equal("the other language picks its own model", p.input_value("#model"), "cohere-transcribe-2.0")
-    before = len(p.fake.queries)
-    end = time.time() + 15
-    while len(p.fake.queries) == before and time.time() < end:
-        p.wait_for_timeout(50)
-    q = p.fake.queries[-1]
-    equal("the old language keeps a model that knows it", [q["lang"], q["model"]], ["tr", "whisper-large-v3-turbo"])
-    p.click("#dictate")
-    p.wait("pending === 0")
-    p.close()
-
-
-def test_text_size_undo(open_page):
-    p = open_page()
-    p.new_doc()
-    p.keyboard.type("big word")
-    for _ in range(4):
-        p.keyboard.press("Shift+ArrowLeft")
-    p.click("#tab-style")
-    p.select_option("#selsize", "18")
-    for keys in ["Control+z"] * 4 + ["Control+Shift+z"] * 4:
-        p.key(keys)
-        check(f"no size-7 text after {keys}", p.js("!editor.querySelector('font[size]')"), p.js("editor.innerHTML"))
-    equal("the words are intact", p.texts(), ["big word"])
-    p.close()
-
-
-def test_settings_on_a_laptop(open_page):
-    p = open_page()
-    p.set_viewport_size({"width": 1280, "height": 800})
-    # As many models as the program really offers.
-    p.fake.models += [model(f"extra-{i}", name, 1_000_000_000) for i, name in enumerate(
-        ("Qwen3-ASR 1.7B", "Cohere Transcribe 2 (English only)", "Whisper small (light, less accurate)"))]
-    p.fake.command_models.append(model("judge-third", "Third judge", 3_000_000_000))
-    p.js("refreshEngines()")
-    p.click("#tab-settings")
-    p.wait("document.querySelectorAll('.models li').length === 9")
-    check("the panel is capped", p.js("$('#panel-settings').offsetHeight") <= 360, p.js("$('#panel-settings').offsetHeight"))
-    hidden = p.js("""(() => { const box = $('#panel-settings').getBoundingClientRect();
-        return [...document.querySelectorAll('.models li button')].filter(b => { const r = b.getBoundingClientRect();
-            return r.bottom > box.bottom || r.top < box.top; }).map(b => b.closest('li').dataset.id); })()""")
-    equal("every Download and Delete shows without scrolling", hidden, [])
-    SCREENS.mkdir(exist_ok=True)
-    p.screenshot(path=SCREENS / "laptop-settings.png")
-    p.reload()
-    p.wait("doc && doc.id")
-    check("the app does not open on Settings", p.is_visible("#panel-file") and not p.is_visible("#panel-settings"))
-    p.evaluate("localStorage.setItem('vocalink.tab', 'settings')")
-    p.reload()
-    p.wait("doc && doc.id")
-    check("even if it was remembered before", not p.is_visible("#panel-settings"))
-    p.close()
-
-
-def test_turkish_keyboard(open_page):
-    p = open_page(mac=True)
-    p.new_doc()
     check("⌘⇧7 printing / is ⌘/", p.press_event(key="/", code="Digit7", metaKey=True, shiftKey=True))
-    check("and shows the shortcuts", p.is_visible("#panel-settings"))
-    rate = lambda: float(p.input_value("#rate"))
-    for key, code, want in ((";", "Backslash", 0.9), (":", "Slash", 1.0), ("<", "Comma", 0.9), (">", "Period", 1.0)):
+    check("and shows the shortcuts", p.is_visible("dialog.sheet"))
+    p.key("Escape")
+    for key, code, want in ((";", "Backslash", "0.9"), (":", "Slash", "1.0"), ("<", "Comma", "0.9"), (">", "Period", "1.0")):
         p.press_event(key=key, code=code, metaKey=True, shiftKey=True)
-        equal(f"⌘⇧ with {key}", rate(), want)
+        equal(f"⌘⇧ with {key}", p.js("app.prefs.get('rate')"), want)
+    p.js("window.vocalink.run('new')")
+    p.wait("app.docs.tabs.length === 2")
+    check("the Mac menu reaches the actions", True)
     p.close()
+
+
+def test_microphone(open_page):
+    p = open_page()
+    p.click("#empty >> text=New document")
+    p.wait("Boolean(app.docs.current)")
+    state = lambda: p.get_attribute("#dictate", "data-state")
+    equal("idle", [state(), p.inner_text("#mic-label")], ["idle", "Click and speak"])
+    p.click("#dictate")
+    equal("listening", [state(), p.get_attribute("#dictate", "aria-pressed")], ["listening", "true"])
+    equal("level ring", p.js("document.querySelector('#level').style.getPropertyValue('--level')"), "0.5")
+    p.js("voice.say({ level: 0.2 })")
+    equal("a level alone keeps the state", state(), "listening")
+    p.js("voice.say({ state: 'thinking' }); voice.say({ heard: 'the last words' })")
+    equal("thinking, and what was heard", [state(), p.inner_text("#heard")], ["thinking", "the last words"])
+    p.js("voice.say({ state: 'finishing' })")
+    equal("finishing looks like thinking", [state(), p.inner_text("#mic-label")], ["thinking", "Writing…"])
+    p.js("voice.on = false; voice.say()")
+    equal("without detail the state is derived", state(), "idle")
+    p.click("#read")
+    equal("read aloud from here", p.js("reader.calls"), ["start here"])
+    check("reading controls show", p.is_visible("#pause") and p.is_visible("#stop") and not p.is_visible("#read"))
+    p.click("#pause")
+    equal("paused", p.get_attribute("#pause", "aria-label"), "Resume reading")
+    p.click("#next")
+    p.click("#prev")
+    p.click("#stop")
+    equal("controls", p.js("reader.calls.slice(1)"), ["pause", "skip 1", "skip -1", "stop"])
+    p.close()
+
+    p = open_page(voice=False)
+    p.new_doc("text")
+    check("without the voice modules the page works", p.texts() == ["text"])
+    check("and the button says so", "not available" in p.inner_text("#mic-label"))
+    p.click("#dictate", force=True)
+    p.wait("document.querySelector('#toasts').textContent.includes('not available')")
+    p.click("#read", force=True)
+    check("also when pressed", True)
+    p.close()
+
+
+def test_settings_models(open_page):
+    p = open_page()
+    p.new_doc()
+    p.key("Control+Comma")
+    p.wait("Boolean(document.querySelector('.model'))")
+    text = p.dialog()
+    for part in ("Best speech", "Recommended", "2.4 GB download", "needs 2.9 GB of memory", "about 97 of 100 words right", "MIT", "Quick",
+                 "3 more models are not listed", "huggingface.co"):
+        check("model list shows " + part, part in text, text)
+    p.shot("settings")
+    row = lambda id: f'.model[data-id="{id}"]'
+    p.click(row("speech-light") + " >> button:text-is('Download')")
+    check("a download says who sees the IP address", "huggingface.co" in p.dialog() and "IP address" in p.dialog())
+    p.wait("document.querySelectorAll('dialog[open]').length === 2", timeout=3)
+    p.button("Not now")
+    equal("Not now starts nothing", p.fake.downloaded, [])
+    p.click(row("speech-light") + " >> button:text-is('Download')")
+    p.button("Just this once")
+    equal("once", p.fake.downloaded, [("speech-light", "once=1")])
+    p.wait(f"""Boolean(document.querySelector('{row("speech-light")} progress'))""")
+    p.fake.speech[1]["progress"] = p.fake.speech[1]["bytes"] // 2
+    p.wait(f"""document.querySelector('{row("speech-light")}').textContent.includes('50 %')""")
+    check("progress is polled", True)
+    p.click(row("speech-light") + " >> button:text-is('Cancel')")
+    p.wait(f"""document.querySelector('{row("speech-light")}').textContent.includes('Download')""")
+    equal("cancel", p.fake.deleted, ["speech-light"])
+    p.fake.speech[1]["error"] = "No space left."
+    p.js("app.refreshEngines()")
+    p.wait("document.querySelector('dialog').textContent.includes('No space left.')")
+    p.click(row("speech-light") + " >> button:text-is('Retry')")
+    p.button("Always")
+    equal("Always switches the network on", [p.js("app.settings.network"), p.fake.downloaded[-1]], [True, ("speech-light", "")])
+    for m in p.fake.speech:
+        m.update(downloaded=True, progress=None, error=None)
+    p.js("app.refreshEngines()")
+    p.wait(f"""document.querySelector('{row("speech-light")}').textContent.includes('Delete')""")
+    check("the recommended one is used", "In use" in p.inner_text(row("speech-best")))
+    p.click(row("speech-light") + " >> button:text-is('Use')")
+    equal("Use", [p.js("app.prefs.get('model.en')"), "In use" in p.inner_text(row("speech-light"))], ["speech-light", True])
+    p.click(row("speech-light") + " >> button:text-is('Delete')")
+    check("deleting says the space freed", "frees 500 MB" in p.dialog(), p.dialog())
+    p.button("Cancel")
+    equal("Cancel keeps it", p.fake.deleted, ["speech-light"])
+    p.click(row("speech-light") + " >> button:text-is('Delete')")
+    p.button("Delete")
+    p.wait("app.prefs.get('model.en') === undefined")
+    equal("deleted, and not chosen any more", p.fake.deleted[-1], "speech-light")
+    p.js("voice.on = true; voice.say({ state: 'listening' }); app.emit('settings')")
+    check("no delete while dictating", p.is_disabled(row("speech-best") + " >> button:text-is('Delete')"))
+    p.js("voice.on = false; voice.say({ state: 'idle' }); app.emit('settings')")
+    p.select_option("#assistant-other", "off")
+    equal("no assistant", p.js("app.prefs.get('assistant')"), "off")
+    p.select_option("#engine", "cloud")
+    equal("engine", p.js("app.prefs.get('engine')"), "cloud")
+    check("Apple dictation is greyed with the reason", p.js("document.querySelector('#engine option[value=apple]').disabled") and "needs a Mac" in p.dialog())
+    p.select_option("#lang", "tr")
+    p.wait("app.settings.language === 'tr'")
+    equal("language of the document and the app", p.doc()["settings"]["lang"], "tr")
+    p.close()
+
+
+def test_settings_others(open_page):
+    p = open_page()
+    p.new_doc("Words")
+    p.js("app.show('settings/voice')")
+    p.click("#commands")
+    p.click("#instructions")
+    p.wait("document.querySelector('#voice').options.length === 2")
+    p.select_option("#voice", "Test voice")
+    p.fill("#rate", "1.4")
+    equal("voice choices", p.js("['commands', 'instructions', 'voice.en', 'rate'].map(k => app.prefs.get(k))"), ["0", "0", "Test voice", "1.4"])
+
+    p.click(".settings nav >> text=Network & cloud")
+    check("the switch is off by default and explained", not p.is_checked("#network-switch") and "nothing leaves this computer" in p.dialog())
+    p.click("#network-switch")
+    p.wait("app.settings.network && document.querySelector('#network').textContent === 'Network on'")
+    p.click("#network-switch")
+    p.wait("!app.settings.network")
+    check("on and off", True)
+    p.select_option("#assistant-service", "anthropic")
+    equal("a suggestion fills in", [p.input_value("#assistant-kind"), p.input_value("#assistant-url")], ["anthropic", "https://api.anthropic.com/v1"])
+    p.fill("#assistant-key", "sk-test-secret")
+    p.click(".service >> nth=1 >> text=Save")
+    p.wait("app.settings.cloud.assistant.has_key")
+    p.wait("document.querySelector('#assistant-key').value === ''")
+    check("the key is never shown back", "sk-test-secret" not in p.js("document.body.innerHTML + JSON.stringify(app.settings)"))
+    p.click(".settings >> text=Forget the key")
+    p.wait("!app.settings.cloud.assistant.has_key")
+
+    p.click(".settings nav >> text=Look")
+    for theme in ("dark", "sepia", "light"):
+        p.select_option("#theme", theme)
+        equal(theme, p.js("document.documentElement.dataset.theme"), theme)
+    p.select_option("#theme", "dark")
+    p.select_option("#zoom", "1.3")
+    equal("zoom", p.js("document.querySelector('#mount').style.zoom"), "1.3")
+    p.select_option("#zoom", "1")
+    p.check("#typewriter")
+    p.check("#mono")
+    p.click(".settings nav >> text=Document")
+    p.select_option("#docfont", "Georgia")
+    p.select_option("#docsize", "14")
+    p.select_option("#page-size", "a5")
+    p.select_option("#orientation", "l")
+    p.fill("#names", "Ayşe, Deniz")
+    p.key("Tab")
+    p.click(".settings nav >> text=Shortcuts")
+    check("shortcuts are listed", "Ctrl+K" in p.dialog())
+    p.button("Done")
+    p.saved()
+    s = p.context.request.get(f"{p.base}/api/docs/{p.doc()['id']}").json()["settings"]
+    equal("document settings are stored", [s["font"], s["size"], s["page"], s["landscape"], s["names"]], ["Georgia", 14, "a5", True, "Ayşe, Deniz"])
+    p.reload()
+    equal("the theme is remembered", p.js("document.documentElement.dataset.theme"), "dark")
+    p.js("app.editor.focus()")
+    p.key("Control+End")
+    for _ in range(30):
+        p.pg.keyboard.press("Enter")
+    p.type("middle")
+    y = p.js("getSelection().getRangeAt(0).getBoundingClientRect().top / innerHeight")
+    check("typewriter keeps the line in the middle", 0.3 < y < 0.6, y)
+    p.emulate_media(media="print")
+    equal("printing is black on white", p.js("(() => { const s = getComputedStyle(document.querySelector('.vi-page')); return [s.color, s.backgroundColor] })()"),
+          ["rgb(0, 0, 0)", "rgb(255, 255, 255)"])
+    check("bars are not printed", not any(p.is_visible(s) for s in ("#top", "#status", "#dock", "#formatbar")))
+    p.emulate_media(media="screen")
+    p.key("Control+Shift+F")
+    check("focus mode hides the bars and dims", p.js("""[getComputedStyle(document.querySelector('#top')).opacity !== '1',
+        getComputedStyle(document.querySelector('.vi-page > p')).opacity !== '1']""") == [True, True])
+    p.wait("getComputedStyle(document.querySelector('.vi-page > p:last-child')).opacity === '1'")
+    check("but not the paragraph being written", True)
+    p.key("Control+Shift+F")
+    p.click("#goal")
+    p.fill("dialog input", "3")
+    p.button("Set")
+    equal("word goal, counted from this start", p.inner_text("#goal-text"), "1 / 3 words")
+    p.js("app.editor.focus()")
+    p.type(" two three")
+    p.wait("document.querySelector('#goal-text').textContent === '3 / 3 words ✓'")
+    check("counts this session's words", True)
+    p.close()
+
+
+def test_languages(open_page):
+    p = open_page()
+    p.new_doc("مرحبا")
+    p.js("app.docs.change({ lang: 'ar' })")
+    equal("a right-to-left document", p.js("getComputedStyle(document.querySelector('.vi-page')).direction"), "rtl")
+    equal("language in the status line", p.inner_text("#language"), "العربية")
+    p.new_doc("x")
+    p.js("app.docs.change({ lang: 'en' })")
+    equal("another reads left to right", p.js("getComputedStyle(document.querySelector('.vi-page')).direction"), "ltr")
+    p.close()
+
+
+def test_screens(open_page):
+    for theme, scheme in (("light", "light"), ("dark", "dark"), ("sepia", "light")):
+        p = open_page(color_scheme=scheme)
+        if theme == "sepia":
+            p.js("app.view.set('theme', 'sepia')")
+        p.shot(f"{theme}-empty")
+        p.new_doc(title="The Secret Garden")
+        p.type("Chapter One")
+        p.key("Control+Alt+1")
+        p.key("End")
+        p.key("Enter")
+        p.type("“It was a nightmare,” they said. The door was open. Nobody answered, and the harbour stayed quiet until morning.")
+        p.saved()
+        p.shot(f"{theme}-rich")
+        if theme != "sepia":
+            p.new_doc(mode="markdown", title="Notes")
+            for line in ("# Shopping", "", "Some **bold** and *italic* words.", "", "- milk", "- [ ] bread", "", "> A quotation."):
+                p.type(line)
+                p.key("Enter", 20)
+            p.js("app.sidebar.show('library')")
+            p.shot(f"{theme}-markdown")
+            p.set_viewport_size({"width": 720, "height": 760})
+            p.js("app.sidebar.toggle()")
+            p.shot(f"{theme}-narrow")
+            check(f"{theme}: nothing is cut off at 720 px", p.js("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#top button, #status button, #dictate')].filter(e => e.offsetParent && !e.closest('#tabs')).every(e => e.getBoundingClientRect().right <= innerWidth)"))
+            p.key("Control+Comma")
+            p.shot(f"{theme}-narrow-settings")
+        p.close()
+    check("screenshots saved", len(list(SCREENS.glob("*.png"))) >= 8)
 
 
 def main():
+    global server_dir, server_port
     if not BINARY.exists():
         raise SystemExit(f"FAIL build first: {BINARY} is missing")
     names = [a for a in sys.argv[1:] if "/" not in a]
@@ -921,13 +1055,11 @@ def main():
         tests = tests[i - 1::n]
     tmp = Path(tempfile.mkdtemp(prefix="vocalink-ui-"))
     server, port = start_server(tmp)
+    server_dir, server_port = tmp, port
     key = (tmp / "data" / "session").read_text()
     try:
-        (tmp / "mic.wav").write_bytes(speech_like())
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(args=[
-                "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-                f"--use-file-for-fake-audio-capture={tmp / 'mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
+            browser = pw.chromium.launch()
             for test in tests:
                 print("--", test.__name__[5:], flush=True)
                 opened = []

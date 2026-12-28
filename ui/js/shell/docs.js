@@ -1,0 +1,464 @@
+// The open documents: what they hold, saving, files, closing.
+
+import { GONE } from "../core/api.js";
+import { dialog } from "../core/dialogs.js";
+import { h } from "../core/dom.js";
+
+const SOON = 700, RETRY = 3000;
+
+export function createDocs(app) {
+  // id -> { doc, changes, saved, timer, chain }
+  const open = new Map();
+  let order = [], current = null, quitting = false, gone = null;
+
+  const entryOf = (id = current) => open.get(id);
+  const hasText = (id) => app.editor.blocks(id).some((b) => b.runs.some((r) => r.text.trim()));
+  const unsaved = ({ doc, changes, saved }) => {
+    if (doc.home.kind === "draft") return hasText(doc.id);
+    if (doc.home.kind === "file") return doc.rev !== doc.home.saved_rev || changes !== saved;
+    return false;
+  };
+  const view = (entry) => ({ ...entry.doc, unsaved: unsaved(entry), pending: entry.changes !== entry.saved });
+  const name = (doc) => doc.title || "Untitled";
+
+  function remember() {
+    app.prefs.set("tabs", JSON.stringify(order));
+    app.prefs.set("doc", current);
+  }
+  function listed() {
+    remember();
+    app.emit("documents");
+  }
+
+  // ---------------------------------------------------------------- saving
+
+  function changed(id) {
+    const entry = open.get(id);
+    if (!entry) return;
+    entry.changes++;
+    // Not put off by further typing: every change is stored within a second.
+    entry.timer ||= setTimeout(() => save(entry), SOON);
+    app.emit("changed", id);
+  }
+
+  // Saves run one after another, so revisions never race.
+  function save(entry, keepalive) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    return (entry.chain = entry.chain.then(async () => {
+      if (entry.changes === entry.saved) return;
+      const upTo = entry.changes;
+      const { doc } = entry;
+      doc.blocks = app.editor.blocks(doc.id);
+      try {
+        const body = JSON.stringify(doc);
+        const { rev } = await app.api(`/api/docs/${doc.id}`, {
+          method: "PUT", json: doc,
+          // A browser only sends small requests on while the page goes away.
+          keepalive: keepalive && body.length < 60_000,
+        });
+        doc.rev = rev;
+        entry.saved = upTo;
+        gone?.close();
+        gone = null;
+        entry.failed = false;
+      } catch (e) {
+        entry.failed = true;
+        if (e.code === "conflict") await copy(entry, upTo).catch(failed);
+        else failed(e);
+        if (entry.saved < upTo && open.get(doc.id) === entry) entry.timer ||= setTimeout(() => save(entry), RETRY);
+      }
+      app.emit("changed", entry.doc.id);
+    }));
+  }
+
+  function failed(e) {
+    if (e.code === "gone") gone = app.message(GONE, { kind: "error", sticky: true });
+    else app.message(e.message, { kind: "error" });
+  }
+
+  // Another window saved this document meanwhile: keep both versions.
+  async function copy(entry, upTo) {
+    const old = entry.doc;
+    const doc = await app.api("/api/docs", { method: "POST", json: { ...old, title: name(old) + " (copy)" } });
+    // Typed while the copy was made.
+    doc.blocks = app.editor.blocks(old.id);
+    app.editor.open(doc);
+    const later = entry.changes !== upTo;
+    const next = { doc, changes: later ? 1 : 0, saved: 0, timer: null, chain: Promise.resolve() };
+    open.set(doc.id, next);
+    order[order.indexOf(old.id)] = doc.id;
+    open.delete(old.id);
+    if (current === old.id) display(doc.id);
+    app.editor.close(old.id);
+    if (later) save(next);
+    listed();
+    app.message(`This document was also changed in another window. What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
+  }
+
+  // What was typed is stored by the server. False, and said, when it is not.
+  async function flush(id = current) {
+    const entry = open.get(id);
+    if (!entry) return true;
+    await save(entry);
+    // A conflict has moved the text to a copy, which is stored.
+    if (!open.has(id) || entry.changes === entry.saved) return true;
+    app.message("Your latest changes could not be saved yet, so the document stays open.", { kind: "error" });
+    return false;
+  }
+
+  // ---------------------------------------------------------------- tabs
+
+  function add(doc) {
+    if (open.has(doc.id)) return;
+    app.editor.open(doc);
+    open.set(doc.id, { doc, changes: 0, saved: 0, timer: null, chain: Promise.resolve() });
+    order.push(doc.id);
+  }
+
+  function display(id) {
+    current = id;
+    app.editor.show(id);
+    remember();
+    app.emit("document", id);
+  }
+
+  function show(id) {
+    if (!open.has(id) || id === current) return;
+    display(id);
+    app.editor.focus();
+    listed();
+  }
+
+  async function openDoc(id) {
+    if (!open.has(id)) add(await app.api(`/api/docs/${id}`));
+    show(id);
+    app.editor.focus();
+    listed();
+  }
+
+  async function create({ title = "Untitled", mode = "rich", blocks = [] } = {}) {
+    const from = entryOf()?.doc.settings;
+    const settings = from ? { ...from, names: "" } : { lang: app.settings.language || "en" };
+    const doc = await app.api("/api/docs", { method: "POST", json: { title, mode, blocks, settings } });
+    add(doc);
+    show(doc.id);
+    return doc.id;
+  }
+
+  // Takes it off the screen, saved or not.
+  function drop(id) {
+    const entry = open.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    const at = order.indexOf(id);
+    order.splice(at, 1);
+    open.delete(id);
+    if (current === id) {
+      current = null;
+      const next = order[Math.min(at, order.length - 1)];
+      app.editor.close(id);
+      if (next) display(next);
+      else app.emit("document", null);
+    } else app.editor.close(id);
+    listed();
+  }
+
+  const trash = (id) => app.api(`/api/docs/${id}`, { method: "DELETE" }).then(() => drop(id));
+
+  // Settles what is not saved before a document goes. False: the user wants to stay.
+  async function settle(id) {
+    if (!(await flush(id))) return false;
+    const entry = open.get(id);
+    if (!entry) return true;
+    const { doc } = entry;
+    if (doc.home.kind === "draft" && !hasText(id)) {
+      await trash(id);
+      return true;
+    }
+    if (!unsaved(entry)) return true;
+    show(id);
+    const draft = doc.home.kind === "draft";
+    const choice = await app.ask({
+      title: draft ? `Save “${name(doc)}”?` : `Save the changes to “${name(doc)}”?`,
+      text: draft ? "It has no file yet." : `The file ${doc.home.path} still has the old text.`,
+      buttons: draft
+        ? [{ label: "Cancel", value: null }, { label: "Delete", value: "trash", kind: "danger-text" },
+          { label: "Keep in VocalInk", value: "keep" }, { label: "Save…", value: "save", kind: "primary" }]
+        : [{ label: "Cancel", value: null }, { label: "Don’t save", value: "trash", kind: "danger-text" },
+          { label: "Save", value: "save", kind: "primary" }],
+    });
+    if (!choice) return false;
+    if (choice === "trash") {
+      // Delete means trash: the words can still be found there.
+      await trash(id);
+      return true;
+    }
+    if (choice === "save") {
+      const done = await (draft ? saveAs(id) : saveFile(id));
+      if (!done) return false;
+      // A copy in Downloads leaves the draft without a home of its own.
+      if (done === "exported") await keep(id);
+      return true;
+    }
+    await keep(id);
+    return true;
+  }
+
+  async function keep(id) {
+    const { home } = await app.api(`/api/docs/${id}/keep`, { method: "POST" });
+    const entry = open.get(id);
+    if (entry) entry.doc.home = home;
+    listed();
+  }
+
+  async function close(id = current) {
+    if (!open.has(id)) return false;
+    if (id === current && !(await app.quietVoice())) return false;
+    if (!(await settle(id))) return false;
+    drop(id);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- files
+
+  function notes(list) {
+    if (list?.length) app.message(list.join(" "), { sticky: true });
+  }
+
+  // A document as the server has it now.
+  function adopt(doc) {
+    const entry = open.get(doc.id);
+    if (!entry) return add(doc);
+    if (entry.doc.rev === doc.rev) return void (entry.doc.home = doc.home);
+    entry.doc = doc;
+    entry.saved = entry.changes;
+    app.editor.replace(doc);
+    if (doc.id === current) app.emit("document", doc.id);
+  }
+
+  async function arrived(docs) {
+    for (const doc of docs) adopt(doc);
+    if (docs.length) show(docs.at(-1).id);
+    listed();
+  }
+
+  async function upload(files) {
+    for (const file of files) {
+      try {
+        const answer = await app.api(`/api/files/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+        await arrived(answer.docs);
+        notes(answer.notes);
+      } catch (e) {
+        app.message(`${file.name}: ${e.message}`, { kind: "error" });
+      }
+    }
+  }
+
+  async function openFile() {
+    for (const id of order) await flush(id);
+    const answer = await app.api("/api/files/open", { method: "POST" });
+    if (answer.dialog === false) return document.querySelector("#file").click();
+    if (answer.cancelled) return;
+    await arrived(answer.docs);
+    notes(answer.notes);
+  }
+
+  // Files opened from outside, in the Finder.
+  async function takePending() {
+    const { docs } = await app.api("/api/files/pending");
+    for (const id of docs) {
+      try {
+        if (open.has(id)) await flush(id);
+        await arrived([await app.api(`/api/docs/${id}`)]);
+      } catch (e) {
+        app.message(e.message, { kind: "error" });
+      }
+    }
+  }
+
+  async function chooseFormat(doc, title, label) {
+    const formats = await app.api("/api/formats");
+    const preferred = doc.home.format || formats.find((f) => f.available && f.mode === doc.mode)?.id;
+    return dialog({ title, className: "ask formats" }, (el, done) => {
+      el.append(h("form", {
+        onsubmit: (e) => {
+          e.preventDefault();
+          done(new FormData(e.target).get("format"));
+        },
+      },
+        h("h2", {}, title),
+        h("div", { class: "choices" }, formats.map((f) => h("label", { class: f.available ? "" : "off" },
+          h("input", { type: "radio", name: "format", value: f.id, checked: f.id === preferred, disabled: !f.available, autofocus: f.id === preferred }),
+          h("span", {}, f.name, " ", h("small", {}, "." + f.extensions[0])),
+          !f.available && h("small", { class: "why" }, f.reason)))),
+        h("div", { class: "buttons" },
+          h("button", { type: "button", onclick: () => done(null) }, "Cancel"),
+          h("button", { type: "submit", class: "primary" }, label))));
+    });
+  }
+
+  // True when the file now holds the document; "exported" when only a copy could be made.
+  async function saveAs(id = current, format) {
+    if (!(await flush(id))) return false;
+    const entry = open.get(id);
+    format ||= await chooseFormat(entry.doc, "Save as", "Save");
+    if (!format) return false;
+    const answer = await app.api(`/api/docs/${id}/save-as`, { method: "POST", json: { format } });
+    if (answer.cancelled) return false;
+    if (answer.dialog === false) return (await exportDoc(id, format)) && "exported";
+    entry.doc.home = answer.home;
+    listed();
+    app.emit("changed", id);
+    app.message(`Saved as ${answer.home.path}`, { kind: "done" });
+    notes(answer.notes);
+    return true;
+  }
+
+  async function saveFile(id = current, force = false) {
+    if (!(await flush(id))) return false;
+    const entry = open.get(id);
+    if (!entry) return false;
+    if (entry.doc.home.kind === "draft") return saveAs(id);
+    if (entry.doc.home.kind === "library") {
+      app.message("Kept in VocalInk. Use “Save as” to make a file of it.", { kind: "done" });
+      return true;
+    }
+    try {
+      const answer = await app.api(`/api/docs/${id}/save`, { method: "POST", json: { force } });
+      entry.doc.home = answer.home;
+      listed();
+      app.emit("changed", id);
+      notes(answer.notes);
+      return true;
+    } catch (e) {
+      if (e.code === "no_file") return saveAs(id);
+      if (e.code !== "changed_on_disk") throw e;
+      const choice = await app.ask({
+        title: "The file was changed by another program",
+        text: "Overwrite it with what you see here, or open the file again? Nothing is lost: what is replaced is kept.",
+        buttons: [{ label: "Cancel", value: null }, { label: "Open it again…", value: "reload" }, { label: "Overwrite", value: "force", kind: "primary" }],
+      });
+      if (choice === "force") return saveFile(id, true);
+      if (choice === "reload") await openFile();
+      return false;
+    }
+  }
+
+  async function exportDoc(id = current, format) {
+    if (!(await flush(id))) return false;
+    format ||= await chooseFormat(open.get(id).doc, "Export a copy to Downloads", "Export");
+    if (!format) return false;
+    const answer = await app.api(`/api/docs/${id}/export?format=${encodeURIComponent(format)}`, { method: "POST" });
+    app.message(`Saved as ${answer.path}` + (answer.notes.length ? `. Note: ${answer.notes.join("; ")}.` : ""), { kind: "done", sticky: true });
+    return true;
+  }
+
+  // ---------------------------------------------------------------- about the document
+
+  function setTitle(id = current, title) {
+    open.get(id).doc.title = title;
+    changed(id);
+    listed();
+  }
+
+  function change(part) {
+    const entry = entryOf();
+    if (!entry) return;
+    Object.assign(entry.doc.settings, part);
+    app.editor.setSettings(entry.doc.settings);
+    changed(entry.doc.id);
+    app.emit("document", current);
+  }
+
+  // Moves to the trash from the library, with a way back.
+  async function remove(id) {
+    if (id === current) await app.quietVoice();
+    if (open.has(id) && !(await flush(id))) return;
+    const doc = await app.api(`/api/docs/${id}`);
+    await trash(id);
+    listed();
+    app.message(`Moved “${name(doc)}” to the trash.`, {
+      actions: [{
+        label: "Undo",
+        run: async () => {
+          const back = await app.api("/api/docs", { method: "POST", json: doc });
+          if (doc.home.kind !== "draft") await app.api(`/api/docs/${back.id}/keep`, { method: "POST" });
+          await openDoc(back.id);
+        },
+      }],
+    });
+  }
+
+  // Also what closing the app's window does.
+  async function quit() {
+    if (quitting) return;
+    quitting = true;
+    try {
+      if (!(await app.quietVoice())) return;
+      for (const id of [...order]) if (!(await settle(id))) return;
+      for (const id of [...order]) if (!(await flush(id))) return;
+      await app.api("/api/quit", { method: "POST" }).catch(() => {});
+      document.body.replaceChildren(h("p", { class: "stopped" }, "VocalInk has stopped. You can close this window."));
+      window.ipc?.postMessage("exit");
+    } finally {
+      quitting = false;
+    }
+  }
+
+  async function restore() {
+    let ids = [];
+    try {
+      ids = JSON.parse(app.prefs.get("tabs")) || [];
+    } catch {}
+    const last = app.prefs.get("doc");
+    // The old page remembered only one document.
+    if (!ids.length && last) ids = [last];
+    const known = new Set((await app.api("/api/docs")).map((d) => d.id));
+    for (const id of ids.filter((id) => known.has(id))) {
+      try {
+        add(await app.api(`/api/docs/${id}`));
+      } catch (e) {
+        app.message(e.message, { kind: "error" });
+      }
+    }
+    if (order.length) display(open.has(last) ? last : order[0]);
+    else app.emit("document", null);
+    listed();
+  }
+
+  function move(id, to) {
+    order.splice(order.indexOf(id), 1);
+    order.splice(to, 0, id);
+    listed();
+  }
+
+  addEventListener("beforeunload", (e) => {
+    if (![...open.values()].some((x) => x.changes !== x.saved) && !app.voiceBusy()) return;
+    e.preventDefault();
+    e.returnValue = true; // Safari
+  });
+  const saveAll = (keepalive) => open.forEach((entry) => save(entry, keepalive));
+  document.addEventListener("visibilitychange", () => document.hidden && saveAll());
+  addEventListener("pagehide", () => saveAll(true));
+
+  return {
+    get current() {
+      const entry = entryOf();
+      return entry ? view(entry) : null;
+    },
+    get tabs() {
+      return order.map((id) => view(open.get(id)));
+    },
+    // Nothing typed is waiting to be stored.
+    get stored() {
+      return [...open.values()].every((x) => x.changes === x.saved);
+    },
+    failed: (id = current) => Boolean(open.get(id)?.failed),
+    changed, flush, create, show, close, move, openFile, upload, takePending, saveAs, setTitle, change, remove, quit, restore,
+    open: openDoc,
+    save: saveFile,
+    export: exportDoc,
+    adopt: (doc) => (adopt(doc), listed()),
+  };
+}

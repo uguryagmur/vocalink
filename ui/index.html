@@ -5,140 +5,86 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VocalInk</title>
 <link rel="icon" href="/icon.png">
-<link rel="stylesheet" href="/style.css">
-<style id="pagecss"></style>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/page.css">
+<link rel="stylesheet" href="/css/shell.css">
+<link rel="stylesheet" href="/css/dialogs.css">
+<script src="/js/core/early.js"></script>
+<script type="module" src="/js/main.js"></script>
 </head>
-<body>
-<header>
-  <div class="row" id="topbar">
-    <span class="brand"><img src="/icon.png" alt="">VocalInk</span>
-    <input id="title" type="text" placeholder="Title of the document" aria-label="Title of the document" spellcheck="false">
-    <span id="saved" class="muted"></span>
-    <button id="dictate" class="big">🎙 Dictate</button>
-    <span id="level" title="Microphone level"><i></i></span>
-    <button id="quit" class="right">Quit</button>
-  </div>
-
-  <div id="tabs" role="tablist" aria-label="Menu">
-    <button role="tab" id="tab-file" aria-controls="panel-file" data-tab="file">File</button>
-    <button role="tab" id="tab-style" aria-controls="panel-style" data-tab="style">Style</button>
-    <button role="tab" id="tab-voice" aria-controls="panel-voice" data-tab="voice">Voice &amp; AI</button>
-    <button role="tab" id="tab-settings" aria-controls="panel-settings" data-tab="settings">Settings</button>
-  </div>
-
-  <div class="row" role="tabpanel" id="panel-file" aria-labelledby="tab-file">
-    <select id="docs" title="Your documents" aria-label="Your documents"></select>
-    <button id="new">New</button>
-    <button id="import">Open Word file…</button>
-    <input id="file" type="file" accept=".docx" hidden>
-    <button id="export">Save as Word</button>
-    <button id="print">Print</button>
-    <button id="history">History</button>
-    <button id="delete">Delete</button>
-  </div>
-
-  <div class="row" role="tabpanel" id="panel-style" aria-labelledby="tab-style" hidden>
-    <select id="style" title="Paragraph style">
-      <option value="p">Normal</option><option value="title">Title</option>
-      <option value="h1">Heading 1 (chapter)</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option>
-    </select>
-    <select id="selfont" title="Font of the selected text"><option value="">Font</option></select>
-    <select id="selsize" title="Size of the selected text"><option value="">Size</option></select>
-    <button data-cmd="bold" title="Bold"><b>B</b></button>
-    <button data-cmd="italic" title="Italic"><i>I</i></button>
-    <button data-cmd="underline" title="Underline"><u>U</u></button>
-    <button data-cmd="justifyLeft" title="Align left">⇤</button>
-    <button data-cmd="justifyCenter" title="Centre">↔</button>
-    <button data-cmd="justifyRight" title="Align right">⇥</button>
-    <button data-cmd="justifyFull" title="Justify">☰</button>
-    <span class="group">Page:
-      <select id="page-size" title="Paper size"><option value="a4">A4</option><option value="letter">US Letter</option><option value="a5">A5</option><option value="b5">B5</option><option value="6x9">6 × 9 in</option></select>
-      <select id="orientation" title="Paper direction"><option value="p">Portrait</option><option value="l">Landscape</option></select>
-      <select id="docfont" title="Font of the whole document"></select>
-      <select id="docsize" title="Size of normal text"></select>
-    </span>
-  </div>
-
-  <div role="tabpanel" id="panel-voice" aria-labelledby="tab-voice" hidden>
-    <div class="row">
-      <select id="lang" title="Language you speak and hear"><option value="en">English</option><option value="tr">Türkçe</option></select>
-      <select id="engine" title="Speech recognition engine"><option value="local">Local model</option><option value="apple">Apple dictation</option></select>
-      <select id="model" title="Model"></select>
-      <button id="models">Models…</button>
-      <input id="names" type="text" placeholder="Names to recognise, comma separated">
-    </div>
-    <div class="row">
-      <span>Read aloud:</span>
-      <button data-read="sentence">Sentence</button>
-      <button data-read="paragraph">Paragraph</button>
-      <button data-read="chapter">Chapter</button>
-      <button data-read="here">From cursor</button>
-      <button data-read="selection">Selection</button>
-      <button id="prev" disabled title="Previous sentence">⏮</button>
-      <button id="pause" disabled>Pause</button>
-      <button id="next" disabled title="Next sentence">⏭</button>
-      <button id="stop" disabled>Stop</button>
-      <select id="voice" title="Voice"></select>
-      <label id="speed">Speed <input id="rate" type="range" min="0.6" max="1.6" step="0.1" value="1"></label>
-    </div>
-  </div>
-
-  <div role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
-    <section id="models-section">
-      <h2>AI models</h2>
-      <p class="muted">Free, downloaded once, then used offline. Your voice stays on this computer.</p>
-      <p id="disk"></p>
-      <div class="columns">
-      <div>
-      <h3>Writes down what you say</h3>
-      <ul id="speech-models" class="models"></ul>
-      </div>
-      <div>
-      <h3>Checks spoken commands (Smart check)</h3>
-      <ul id="command-models" class="models"></ul>
-      </div>
-      </div>
-    </section>
-    <section id="options-section">
-      <h2>Appearance</h2>
-      <label>Theme <select id="theme"><option value="auto">Match the Mac</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-      <h2>Spoken commands</h2>
-      <label><input id="commands" type="checkbox" role="switch"> Understand spoken commands</label>
-      <label>Smart check <select id="smart"></select></label>
-      <p id="judge-note" class="muted"></p>
-      <dl id="command-help">
-        <dt>begin quote … end quote</dt><dd>“quotation marks”</dd>
-        <dt>comma · period · question mark</dt><dd>, . ?</dd>
-        <dt>new line · new paragraph</dt><dd>starts a new line or paragraph</dd>
-        <dt>scratch that</dt><dd>removes what you said last</dd>
-        <dt lang="tr">tırnak aç … tırnak kapat</dt><dd>“quotation marks” (Turkish)</dd>
-        <dt lang="tr">virgül · nokta · yeni paragraf · bunu sil</dt><dd>, . new paragraph, remove (Turkish)</dd>
-      </dl>
-    </section>
-    <section id="shortcuts-section">
-      <h2>Keyboard shortcuts</h2>
-      <table id="shortcuts"></table>
-    </section>
-  </div>
-  <div id="message" role="alert" hidden><span></span><button title="Close">✕</button></div>
+<body class="no-sidebar">
+<header id="top">
+  <button class="plain" data-run="sidebar" data-action="sidebar" data-icon="sidebar" aria-label="Sidebar"></button>
+  <span class="brand"><img src="/icon.png" alt=""><span>VocalInk</span></span>
+  <nav id="tabs" role="tablist" aria-label="Open documents"></nav>
+  <button class="plain" data-run="new_document" data-action="new_document" data-icon="plus" aria-label="New document"></button>
+  <button class="plain" data-run="open_document" data-action="open_document" data-icon="folder" aria-label="Open a file"></button>
+  <span class="gap"></span>
+  <button class="plain" data-run="palette" data-action="palette" data-icon="search" aria-label="All actions"></button>
+  <button class="plain" data-run="settings" data-action="settings" data-icon="settings" aria-label="Settings"></button>
 </header>
 
-<aside id="outline"></aside>
-<main><div id="page" contenteditable="true" spellcheck="true"></div></main>
-<footer><span id="status">Ready</span><span id="count" class="right"></span></footer>
+<div id="formatbar" role="toolbar" aria-label="Format" hidden></div>
 
-<dialog id="ask">
-  <form method="dialog">
-    <p></p>
-    <input type="text">
-    <div class="row"><button value="ok">OK</button><button value="">Cancel</button></div>
-  </form>
-</dialog>
-<dialog id="history-dialog">
-  <h2>Earlier versions</h2>
-  <ul></ul>
-  <form method="dialog"><button>Close</button></form>
-</dialog>
-<script src="/app.js"></script>
+<aside id="sidebar" aria-label="Sidebar">
+  <div class="parts" role="tablist">
+    <button role="tab" data-part="library" aria-selected="true">Library</button>
+    <button role="tab" data-part="outline" aria-selected="false">Outline</button>
+  </div>
+  <div id="library-part">
+    <input id="search" type="search" placeholder="Search documents" aria-label="Search documents">
+    <ul id="library"></ul>
+    <p id="library-empty" class="muted" hidden></p>
+  </div>
+  <div id="outline-part" hidden>
+    <ul id="outline"></ul>
+    <p id="outline-empty" class="muted">Headings show here. Say or choose “heading” to make one.</p>
+  </div>
+</aside>
+
+<main>
+  <div id="findbar" role="search" hidden>
+    <input id="find-text" type="text" placeholder="Find" aria-label="Find" spellcheck="false">
+    <span id="find-count" class="muted" aria-live="polite"></span>
+    <button id="find-prev" class="plain" data-icon="up" aria-label="Previous"></button>
+    <button id="find-next" class="plain" data-icon="down" aria-label="Next"></button>
+    <label><input id="find-case" type="checkbox"> Match case</label>
+    <input id="replace-text" type="text" placeholder="Replace with" aria-label="Replace with" spellcheck="false">
+    <button id="replace-one">Replace</button>
+    <button id="replace-all">Replace all</button>
+    <button id="find-close" class="plain" data-icon="close" aria-label="Close find"></button>
+  </div>
+  <div id="scroll" hidden><div id="mount"></div></div>
+  <div id="empty" hidden></div>
+  <div id="dock" hidden>
+    <p id="heard" aria-live="polite" hidden></p>
+    <div class="controls">
+      <div class="side left">
+        <button id="read" class="round" data-icon="speaker" data-tip="Read aloud from here" aria-label="Read aloud from here"></button>
+        <button id="prev" class="round" data-icon="prev" data-action="read_previous" aria-label="Previous sentence" hidden></button>
+        <button id="pause" class="round" data-action="pause_reading" aria-label="Pause reading" hidden></button>
+      </div>
+      <div id="level"><button id="dictate" data-action="toggle_dictation" data-state="idle"></button></div>
+      <div class="side">
+        <button id="next" class="round" data-icon="next" data-action="read_next" aria-label="Next sentence" hidden></button>
+        <button id="stop" class="round" data-icon="stop" data-action="stop_reading" aria-label="Stop reading" hidden></button>
+      </div>
+    </div>
+    <p id="mic-label" aria-live="polite"></p>
+  </div>
+</main>
+
+<footer id="status">
+  <span class="of-doc" id="count"></span>
+  <span class="of-doc wide" id="minutes"></span>
+  <span class="of-doc" id="saved" role="status"></span>
+  <span class="gap"></span>
+  <button id="goal" class="plain of-doc" title="Words to write today"><span id="goal-text"></span><meter min="0" max="1" value="0" aria-hidden="true" hidden></meter></button>
+  <button id="language" class="plain" title="Language"></button>
+  <button id="network" class="plain" title="Network switch"></button>
+</footer>
+
+<input id="file" type="file" multiple hidden>
+<div id="toasts" aria-live="polite"></div>
 </body>
 </html>

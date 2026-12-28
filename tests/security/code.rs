@@ -323,7 +323,7 @@ fn the_page_loads_nothing_from_outside() {
             }
         }
         // The page asks the server in one place, and only by path.
-        let fetches = usize::from(name == "ui/app.js");
+        let fetches = usize::from(name == "ui/js/core/api.js");
         assert_eq!(text.matches("fetch(").count(), fetches, "{name}");
         for (at, _) in text.match_indices("api(") {
             let argument = &text[at + 4..];

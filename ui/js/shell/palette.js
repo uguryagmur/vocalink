@@ -1,0 +1,76 @@
+// mod+K: every action, open document and heading, found by a few letters.
+
+import { dialog } from "../core/dialogs.js";
+import { h } from "../core/dom.js";
+import { keysLabel } from "./keys.js";
+
+// How well the letters of `query` are found in `text`, in order; -1 if not all.
+export function score(query, text) {
+  const hay = text.toLocaleLowerCase();
+  let total = 0, at = -1;
+  for (const letter of query.toLocaleLowerCase().replaceAll(" ", "")) {
+    const next = hay.indexOf(letter, at + 1);
+    if (next < 0) return -1;
+    // Letters in a row and at the start of words count most.
+    total += next === at + 1 ? 5 : next === 0 || hay[next - 1] === " " ? 4 : 1;
+    at = next;
+  }
+  return total - hay.length / 100;
+}
+
+function entries(app) {
+  const actions = app.actions.filter((a) => a.palette && a.id !== "palette" && (!a.when || a.when(app)))
+    .map((a) => ({ text: a.title, keys: keysLabel(a.keys), run: () => app.run(a.id) }));
+  const docs = app.docs.tabs.filter((d) => d.id !== app.docs.current?.id)
+    .map((d) => ({ text: "Go to: " + (d.title || "Untitled"), keys: [], run: () => app.docs.show(d.id) }));
+  const headings = app.docs.current ? app.editor.outline().map((o) => ({
+    text: "Heading: " + o.text, keys: [], run: () => {
+      app.editor.select({ from: o.from });
+      app.editor.focus();
+    },
+  })) : [];
+  return [...actions, ...docs, ...headings];
+}
+
+export function showPalette(app) {
+  const all = entries(app);
+  return dialog({ title: "Command palette", className: "palette" }, (el, close) => {
+    let found = all, at = 0;
+    const input = h("input", { type: "text", autofocus: true, placeholder: "What do you want to do?", "aria-label": "Search actions, documents and headings",
+      role: "combobox", "aria-expanded": "true", "aria-controls": "palette-list", spellcheck: "false" });
+    const list = h("ul", { id: "palette-list", role: "listbox" });
+    const run = (entry) => {
+      close();
+      // After the dialog has given the page its focus back.
+      if (entry) setTimeout(() => Promise.resolve(entry.run()).catch(app.report));
+    };
+    function mark() {
+      [...list.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === at)));
+      const on = list.children[at];
+      on?.scrollIntoView({ block: "nearest" });
+      if (on) input.setAttribute("aria-activedescendant", on.id);
+    }
+    function render() {
+      const query = input.value.trim();
+      found = query ? all.map((e) => [score(query, e.text), e]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0]).map(([, e]) => e) : all;
+      at = 0;
+      list.replaceChildren(...found.map((entry, i) => h("li", { role: "option", id: "palette-" + i, onclick: () => run(entry), onmousemove: () => at !== i && ((at = i), mark()) },
+        h("span", {}, entry.text), h("span", { class: "keys" }, entry.keys.slice(0, 1).map((k) => h("kbd", {}, k))))));
+      if (!found.length) list.replaceChildren(h("li", { class: "none" }, "Nothing found."));
+      mark();
+    }
+    input.oninput = render;
+    input.onkeydown = (e) => {
+      const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      if (by && found.length) at = (at + by + found.length) % found.length;
+      else if (e.key === "Enter") return run(found[at]);
+      else return;
+      e.preventDefault();
+      mark();
+    };
+    // A click beside it closes.
+    el.addEventListener("click", (e) => e.target === el && close());
+    el.append(input, list);
+    render();
+  });
+}
