@@ -202,6 +202,8 @@ struct Token<'a> {
     /// Byte range of the core in the text.
     start: usize,
     end: usize,
+    /// Cut out of a word written with hyphens, such as "well-hyphen-known".
+    hyphenated: bool,
 }
 
 fn lower(word: &str, tr: bool) -> String {
@@ -254,6 +256,7 @@ fn tokens(text: &str, tr: bool) -> Vec<Token<'_>> {
                     key: lower(&part[from..to], tr),
                     start: offset + from,
                     end: offset + to,
+                    hyphenated: spoken_hyphens,
                 });
             }
             offset += part.len() + 1;
@@ -357,7 +360,9 @@ fn verdict(
 ) -> (bool, bool) {
     let f = &found[n];
     let (first, next) = (f.at, f.at + f.len);
-    if f.len == tokens.len() && !(f.ordinary && matches!(f.kind, Kind::Open { .. })) {
+    // "well-hyphen-known": the speech model already heard a compound.
+    let compound = f.kind == Kind::Hyphen && tokens[first].hyphenated;
+    if compound || f.len == tokens.len() && !(f.ordinary && matches!(f.kind, Kind::Open { .. })) {
         return (true, false);
     }
     // The word before, unless it belongs to a command or a pause parts them.
@@ -414,7 +419,18 @@ fn verdict(
         && tokens
             .get(next)
             .is_some_and(|t| t.core.starts_with(char::is_lowercase));
-    (!prose && !running, prose || running || f.ordinary)
+    // An ordinary word is not asked about when it looks said as a command: the
+    // passage or a pause ends there, or a sure command follows. Models often
+    // said "no" to such a "period" in real speech model output.
+    let set_off = next == tokens.len()
+        || !tokens[next - 1].trail.is_empty()
+        || found
+            .get(n + 1)
+            .is_some_and(|c| c.at == next && !c.ordinary);
+    (
+        !prose && !running,
+        prose || running || f.ordinary && !set_off,
+    )
 }
 
 struct Writer {
@@ -989,6 +1005,22 @@ mod tests {
             asked("He gave me a quote."),
             ["He gave me a|quote|.|open quote"]
         );
+    }
+
+    #[test]
+    fn the_model_cannot_undo_a_command_that_is_set_off() {
+        for (said, want) in [
+            ("He sat down. Period.", "He sat down."),
+            ("we went outside period", "we went outside."),
+            (
+                "summer period new paragraph autumn",
+                "summer.\u{2029}Autumn",
+            ),
+            ("A well-hyphen-known painter.", "A well-known painter."),
+        ] {
+            let got = apply(said, "en", false, &mut |_| Some(false));
+            assert_eq!(got, Outcome::Text(want.into()), "said: {said}");
+        }
     }
 
     #[test]

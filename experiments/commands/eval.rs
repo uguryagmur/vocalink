@@ -1,10 +1,11 @@
 //! Runs the app's own command rules (src/commands.rs) from the command line.
 //!
 //!     rustc --edition 2021 -O experiments/commands/eval.rs -o data/eval
-//!     data/eval replay experiments/commands/speech_outputs.tsv
+//!     data/eval replay experiments/commands/speech_outputs.tsv [JUDGE MODEL] > out.txt
+//!     python3 experiments/commands/score.py out.txt
 //!     data/eval judge cases.tsv [path/to/vocalink-judge MODEL.gguf]
 //!
-//! `replay` prints what the rules make of real speech model output. `judge`
+//! `replay` prints what the rules (and the judge) make of real speech model output. `judge`
 //! scores the decisions on doubtful phrases; without a judge, the rules alone.
 
 #[allow(dead_code)]
@@ -85,7 +86,7 @@ impl Judge {
     }
 }
 
-fn replay(file: &str) {
+fn replay(file: &str, mut judge: Option<Judge>) {
     let text = std::fs::read_to_string(file).unwrap();
     let mut seen = std::collections::BTreeMap::new();
     for line in text.lines().skip(1) {
@@ -94,7 +95,8 @@ fn replay(file: &str) {
         // Sentences that only end a quotation are dictated while one is open.
         let open = matches!(said, "end quote" | "close quote" | "unquote")
             || said.ends_with("night of my life end quote");
-        let out = match commands::apply(heard, lang, open, &mut |_| None) {
+        let ask = &mut |d: &commands::Doubt| judge.as_mut().map(|j| j.ask(d));
+        let out = match commands::apply(heard, lang, open, ask) {
             commands::Outcome::Text(t) => t.replace('\n', "⏎").replace('\u{2029}', "¶"),
             commands::Outcome::Undo => "<undo>".into(),
         };
@@ -118,7 +120,10 @@ fn judge(file: &str, mut judge: Option<Judge>) {
     let (mut right, mut total, mut asked) = (0, 0, 0);
     let mut by: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
     let mut time = Duration::ZERO;
-    for line in text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         let f: Vec<&str> = line.split('\t').collect();
         let (lang, marked, expected) = (f[0], f[1], f[2] == "yes");
         let open = marked.find('[').expect("no phrase marked");
@@ -163,11 +168,18 @@ fn judge(file: &str, mut judge: Option<Judge>) {
             println!(
                 "  wrong: {lang} {marked}  (expected {}{})",
                 f[2],
-                if decision.is_none() { ", not asked" } else { "" }
+                if decision.is_none() {
+                    ", not asked"
+                } else {
+                    ""
+                }
             );
         }
     }
-    println!("accuracy {right}/{total} = {:.1}%", 100.0 * f64::from(right) / f64::from(total));
+    println!(
+        "accuracy {right}/{total} = {:.1}%",
+        100.0 * f64::from(right) / f64::from(total)
+    );
     for (group, (ok, n)) in by {
         println!("  {group}: {ok}/{n}");
     }
@@ -185,10 +197,16 @@ fn judge(file: &str, mut judge: Option<Judge>) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["replay", file] => replay(file),
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["replay", file] => replay(file, None),
+        ["replay", file, program, model] => replay(file, Some(Judge::start(program, model))),
         ["judge", file] => judge(file, None),
         ["judge", file, program, model] => judge(file, Some(Judge::start(program, model))),
-        _ => panic!("usage: eval replay FILE | eval judge CASES [JUDGE MODEL]"),
+        _ => panic!("usage: eval replay FILE [JUDGE MODEL] | eval judge CASES [JUDGE MODEL]"),
     }
 }

@@ -7,10 +7,16 @@
 
 #[path = "../../src/sandbox.rs"]
 mod sandbox;
+#[path = "../../src/threads.rs"]
+mod threads;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use llama_cpp_2::{
-    context::{params::LlamaContextParams, LlamaContext},
+    context::{
+        params::LlamaContextParams,
+        session::{LlamaStateSeqFlags, SeqState},
+        LlamaContext,
+    },
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{params::LlamaModelParams, LlamaModel},
@@ -37,15 +43,16 @@ struct Question {
     meaning: String,
 }
 
+/// The model compares what was said with how it would be typed. Measured as the
+/// best of several designs (experiments/commands/RESULTS.md).
 const SYSTEM: &str = "A novelist dictates her book. She sometimes says a formatting \
 command aloud, such as \"comma\" or \"new line\", and the speech recogniser writes it \
-as words. You see a piece of her dictation with one phrase in [[double brackets]]. \
-Decide whether she said that phrase as a command to the typist, or as words of her \
-story. It is a command if the sentence reads correctly once the phrase is replaced by \
-the punctuation. It is story if the sentence needs those words to make sense. \
-Answer only yes (command) or no (story).";
+as words. You see what she said aloud and how a typist would write it if one phrase in \
+it was a command. It is a command if the sentence reads correctly once the phrase is \
+replaced by the punctuation. It is story if the sentence needs those words to make \
+sense. Answer only yes (command) or no (story).";
 
-/// (passage, meaning, answer)
+/// (passage with the phrase in [[brackets]], meaning, answer)
 const EXAMPLES_EN: &[(&str, &str, &str)] = &[
     ("After lunch [[comma]] we drove north.", "comma", "yes"),
     ("She forgot the [[comma]] again.", "comma", "no"),
@@ -108,13 +115,7 @@ fn turn(out: &mut String, marks: [&str; 2], text: &str) {
     out.extend([marks[0], text, marks[1]]);
 }
 
-fn variant() -> u32 {
-    std::env::var("V")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1)
-}
-
+/// How a command would be typed: the mark, with the space before it if it has one.
 fn mark(meaning: &str) -> &'static str {
     match meaning {
         "comma" => ",",
@@ -135,39 +136,22 @@ fn mark(meaning: &str) -> &'static str {
     }
 }
 
-fn both(passage: &str, meaning: &str) -> String {
-    let (a, rest) = passage.split_once("[[").unwrap_or((passage, ""));
-    let (p, b) = rest.split_once("]]").unwrap_or((rest, ""));
-    let m = mark(meaning);
-    let typed = if m.starts_with(' ') {
-        format!("{}{m}{b}", a.trim_end())
-    } else {
-        format!("{}{m}{b}", a.trim_end())
-    };
-    format!("{}|{}", typed.trim(), format!("{a}{p}{b}").trim())
-}
-
-fn ask_text(passage: &str, meaning: &str) -> String {
-    let v = variant();
-    if v == 1 || v == 4 {
-        return format!("Dictation: {passage}\nIs the bracketed phrase the command \"{meaning}\"?");
-    }
-    let pair = both(passage, meaning);
-    let (typed, words) = pair.split_once('|').unwrap();
-    let phrase = passage
-        .split_once("[[")
-        .unwrap()
-        .1
-        .split_once("]]")
-        .unwrap()
-        .0;
-    match v {
-        6 => format!("Which did she mean?\nA: {typed}\nB: {words}"),
-        7 => format!("She said aloud: {words}\nShould the typist write it as: {typed}"),
-        2 => format!("Dictation: {passage}\nTyped as a command: {typed}\nKept as words: {words}\nDid she mean the command \"{meaning}\"?"),
-        3 => format!("Sentence: {words}\nDoes the sentence need the words \"{phrase}\" to make sense?"),
-        _ => format!("Without the words: {typed}\nWith the words: {words}\nIs the version without the words the right one?"),
-    }
+/// The one question, about `phrase` between `before` and `after`.
+fn ask_text(before: &str, phrase: &str, after: &str, meaning: &str) -> String {
+    let said = format!("{before} {phrase} {after}");
+    // The speech model's own punctuation around the phrase would double the mark.
+    const PUNCT: [char; 7] = [',', '.', ';', ':', '!', '?', '…'];
+    let typed = format!(
+        "{}{} {}",
+        before.trim_end().trim_end_matches(PUNCT),
+        mark(meaning),
+        after.trim_start_matches(PUNCT).trim_start()
+    );
+    format!(
+        "She said aloud: {}\nShould the typist write it as: {}",
+        said.trim(),
+        typed.trim()
+    )
 }
 
 /// Keeps the author's text from being read as the model's own turn markers.
@@ -175,51 +159,29 @@ fn plain(text: &str) -> String {
     text.replace("<|", "< |").replace("|>", "| >")
 }
 
-fn prompt(t: &Template, q: &Question) -> String {
-    let examples = if q.lang == "tr" {
-        EXAMPLES_TR
-    } else {
-        EXAMPLES_EN
-    };
+/// The fixed start of every prompt in one language, read by the model once.
+fn opening(t: &Template, tr: bool) -> String {
+    let examples = if tr { EXAMPLES_TR } else { EXAMPLES_EN };
     let mut out = String::new();
-    let v = variant();
-    let system = match v {
-        6 => "A novelist dictates her book and sometimes says punctuation or layout commands aloud. You see two ways to type what she said. A: the phrase was a command and became punctuation. B: the words belong to her story. Answer only A or B.",
-        3 => "You check sentences a novelist dictated. Answer only yes or no. Answer yes if the quoted words belong to the sentence, as a noun, verb or part of a name. Answer no if the sentence is better without them, because they are only the name of a punctuation mark or layout command she said aloud.",
-        _ => SYSTEM,
-    };
-    turn(&mut out, t.system, system);
+    turn(&mut out, t.system, SYSTEM);
     for (passage, meaning, answer) in examples {
-        let answer = &if v == 3 {
-            if *answer == "yes" {
-                "no"
-            } else {
-                "yes"
-            }
-        } else {
-            *answer
-        };
-        let answer = &if v == 6 {
-            if *answer == "yes" {
-                "A"
-            } else {
-                "B"
-            }
-        } else {
-            *answer
-        };
-        turn(&mut out, t.user, &ask_text(passage, meaning));
+        let (before, rest) = passage.split_once("[[").unwrap_or((passage, ""));
+        let (phrase, after) = rest.split_once("]]").unwrap_or((rest, ""));
+        let text = ask_text(before.trim_end(), phrase, after.trim_start(), meaning);
+        turn(&mut out, t.user, &text);
         turn(&mut out, t.assistant, answer);
     }
+    out
+}
+
+/// What follows the opening for one question.
+fn question(t: &Template, q: &Question) -> String {
+    let mut out = String::new();
     let skip = q.before.chars().count().saturating_sub(BEFORE);
     let before: String = q.before.chars().skip(skip).collect();
     let after: String = q.after.chars().take(AFTER).collect();
-    let passage = format!("{before} [[{}]] {after}", q.phrase);
-    turn(
-        &mut out,
-        t.user,
-        &ask_text(&plain(passage.trim()), &plain(&q.meaning)),
-    );
+    let text = ask_text(&before, &q.phrase, &after, &q.meaning);
+    turn(&mut out, t.user, &plain(&text));
     out.push_str(t.answer);
     out
 }
@@ -230,63 +192,56 @@ struct Judge<'a> {
     template: Template,
     yes: Vec<LlamaToken>,
     no: Vec<LlamaToken>,
-    /// The tokens already in the context, so the fixed start of the prompt is
-    /// only read once.
-    held: Vec<LlamaToken>,
+    /// For English and Turkish: the opening's length in tokens and the state
+    /// of the model after reading it.
+    openings: [Option<(usize, SeqState)>; 2],
 }
 
 impl Judge<'_> {
-    fn answer(&mut self, q: &Question) -> Result<bool> {
-        let text = prompt(&self.template, q);
-        let tokens = self.model.vocab().tokenize(text.as_bytes(), true, true);
-        if tokens.len() > CONTEXT as usize {
+    fn tokens(&self, text: &str, start: bool) -> Vec<LlamaToken> {
+        self.model.vocab().tokenize(text.as_bytes(), start, true)
+    }
+
+    /// Reads `tokens` into the context from position `at`.
+    fn read(&mut self, tokens: &[LlamaToken], at: usize) -> Result<LlamaBatch<'static>> {
+        if at + tokens.len() > CONTEXT as usize {
             bail!("the passage is too long");
         }
-        let mut same = self
-            .held
-            .iter()
-            .zip(&tokens)
-            .take_while(|(a, b)| a == b)
-            .count()
-            .min(tokens.len() - 1);
-        // Some kinds of model cannot forget just the end; they start over.
-        if same > 0
-            && !self
-                .context
-                .clear_kv_cache_seq(Some(0), Some(same as u32), None)
-                .unwrap_or(false)
-        {
-            same = 0;
-        }
-        if same == 0 {
-            self.context.clear_kv_cache();
-        }
-        self.held.clear();
         let mut batch = LlamaBatch::new(CONTEXT as usize, 1);
-        for (i, &token) in tokens.iter().enumerate().skip(same) {
-            batch.add(token, i as i32, &[0], i + 1 == tokens.len())?;
+        for (i, &token) in tokens.iter().enumerate() {
+            batch.add(token, (at + i) as i32, &[0], i + 1 == tokens.len())?;
         }
         self.context.decode(&mut batch)?;
+        Ok(batch)
+    }
+
+    /// Leaves the context holding just the opening; returns its length. Saving
+    /// and restoring works for every kind of model, also those that cannot
+    /// forget only the end of what they read.
+    fn open(&mut self, tr: bool) -> Result<usize> {
+        self.context.clear_kv_cache();
+        if let Some((length, state)) = &self.openings[usize::from(tr)] {
+            self.context.state_seq_set(state, 0)?;
+            return Ok(*length);
+        }
+        let tokens = self.tokens(&opening(&self.template, tr), true);
+        self.read(&tokens, 0)?;
+        let state = self.context.state_seq_get(0, LlamaStateSeqFlags::empty())?;
+        self.openings[usize::from(tr)] = Some((tokens.len(), state));
+        Ok(tokens.len())
+    }
+
+    fn answer(&mut self, q: &Question) -> Result<bool> {
+        let at = self.open(q.lang == "tr")?;
+        let tokens = self.tokens(&question(&self.template, q), false);
+        let batch = self.read(&tokens, at)?;
         let logits = self.context.get_logits_ith(batch.n_tokens() - 1);
         let best = |ids: &[LlamaToken]| {
             ids.iter()
                 .map(|t| logits[t.0 as usize])
                 .fold(f32::NEG_INFINITY, f32::max)
         };
-        let mut score = if variant() == 6 {
-            let a = answers(self.model, &["A"])?;
-            let b = answers(self.model, &["B"])?;
-            best(&a) - best(&b)
-        } else {
-            best(&self.yes) - best(&self.no)
-        };
-        if variant() == 3 {
-            score = -score;
-        }
-        eprintln!("SCORE\t{}\t{}\t{}\t{score}", q.before, q.phrase, q.after);
-        let yes = score > 0.0;
-        self.held = tokens;
-        Ok(yes)
+        Ok(best(&self.yes) > best(&self.no))
     }
 }
 
@@ -320,10 +275,14 @@ fn serve(path: &str) -> Result<()> {
     }
     let mut backend = LlamaBackend::init()?;
     backend.void_logs();
-    let model = LlamaModel::load_from_file(&backend, path, &LlamaModelParams::default())
-        .context("cannot load the model")?;
+    let model = LlamaModel::load_from_file(
+        &backend,
+        path,
+        &LlamaModelParams::default().with_n_gpu_layers(999),
+    )
+    .context("cannot load the model")?;
     let template = template(&model.meta_val_str("general.architecture")?)?;
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
+    let threads = threads::for_ai();
     let params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(CONTEXT))
         .with_n_batch(CONTEXT)
@@ -336,12 +295,13 @@ fn serve(path: &str) -> Result<()> {
         model: &model,
         context,
         template,
-        held: Vec::new(),
+        openings: [None, None],
     };
     say(json!({ "ready": true }))?;
     for line in std::io::stdin().lock().lines() {
+        // The parser's own message could quote the author's words.
         let answer = serde_json::from_str::<Question>(&line?)
-            .context("bad question")
+            .map_err(|_| anyhow!("bad question"))
             .and_then(|q| judge.answer(&q));
         say(match answer {
             Ok(command) => json!({ "command": command }),
