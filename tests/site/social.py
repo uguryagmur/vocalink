@@ -19,7 +19,7 @@ p {{ position: absolute; left: 132px; bottom: 50px; margin: 0; font-size: 36px; 
 .mark {{ position: absolute; right: 90px; top: 90px; width: 250px; }}
 .mark svg {{ width: 100%; height: auto; --accent: #e8b557; }}
 </style><div class="margin"></div><h1>Say it.<br>It’s <em>written.</em></h1>
-<div class="mark">{MARK}</div><p><b>VocalInk</b> · free · on your own computer · Mac and Linux</p>"""
+<div class="mark">{MARK}</div><p><b>VocalInk</b> · free · on your own computer · Mac, Windows, Linux</p>"""
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()

@@ -3,7 +3,7 @@
 
 // Starts of words that start or shape instructions. A passage without any of
 // them is dictation.
-export const stems = "delet|remov|eras|get rid|scratch|strike|chang|replac|rewrit|write|add|compos|make|put|turn|center|centre|align|move|select|go|take|jump|undo|redo|read|stop|save|open|close|start|new|switch|find|search|how|what|who|why|where|can|could|would|will|translat|fix|shorten|cut|bold|italic|underlin|count|show".split("|");
+export const stems = "delet|remov|eras|get rid|scratch|strike|chang|replac|rewrit|write|add|compos|make|put|turn|center|centre|align|move|select|go|take|jump|undo|redo|read|stop|save|open|close|start|new|switch|find|search|how|what|who|why|where|can|could|would|will|translat|fix|shorten|cut|bold|italic|underlin|count|show|cross|lose|drop|swap|type|rephras|sketch|draw|bullet|map|timeline|letters|paragraph|sentence|document|line|word|page|chapter".split("|");
 
 export const filler = /^((ok|okay|now|please) )+|( (please|now))+$/g;
 

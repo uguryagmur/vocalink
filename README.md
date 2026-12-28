@@ -112,7 +112,7 @@ extensions for confidential work.
 | Make your own command | Settings → Voice: “When I say … write …” |
 | Draw a diagram | Say “draw the characters”, or choose **Insert a diagram**: character map, story flow, timeline, mind map. From a Word or text document you get a new Markdown document |
 | Hear it | The loudspeaker button; ⌘1 to ⌘5 for sentence, paragraph, chapter, from here, selection |
-| Write down a recording | Drop the sound file on the window (up to 2 hours or 1 GB) |
+| Write down a recording | Drop the sound file on the window (up to 2 hours or 1 GB). If you stop it, the document marks what is missing |
 | See today's words | Click the word count: today and the last two weeks |
 | Get names spelled right | Correct one and VocalInk offers to remember it (not every model uses names) |
 | Find any function | ⌘K (Ctrl+K), then type a few letters |
@@ -131,10 +131,11 @@ something new, bold, headings, lists, change case, align, move, select, find,
 read aloud, draw a diagram, open, save, switch documents, count words.
 
 A sentence of your story that sounds like an instruction (“Remove the last three
-sentences, said the editor”) is written. In our test no recommended model carried
-out one of 47 such sentences; the lighter the model, the more real instructions it
-misses (`experiments/assistant/RESULTS.md`). A model can also get a diagram
-wrong, so read it.
+sentences, said the editor”) is written. In our test with 173 such passages the
+model for 16 GB and more carried out none of them and did 87 % of the real
+instructions right; the light one for 8 GB is less sure and asks more often
+(`experiments/assistant/RESULTS.md`). A model can also get a diagram wrong, so
+read it.
 
 ### Spoken punctuation
 
@@ -207,11 +208,12 @@ VocalInk suggests the best pair for your language and memory. In short:
 
 | Memory | Speech | Assistant |
 |---|---|---|
-| 8 GB | a light one (0.3 to 1 GB) | Qwen 3.5 2B |
-| 16 GB | the best for the language (1 to 3 GB) | Qwen 3.5 4B |
-| 24 to 128 GB | the best for the language | Qwen 3.5 9B; larger ones as further choices |
+| 8 GB | a light one (0.3 to 1 GB) | Gemma 4 E2B |
+| 16 to 128 GB | the best for the language (1 to 3 GB) | Gemma 4 E4B; larger ones as further choices |
 
-Error rates per language are in the app. How the models were compared:
+If a better assistant than yours is recommended for your computer, VocalInk tells
+you once. Under a model that is not open source, Settings says so and on what
+terms it is free. Error rates per language are in the app. How the models were compared:
 `experiments/speech/RESULTS.md`, `experiments/assistant/RESULTS.md`.
 
 ## Where things are

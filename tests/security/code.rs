@@ -206,7 +206,8 @@ fn nothing_else_uses_the_network() {
                 // On Windows the helper's own proof: something to be refused.
                 "TcpListener" => &["src/main.rs", "src/sandbox/windows.rs"],
                 // Where every connection of a permit is checked.
-                "to_socket_addrs" => &["src/net.rs"],
+                // The second is the helper's own proof: a name that must not be looked up.
+                "to_socket_addrs" => &["src/net.rs", "src/sandbox.rs"],
                 _ => &[],
             };
             assert!(

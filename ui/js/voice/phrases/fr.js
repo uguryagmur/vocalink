@@ -1,6 +1,6 @@
 // French: only what makes a passage worth asking the model about; see en.js.
 
-export const stems = "supprim|barre|fais|transforme|efface|annul|mets|met|écri|réécri|remplac|chang|lis|arrête|enregistr|ouvre|ferme|déplac|sélectionn|combien|que|qui".split("|");
+export const stems = "supprim|barre|fais|transforme|efface|annul|mets|met|écri|réécri|remplac|chang|lis|arrête|enregistr|ouvre|ferme|déplac|sélectionn|combien|que|qui|raccourci|tradui|corrig|centre|phrase|paragraphe|mot|ligne|document".split("|");
 
 export const filler = /^((ok|maintenant) )+|( s'il (te|vous) pla[iî]t)+$/g;
 

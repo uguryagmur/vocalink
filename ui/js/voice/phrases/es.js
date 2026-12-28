@@ -1,6 +1,6 @@
 // Spanish: only what makes a passage worth asking the model about; see en.js.
 
-export const stems = "borr|tacha|convierte|elimin|quit|deshaz|haz|pon|escrib|reescrib|cambi|léeme|lee|para|guarda|abre|cierra|mueve|selecciona|cuánt|qué|quién".split("|");
+export const stems = "borr|tacha|convierte|elimin|quit|deshaz|haz|pon|escrib|reescrib|cambi|léeme|lee|para|guarda|abre|cierra|mueve|selecciona|cuánt|qué|quién|corrig|traduc|acort|centra|frase|párrafo|palabra|línea|documento".split("|");
 
 export const filler = /^((vale|ahora|por favor) )+|( por favor)+$/g;
 

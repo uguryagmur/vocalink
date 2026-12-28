@@ -36,8 +36,9 @@ const fn limits(first: f32, maybe: f32, sure: f32) -> Margins {
 /// many billion parameters, margins. Chosen on the tuning cases, see
 /// experiments/assistant/RESULTS.md.
 const MARGINS: &[(&str, f64, Margins)] = &[
-    // Finds nearly all; doubtful stories get up to 1.9.
-    ("gemma4", 5.0, limits(-3.0, 0.0, 2.0)),
+    // Doubtful stories get up to 1.9 there, but over 2 in cases it had not seen:
+    // so it does less by itself and offers more.
+    ("gemma4", 5.0, limits(-3.0, 0.0, 3.0)),
     // Sure of itself: "Delete everything, she whispered." gets 4, instructions 5 and more.
     ("gemma4", 9.0, limits(-3.0, 1.0, 4.5)),
     // The same, with more room: stories up to 2.9, instructions from 7.5.

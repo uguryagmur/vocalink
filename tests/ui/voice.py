@@ -690,7 +690,7 @@ def test_when_to_ask(open_page):
     equal("one sentence that could be an instruction is enough", ask("en", filler + "Delete the last sentence."), True)
     equal("so is the wake word", ask("en", filler + "VocalInk, tidy."), True)
     equal("a single endless sentence is not", ask("en", "delete " + "word " * 30), False)
-    equal("without a phrase file only a short passage", [ask("pl", "Krótko."), ask("pl", filler)], [True, False])
+    equal("without a phrase file every short sentence counts", [ask("pl", "Krótko."), ask("pl", filler), ask("pl", "słowo " * 30)], [True, True, False])
     p.close()
 
 

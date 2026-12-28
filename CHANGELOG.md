@@ -26,7 +26,7 @@ what you wrote. The AI runs on your computer.
 - Windows: 10 or 11, 64-bit.
 - Linux: x86_64 with glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36).
 - Windows and Linux: a processor from about 2013 or later (AVX2).
-- 8 GB of memory for a light speech model; 16 GB to add instructions.
+- 8 GB of memory for light models; 16 GB for the best ones of your language.
 - The downloads are not signed, so your computer asks once whether to trust them.
 
 **Known limits**

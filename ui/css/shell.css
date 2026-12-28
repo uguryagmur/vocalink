@@ -148,6 +148,8 @@ body.focus .vi-page > * { opacity: .32; transition: opacity .15s; }
   .brand { display: none; }
   #top { padding-inline: 4px; gap: 0; }
   #top > button { padding-inline: 7px; }
+  /* A second line rather than a switch outside of the window, with wide letters. */
+  #status { flex-wrap: wrap; gap: 0 4px; padding-inline: 6px; }
 }
 
 @media print {

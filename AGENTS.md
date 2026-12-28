@@ -154,19 +154,19 @@ recommended it was measured here, and carried out no sentence of the story.
 
 **Memory.** A Mac's graphics chip may use about 2/3 of the memory (3/4 above
 36 GB); on other computers we use half. Speech model + assistant must fit into that
-together. Measure `memory` (`VmHWM` / `footprint`) while it works; if you cannot,
-use file size + 0.5 GB for speech, file size + KV cache + 1 GB for the assistant.
+together. Measure `memory`: for an assistant what it touches while it answers +
+1 GB (`run.py` prints it), else the peak (`VmHWM` / `footprint`); if you cannot, use
+file size + 0.5 GB for speech, file size + KV cache + 1 GB for the assistant.
 
 | Memory | Speech | Assistant |
 |---|---|---|
-| 8 GB | light one of the language | none, or 2B |
-| 16 GB | best one of the language | 4B |
-| 24-128 GB | best | 9B; bigger ones as further choices |
+| 8 GB | light one of the language | Gemma 4 E2B |
+| 16-128 GB | best one of the language | Gemma 4 E4B; bigger ones as further choices |
 
-**Bigger was not better**: the 9B got 94 of 95 held-out cases right, a 26B with
-twice the memory 92 (`experiments/assistant/RESULTS.md`). The order in the catalog
-is the order of recommendation, so a bigger model goes first only after it won on
-our cases. Among big ones prefer mixture-of-experts models: an answer has to come
+**Bigger is not better by itself.** The order in the catalog is the order of
+recommendation. A bigger model goes first only when, on the same held-out cases
+(`run.py compare`), it is at least 3 points better, carried out no more of the
+story, and answers in about two seconds where it is recommended. Among big ones prefer mixture-of-experts models: an answer has to come
 within about two seconds, and a dense 30B cannot do that. Without a graphics chip
 offer nothing above 9B. A model nobody could try says so in its `note`.
 
@@ -208,6 +208,10 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - This is a SHA-256 git repository: `actions/checkout` cannot read it. The workflows
   use `git clone`.
 - ggml's Metal backend can crash at exit; workers free the model, then `_exit`.
+- A release is "latest" only with every system the one before had; it runs each
+  system's own workflow first (`.github/release/`).
+- `data/running` is locked while the app runs, `data/port` holds its port. On
+  Windows only one byte of `running` is locked, so that others can read it.
 - macOS menus take ⌘Z before the page sees it: undo is wired in `window.rs`.
 - Cookies are shared between ports of localhost; ours has the port in its name.
 - `textutil` on a Mac drops named styles: `formats/looks.rs` writes headings by

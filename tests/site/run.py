@@ -127,7 +127,7 @@ def files(browser, url):
 
     # The downloads must be named as the release makes them.
     released = "".join((ROOT / f).read_text() for f in (
-        ".github/workflows/release.yml", ".github/release/publish.sh", "linux/package.sh", "windows/package.ps1"))
+        ".github/workflows/release.yml", ".github/workflows/mac.yml", ".github/release/publish.sh", "linux/package.sh", "windows/package.ps1"))
     names = {link[len(RELEASE):] for link in links if link.startswith(RELEASE)}
     equal("download names", names, {n for group in DOWNLOADS.values() for n in group} | {"SHA256SUMS"})
     check("the release makes every download", all(n.replace("VocalInk-linux-x86_64", "$name") in released
@@ -289,10 +289,10 @@ def picker(browser, url):
     page = visit.page
     # A Mac asks the program's Mac rules, which only run on a Mac: the table of
     # src/models/fit.rs instead.
-    for gb, lang, want in [(8, "en", ["cohere-transcribe-2.0-nano", "qwen3.5-2b"]),
-                           (24, "tr", ["whisper-large-v3", "qwen3.5-9b"]),
-                           (32, "ru", ["gigaam-multilingual-v2", "qwen3.5-9b"]),
-                           (48, "hi", ["qwen3-asr-1.7b", "qwen3.5-9b"])]:
+    for gb, lang, want in [(8, "en", ["cohere-transcribe-2.0-nano", "gemma-4-e2b"]),
+                           (24, "tr", ["whisper-large-v3", "gemma-4-e4b"]),
+                           (32, "ru", ["gigaam-multilingual-v2", "gemma-4-e4b"]),
+                           (48, "hi", ["qwen3-asr-1.7b", "gemma-4-e4b"])]:
         equal(f"picker, Mac {gb} GB {lang}", pick(page, gb, lang, True), want)
     if sys.platform == "linux":
         with tempfile.TemporaryDirectory() as tmp:

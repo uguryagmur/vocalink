@@ -51,8 +51,10 @@ document's home is, so a crash loses nothing.
   (`formats::upgrade`), and writing Word never removes from a file what such a
   document could not know.
 
-Recordings are `audio/DOC/N.wav`, renamed to `N.done.wav` once their words
-reached the page. At the start and hourly, `*.done.wav` older than the setting
+Recordings are `audio/DOC/N.wav`, renamed to `N.done.wav` once the server has
+stored a change to the document's text after answering; silence at once, speech
+that came back empty never. `running` in the data folder is locked while the app
+runs and `port` holds its port; without `--port` a taken port means the next one. At the start and hourly, `*.done.wav` older than the setting
 `recordings` (days; 1, 7, 30, or 0 for never) are deleted, any other `.wav`
 after 30 days (never with 0), and empty folders.
 
@@ -127,7 +129,7 @@ anything downloaded so that it can be deleted. `hidden` counts the rest.
 | Request | Answer |
 |---|---|
 | `POST /api/transcribe?doc=&engine=local\|apple\|cloud&model=&lang=&names=&commands=0\|1&smart=&quote=0\|1&once=` WAV | `{text, raw, action: null\|"undo", warning}`; `raw` is what was heard, before spoken punctuation was applied |
-| `POST /api/assistant` `{utterance, lang, model, tools, context, once?}` | `{calls: [{tool, args}], warning}`; no calls means: this was dictation |
+| `POST /api/assistant` `{utterance, lang, model, tools, context, sure?, once?}` | `{parts, calls, warning}`. `parts` is the utterance in order, each part `{text}` (to write), `{heard, calls}` (to do) or `{heard, maybe}` (write it and offer the calls); together they are every word of it, otherwise the server drops them. `calls` is all calls in one list. `sure: true`: the user made clear that this is an instruction |
 | `POST /api/assistant/prepare` `{model, tools}` | `{}`; loads the model and reads the tools, which takes up to 45 s without a graphics chip. The page asks for it when dictation starts |
 | `POST /api/assistant/write` `{instruction, text, lang, model, context, once?}` | `{text}`; new text for a passage the user asked to change |
 | `GET /api/voices?lang=`, `POST /api/speak` `{text, lang, voice, rate}` | voices; a WAV |
@@ -150,7 +152,7 @@ is `{title, mode, before, after, selection}`, each text cut to 600 characters.
 | op | in | out |
 |---|---|---|
 | `judge` | `lang, before, phrase, after, meaning` | `{"command": bool}` |
-| `decide` | `lang, utterance, tools, context` | `{"calls": [{"tool", "args"}]}`, forced into shape by a grammar made from `tools` |
+| `decide` | `lang, utterance, tools, context, sure?` | `{"parts", "leads", "scores"}`: the parts as above, and per sentence how far "instruction" was ahead at the first question and in all. Calls are forced into shape by a grammar made from `tools` |
 | `prepare` | `tools` | `{"prepared": true}`; the next `decide` with these tools is quick |
 | `write` | `lang, instruction, text, context` | `{"text"}` |
 | `fill` | `instruction, text, schema` | `{"value"}`, forced into the schema by a grammar |

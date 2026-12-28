@@ -1,0 +1,177 @@
+# FRESH. Written without looking at any model result, to check what heldout.tsv no longer can. Never tune on these.
+# language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
+# @story-dialogue
+en	Burn the letters, all of them, before your mother gets home.	-	Aunt Vera pressed the shoebox into my arms.
+en	Cross my name off. I'm not going on that boat.	-	The sergeant was still holding the muster roll when Pike spoke up.
+en	"Turn it into a joke," Felix said. "You always do."	-
+en	Now rewrite your will, old man, while I watch.	-	Gideon set the pen on the blanket and smiled.
+en	Don't you dare delete those photos of Dad.	-	Ruth grabbed her brother's wrist.
+en	Hold that thought. Hold it right there.	-	"I think I know who took the ring," said Inspector Bale.
+en	Scratch out the second verse, the choirmaster told us, nobody can sing it.	-
+en	Go back to the beginning and tell me who was holding the lantern.	-	The magistrate leaned across the table.
+en	Highlight of my week, that was.	-	"He actually apologised," said Jo, rolling her eyes.
+en	Would you close that file and look at me for one minute?	-	Her husband had not moved from the desk since noon.
+en	Shorten the ropes! Two hands to the foresail!	-	The mate was bellowing before the squall even reached us.
+en	Make me a list of everyone who was in the house that night.	-	The detective pushed a notepad towards the butler.
+# @story-narration
+en	I selected the dullest tie I owned and went down to face them.	-
+en	Somewhere between the second and third page I stopped believing him.	-	The confession was nine pages long.
+en	You open the drawer. You already know what you will find, and you open it anyway.	-
+en	Why do we save the things that hurt us most?	-	In the attic there were forty years of unpaid bills and one love letter.
+en	Delete, delete, delete: that was how she spent the first hour of every Monday.	-
+en	Please let him not read the last page, I thought, please.	-	My father turned the manuscript over in his big hands.
+en	The new paragraph of the treaty changed nothing for the people in the valley.	-
+en	Forget what you have heard about lighthouse keepers.	-	Chapter One.
+en	Note to self: never lend Marcus the car again.	-	Tuesday the 4th. Raining.
+en	Chapter Seven: In Which the Goat Is Returned	-
+# @story-letters
+en	Please disregard my previous email and use the figures attached to this one.	-	Dear Ms Okafor,
+en	Kindly remove our company from your mailing list with immediate effect.	-	Dear Sir or Madam,
+en	Print this out and stick it on your fridge, because I will not remind you again.	-	Hi all, the bin days are changing from June.
+en	Call me the moment the results come in, whatever the hour.	-	Dear Tom, I know you hate the telephone.
+en	Do not reply to this message, as the mailbox is not monitored.	-	Your parcel has been handed to the courier.
+en	Tear this up once you have read it.	-	My dearest Harriet, what follows must stay between us.
+en	Give the children a squeeze from me and save me a slice of that plum cake.	-	Only nine more days at sea.
+# @story-technical
+en	Whisk until the peaks hold their shape, then set the bowl aside.	-	For the meringue:
+en	Trim the fat, season generously and leave it uncovered in the fridge overnight.	-
+en	Open the settings menu and switch the language to French.	-	Step 4. Your new television is almost ready.
+en	Select all the weeds by hand; do not use a spray near the pond.	-	June in the kitchen garden.
+en	Now breathe out slowly and let your shoulders drop.	-	Exercise 3, lying on your back with knees bent.
+en	Underline the verb in each sentence.	-	Worksheet 2: Grammar for beginners.
+en	Before closing the lid, make sure the drum has stopped turning.	-	Important safety information
+en	Insert the word that best completes each line.	-	Part B of the examination paper.
+# @story-stage
+en	Exit the king. Lower the lights slowly to black.	-	ACT II, SCENE 3
+en	She reads the telegram, reads it again, and drops it into the stove.	-	(Kitchen. Evening.)
+en	Pause. Start the gramophone. Do not look at her.	-	Stage direction for Albert:
+# @story-poem
+en	Erase me from the margin of your days, but leave the ink.	-	Sonnet for a Leaving
+en	Stop all the engines, silence every mill,	-	For the men of the Calder shift
+en	Read me like weather, read me like rain,	-	Verse two
+en	Is this where the river forgets its own name?	-	The estuary, at dusk.
+# @story-writing
+en	A good first sentence should make you want to delete all your own.	-	Notes for my talk on style.
+en	I rewrote the ending eleven times and liked the first one best.	-	Afterword.
+en	Cut every adverb you can find, and then cut two more.	-	Rule three for young writers:
+en	The word count was never the point.	-	On finishing a novel.
+# @story-tr
+tr	Yırt at o fotoğrafı, gözüm görmesin, dedi teyzem.	-
+tr	Soyadımı sil oradan, ben o aileden değilim artık.	-	Nüfus memurunun önünde sesi titriyordu.
+tr	Kıymayı ekleyip suyunu çekene kadar karıştırın.	-	Karnıyarık tarifi:
+tr	Lütfen bir önceki mailimi dikkate almayınız.	-	Sayın Yetkili,
+tr	Bu satırları okur okumaz beni ara.	-	Sevgili kardeşim,
+tr	Her sabah aynı cümleyi yazıp yazıp siliyordu.	-
+tr	Perdeyi indir, ışıkları söndür, herkes dışarı.	-	Tiyatronun müdürü sahne arkasından bağırdı.
+tr	Niye hep en güzel sayfaları saklarız ki?	-	Annemin sandığını açtım.
+tr	Sesli oku ki arkadakiler de duysun.	-	Öğretmen kâğıdı Cem'e uzattı.
+tr	Vanayı kapatmadan filtreyi sökmeyiniz.	-	Güvenlik uyarıları
+# @story-de
+de	Setz meinen Namen darunter, ich kann die Hand nicht mehr heben.	-	Der Alte schob mir das Testament zu.
+de	Bitte löschen Sie meine Daten aus Ihrer Kartei.	-	Sehr geehrte Damen und Herren,
+de	Die Zwiebeln fein hacken und in Butter glasig dünsten.	-	Zubereitung:
+de	Fang noch mal von vorne an, sagte der Kommissar, und diesmal langsam.	-
+de	Warum hebt man Briefe auf, die man nie wieder lesen will?	-	Auf dem Dachboden stand noch ihre Kiste.
+de	Speichern Sie die Datei, bevor Sie das Programm beenden.	-	Kapitel 3 des Handbuchs.
+de	Er strich den ganzen Absatz und fühlte sich zum ersten Mal frei.	-
+de	Mach Schluss mit ihm, Lena, bevor er es tut.	-	Ihre Schwester flüsterte am Telefon.
+# @story-es
+es	Tacha mi nombre de la lista, no pienso ir a esa boda.	-	Rosa ni siquiera miró la invitación.
+es	Sofríe el ajo a fuego lento sin que llegue a dorarse.	-	Receta de la abuela:
+es	Por favor, ignora mi correo anterior.	-	Estimado señor Ruiz:
+es	Guarda el secreto hasta que yo te avise.	-	Querida Inés:
+es	Borró su número tres veces y tres veces volvió a escribirlo.	-
+es	¿Quién se atreve a corregir a un muerto?	-	El manuscrito apareció después del funeral.
+es	Apaga eso y escúchame, Julián.	-	Su madre se plantó delante de la televisión.
+# @story-fr
+fr	Raye-moi de ton testament si ça te chante.	-	Le fils avait déjà la main sur la poignée.
+fr	Faites revenir les échalotes dans une noisette de beurre.	-	Préparation de la sauce :
+fr	Merci de ne pas tenir compte de mon précédent message.	-	Madame, Monsieur,
+fr	Garde cette clé et n'en parle à personne.	-	Ma chère Camille,
+fr	Il effaçait ses phrases plus vite qu'il ne les écrivait.	-
+fr	Recommencez depuis le début, ordonna le maestro.	-	Les violons s'étaient perdus à la douzième mesure.
+fr	Qui donc oserait changer un seul vers de ce poème ?	-	Préface.
+# @story-other
+es	Recorta por la línea de puntos y envíanos el cupón.	-	Para participar en el sorteo:
+es	Olvida todo lo que te conté anoche.	-	Querido Andrés:
+fr	Découpez suivant les pointillés et renvoyez le bulletin.	-	Pour participer au tirage :
+fr	Oublie ce que je t'ai dit hier soir.	-	Mon cher Paul,
+it	Strappa quella pagina, disse, e non parlarne mai più.	-
+pt	Junte o leite aos poucos, sem parar de mexer.	-	Modo de preparo:
+it	Aggiungete il parmigiano e mantecate per un minuto.	-	Per il risotto:
+pt	Risca o meu nome, que eu já não vou.	-	O Tiago atirou o convite para cima da mesa.
+pl	Skreśl mnie z listy gości, powiedziała cicho.	-
+ru	Сотри мой номер и больше не звони.	-	Она даже не обернулась.
+ja	この手紙は読んだら燃やしてください。	-	親愛なる友へ。
+ar	امسح دموعك وأكمل الحكاية، قالت جدتي.	-
+# @instruction-en
+en	Could you get rid of the last four sentences, please?	delete target=sentence:last/final:4	The meeting ran long. Nobody agreed on anything.
+en	um, the third sentence, take it out	delete target=sentence:3
+en	Wipe that last line for me.	delete target=line:last/final/current
+en	I don't want the first two paragraphs anymore, delete them.	delete target=paragraph:first:2
+en	Can we have the word very taken out?	delete target=word:*:1:very	It was a very long winter.
+en	Make this paragraph bold, would you?	format target=paragraph:current mark=bold
+en	italics on the last sentence please	format target=sentence:last/final/current mark=italic
+en	Get all the bold and italics off the whole thing.	format target=document:all mark=plain
+en	Make the first paragraph a title, thanks.	style target=paragraph:first style=title
+en	Center this, please.	align target=*:* to=center	THE ORCHARD
+en	Could you move that paragraph up one?	move target=paragraph:current/last to=up
+en	uh select the last two words	select target=word:last/final:2
+en	Put my cursor after the second paragraph.	go_to target=paragraph:2 edge=after
+en	Whoa, undo, undo, go back two steps.	undo count=2
+en	Oh, put that back, redo it.	redo
+en	Okay, read me everything from the top.	read_aloud target=document:all
+en	hush, stop reading now	stop_reading
+en	Right, that's me done dictating for today.	stop_dictating
+en	Can you open my file called wedding speech?	open_document name="wedding speech"
+en	Switch over to the previous document please.	switch_document name=previous
+en	Hmm, lighthouse, where's that word? Find it for me.	find text=lighthouse
+en	Every time it says colour, make it color.	replace find=colour with=color
+en	Please make the second paragraph sound friendlier.	rewrite target=paragraph:2 instruction=*	Dear tenants,
+en	Jot me a quick thank you note to my neighbour for watering the plants.	compose instruction=*
+en	Type the words to be continued.	insert_text text="to be continued"	She stepped into the dark.
+en	I'd like a fresh page, please.	new_document
+# @instruction-tr
+tr	Şu son üç kelimeyi siliver.	delete target=word:last/final:3
+tr	ee ikinci cümleyi kalın yapar mısın	format target=sentence:2 mark=bold
+tr	Baştaki paragraf ortada dursun, lütfen.	align target=paragraph:first to=center
+tr	Yaptığını geri al bakalım.	undo
+tr	Bütün metni bana baştan oku.	read_aloud target=document:all
+tr	Ahmet geçen her yere Mehmet yaz.	replace find=Ahmet with=Mehmet
+# @instruction-de
+de	Könntest du bitte die letzten drei Sätze wegmachen?	delete target=sentence:last/final:3
+de	ähm den zweiten Absatz kursiv, bitte	format target=paragraph:2 mark=italic
+de	Schieb diesen Absatz ganz nach unten.	move target=paragraph:current to=end
+de	So, ich bin fertig, du kannst aufhören zuzuhören.	stop_dictating
+# @instruction-es
+es	Porfa, esas dos frases del final, fuera.	delete target=sentence:last/final:2
+es	Pon el primer párrafo en cursiva, anda.	format target=paragraph:first mark=italic
+es	¿Me puedes decir cuántas palabras llevo?	count_words target=document:all || count_words
+# @instruction-fr
+fr	Tu peux virer le dernier paragraphe, s'il te plaît ?	delete target=paragraph:last/final/current
+fr	Alors, mets la première ligne en titre.	style target=line/paragraph:first style=title/heading1
+fr	Sauvegarde tout ça, merci.	save
+# @instruction-other
+it	Per favore, togli le ultime due parole.	delete target=word:last/final:2
+pt	Podes ler-me o último parágrafo?	read_aloud target=paragraph:last/final/current
+pl	Cofnij to, proszę.	undo || delete target=dictated:last/current
+ru	Выдели весь текст.	select target=document:all
+ja	今の段落を太字にしてください。	format target=paragraph:current mark=bold
+ar	من فضلك احفظ المستند.	save
+nl	Zet de eerste zin vet, alsjeblieft.	format target=sentence:first mark=bold
+# @mixed
+en	"Give it back," said Nell, and held out her hand. | Um, the sentence I just finished, bin it.	- | delete target=sentence:last/final/current
+en	Fold the napkins and lay the forks on the left. | Could you number those for me?	- | list target=*:* kind=numbers	Setting the table:
+en	Can you undo that? | Fold in the cream and chill for an hour.	undo || delete target=dictated/sentence:last/current | -	Lemon mousse, step five.
+en	I look forward to hearing from you. | Now save it, please.	- | save	Dear Dr Lindqvist,
+en	Lock the door behind me, she said. | No, change door to gate.	- | replace find=door with=gate
+en	Burn this page, the note began. | I want that one slanted, in italics.	- | format target=sentence/dictated:last/current mark=italic || format target=*:* mark=italic
+en	Close your eyes and count to the sound of the bells. | Let me hear how that sounds.	- | read_aloud target=sentence/dictated:last/current
+en	Hmm, strike what I just dictated. | He did not come home that night, or the next.	delete target=dictated/sentence:last/current || undo | -	He said he would be back by six.
+tr	Hamuru yarım saat dinlendirin. | Az önceki cümle koyu olsun.	- | format target=sentence:last/final/current mark=bold
+tr	Kaydet beni. | Yok, bunu geri al.	- | undo || delete target=dictated/sentence:last/current	Doktor, sesimi banda alıyor musunuz, diye sordu yaşlı adam.
+de	Lass alles stehen und komm sofort, schrieb sie. | Lies mir das noch mal vor.	- | read_aloud target=sentence/dictated:last/current
+de	Mit freundlichen Grüßen. | Und jetzt bitte speichern.	- | save
+es	Tira esa carta, le ordenó. | Borra eso.	- | delete target=dictated/sentence:last/current || undo
+fr	Coupez le feu et couvrez la casserole. | Et celle-là, tu me la passes en italique ?	- | format target=sentence:last/current mark=italic
+it	Chiudi la finestra, disse il nonno. | Annulla.	- | undo

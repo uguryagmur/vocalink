@@ -17,7 +17,7 @@ const LONG = 25;
 const words = (lang, heard) => heard.toLocaleLowerCase(lang).split(/\s+/)
   .map((w) => w.replace(/^\p{P}+|\p{P}+$/gu, "")).filter(Boolean);
 
-// In a language without a phrase file every short passage is asked about.
+// In a language without a phrase file every short sentence is asked about.
 export function could(lang, heard) {
   const said = words(lang, heard);
   if (!said.length || said.length > LONG) return false;
@@ -27,10 +27,8 @@ export function could(lang, heard) {
 }
 
 // Whether the model is asked about a passage: when one of its sentences could be
-// an instruction, however long the whole of it is. Without a phrase file there
-// is nothing to go by, so only a short passage is asked about.
+// an instruction, however long the whole of it is.
 export function worthAsking(lang, heard) {
-  if (!PHRASES[lang]?.stems) return could(lang, heard);
   return heard.split(/[\n\u2029]/).some((line) => split(line, lang).some(([from, to]) => {
     const one = line.slice(from, to);
     return wake(one) !== null || could(lang, one);

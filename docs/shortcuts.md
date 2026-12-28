@@ -61,8 +61,6 @@ A browser may keep a few of these for itself; they all work in the VocalInk wind
 | Italic | `Ctrl+I` | `⌘I` |
 | Underline | `Ctrl+U` | `⌘U` |
 | Strikethrough | `Ctrl+Shift+X` | `⌘⇧X` |
-| Subscript | `Ctrl+=` | `⌘=` |
-| Superscript | `Ctrl+Shift+=` | `⌘⇧=` |
 | Letters one point larger | `Ctrl+]` | `⌘]` |
 | Letters one point smaller | `Ctrl+[` | `⌘[` |
 | Copy formatting | `Ctrl+Shift+C` or `Ctrl+Alt+C` | `⌘⇧C` or `⌘⌥C` |
@@ -102,18 +100,18 @@ A browser may keep a few of these for itself; they all work in the VocalInk wind
 
 | What it does | Windows and Linux | Mac |
 |---|---|---|
-| Read aloud from here | `Ctrl+4` (Word’s keys: `Alt+Shift+4`) | `⌘4` (Word’s keys: `⌥⇧4`) |
-| Read aloud: sentence | `Ctrl+1` (Word’s keys: `Alt+Shift+1`) | `⌘1` (Word’s keys: `⌥⇧1`) |
-| Read aloud: paragraph | `Ctrl+2` (Word’s keys: `Alt+Shift+2`) | `⌘2` (Word’s keys: `⌥⇧2`) |
-| Read aloud: chapter | `Ctrl+3` (Word’s keys: `Alt+Shift+3`) | `⌘3` (Word’s keys: `⌥⇧3`) |
-| Read aloud: selection | `Ctrl+5` (Word’s keys: `Alt+Shift+5`) | `⌘5` (Word’s keys: `⌥⇧5`) |
+| Read aloud from here | `Ctrl+4` (Word’s keys: `Alt+Shift+4`) | `⌘4` (Word’s keys: `⌃⇧4`) |
+| Read aloud: sentence | `Ctrl+1` (Word’s keys: `Alt+Shift+1`) | `⌘1` (Word’s keys: `⌃⇧1`) |
+| Read aloud: paragraph | `Ctrl+2` (Word’s keys: `Alt+Shift+2`) | `⌘2` (Word’s keys: `⌃⇧2`) |
+| Read aloud: chapter | `Ctrl+3` (Word’s keys: `Alt+Shift+3`) | `⌘3` (Word’s keys: `⌃⇧3`) |
+| Read aloud: selection | `Ctrl+5` (Word’s keys: `Alt+Shift+5`) | `⌘5` (Word’s keys: `⌃⇧5`) |
 | Stop reading | `Esc` or `Ctrl+.` | `Esc` or `⌘.` |
 | Start or stop dictating | `Ctrl+Space` or `Ctrl+D` (Word’s keys: `Ctrl+D`) | `⌃Space` or `⌘Space` or `⌘D` (Word’s keys: `⌘Space` or `⌘D`) |
 | Pause or resume reading | `Ctrl+Shift+Space` (Word’s keys: `Alt+Shift+P`) | `⌘⇧Space` |
 | Next sentence while reading | `Alt+↓` | `⌥↓` |
 | Previous sentence while reading | `Alt+↑` | `⌥↑` |
-| Faster voice | `Ctrl+Shift+.` (Word’s keys: `Alt+Shift+.`) | `⌘⇧.` (Word’s keys: `⌥⇧.`) |
-| Slower voice | `Ctrl+Shift+,` (Word’s keys: `Alt+Shift+,`) | `⌘⇧,` (Word’s keys: `⌥⇧,`) |
+| Faster voice | `Ctrl+Shift+.` (Word’s keys: `Alt+Shift+.`) | `⌘⇧.` (Word’s keys: `⌃⇧.`) |
+| Slower voice | `Ctrl+Shift+,` (Word’s keys: `Alt+Shift+,`) | `⌘⇧,` (Word’s keys: `⌃⇧,`) |
 | Hold: what you say is an instruction | `Alt+Shift+Space` | `⌥⇧Space` |
 
 ## VocalInk
@@ -123,6 +121,6 @@ A browser may keep a few of these for itself; they all work in the VocalInk wind
 | All actions | `Ctrl+K` (Word’s keys: `Ctrl+Shift+K`) | `⌘K` (Word’s keys: `⌘⇧K`) |
 | Show or hide the sidebar | `Ctrl+\` | `⌘\` |
 | Settings | `Ctrl+,` | `⌘,` |
-| Keyboard shortcuts | `Ctrl+/` | `⌘/` |
+| Keyboard shortcuts | `Ctrl+/` or `F1` | `⌘/` or `F1` |
 | Change theme | `Ctrl+Shift+D` | `⌘⇧D` |
 | Focus mode | `Ctrl+Shift+F` | `⌘⇧F` |

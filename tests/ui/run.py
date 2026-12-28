@@ -1663,15 +1663,20 @@ def test_contrast(open_page):
 
 def test_small_and_large(open_page):
     p = open_page(width=360, height=740)
-    fits = """document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#top button, #status button, #dock button, #empty button, #formatbar button, #selbar')]
-        .filter(e => e.offsetParent && !e.closest('#tabs, #selbar')).every(e => e.getBoundingClientRect().right <= innerWidth + 0.5 && e.getBoundingClientRect().left >= -0.5)"""
+    outside = """[...document.querySelectorAll('#top button, #status button, #dock button, #empty button, #formatbar button, #selbar')]
+        .filter(e => e.offsetParent && !e.closest('#tabs, #selbar'))
+        .map(e => [e.id || e.title || e.textContent, Math.round(e.getBoundingClientRect().left), Math.round(e.getBoundingClientRect().right)])
+        .filter(([, left, right]) => right > innerWidth || left < 0)
+        .concat(document.documentElement.scrollWidth > innerWidth ? [['the page', 0, document.documentElement.scrollWidth]] : [])"""
     p.wait("Boolean(document.querySelector('.welcome'))")
-    check("the start page fits 360 px", p.js(fits))
+    equal("the start page fits 360 px", p.js(outside), [])
     p.new_doc("Some words to select here")
     p.saved()
     p.key("Shift+Home")
     p.wait("!document.querySelector('#selbar').hidden")
-    check("a document fits 360 px", p.js(fits))
+    equal("a document fits 360 px", p.js(outside), [])
+    p.js("document.head.append(Object.assign(document.createElement('style'), { textContent: '#top *, #status *, #dock *, #formatbar * { letter-spacing: 0.06em }' }))")
+    equal("also with the wider letters of other systems", p.js(outside), [])
     check("and so does the bar", p.js("(() => { const r = document.querySelector('#selbar').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth })()"))
     p.click("#count")
     check("and the pop-over", p.js("(() => { const r = document.querySelector('#progress').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 })()"))
@@ -1680,7 +1685,7 @@ def test_small_and_large(open_page):
     # 200 % zoom of a small laptop, and a very wide screen.
     for width, height in ((640, 400), (3440, 1300)):
         p.set_viewport_size({"width": width, "height": height})
-        check(f"fits {width} × {height}", p.js(fits))
+        equal(f"fits {width} × {height}", p.js(outside), [])
     p.close()
 
 

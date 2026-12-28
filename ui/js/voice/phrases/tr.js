@@ -1,6 +1,6 @@
 // Turkish instructions; see en.js.
 
-export const stems = "sil|kaldır|yap|yaz|değiştir|kısalt|ekle|al|oku|bırak|durdur|kapat|kaydet|aç|geç|ortala|taşı|seç|git|bul|say|kaç|kim|ne".split("|");
+export const stems = "sil|kaldır|yap|yaz|değiştir|kısalt|ekle|al|oku|bırak|durdur|kapat|kaydet|aç|geç|ortala|taşı|seç|git|bul|say|kaç|kim|ne|çiz|cümle|paragraf|kelime|belge|satır|sayfa|geri|bölüm".split("|");
 
 export const filler = /^((tamam|şimdi|lütfen) )+|( lütfen)+$/g;
 
