@@ -18,15 +18,17 @@ No test downloads anything or contacts the internet.
 |---|---|
 | unit tests in `src/` | spoken punctuation, every file format, saving, model choice, downloads, settings |
 | `tests/mac-types.sh` | on Linux: the Mac code of the program still compiles (types only; not the assistant helper). Needs `rustup target add aarch64-apple-darwin` once |
+| `tests/windows-types.sh` | on Linux: the Windows code still compiles (types only) |
 | `mac/check-page.sh` | on a Mac, by `mac.yml`: the page in the app's window has loaded and opens a file |
 | `tests/api.rs`, `files.rs`, `models.rs`, `cloud.rs` | the HTTP API of the real program; files on disk with a fake dialog; what other computers are offered; cloud services played by a local server |
 | `tests/assistant.rs` | the assistant's routes, and the real model when it is there |
 | `tests/ui/run.py` | the page in a browser with the real server; models and voice are faked |
 | `tests/ui/editor.py` | the editor alone; `editor.py speed` measures it and runs alone |
-| `tests/ui/voice.py` | every action by voice, dictation, reading, with the real editor and faked models. `--write-tools` rewrites `experiments/assistant/tools.json` from `ui/js/actions.js` |
+| `tests/ui/voice.py` | every action by voice, dictation, reading, with the real editor and faked models. `--write-tools` rewrites `experiments/assistant/tools.json` from `ui/js/actions/` |
+| `tests/ui/diagram.py` | diagrams: the pictures, the commands, the templates, hostile text |
 | `tests/ui/joined.py` | the real page with the real voice modules, only the models faked: closing while words are on their way, cards, the network question |
 | `tests/e2e/run.py` | nothing faked but the microphone: dictation, a spoken instruction done and undone, a story sentence that only sounds like one, Word round trip, deleting a model, the content policy |
-| `tests/site/run.py` | the website: loads nothing from outside, works without JavaScript, suggests the same models as the program |
+| `tests/site/run.py` | the website: loads nothing from outside, works without JavaScript, each system's downloads, suggests the same models as the program; the documents' links and `docs/shortcuts.md` against the actions (`--write-shortcuts` writes it) |
 | `tests/security.rs`, `tests/security/` | nothing can leave the computer (below) |
 
 Each browser suite takes names of tests and `i/n` for one of n parts. Tests that

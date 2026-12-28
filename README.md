@@ -4,29 +4,37 @@ Talk to write, then have any sentence, paragraph or chapter read back to you. Fo
 authors, lawyers and everybody else who thinks faster than they type. Free and
 open source; the writing and listening happen on your own computer.
 
-**Download: <https://uguryagmur.github.io/vocalink/>** (macOS on Apple Silicon, Linux x86_64)
+**Download: <https://uguryagmur.github.io/vocalink/>** (Mac with Apple Silicon,
+Windows 10 and 11, Linux x86_64)
 
 - **Speak and it writes**, in 24 languages, with the AI model that suits your
-  language and your computer.
-- **Say what to change**: “Remove the last three sentences”, “Make this a
-  heading”, “Rewrite this paragraph more politely”. It is done, not written down,
-  and one Undo takes it back.
+  language and your computer. Drop a sound file to have it written down.
+- **Say what to change**: “Remove the last three sentences”, “Make these a
+  numbered list”, “Draw the characters”. One Undo takes it back. Text and an
+  instruction can come in one breath; in doubt the words are written and **Do it
+  instead** is offered. A rewrite is shown first, old words beside new.
+- **Commands of your own**: “When I say *my sign-off*, write …”.
+- **The keys and tools you know from Word**: lists, links, styles, find and replace.
 - **Your files**: Word, old Word, OpenDocument, RTF, Markdown, plain text and
   HTML, in tabs, saved back to the file.
-- **Markdown looks finished while you write it**; only the line with the cursor
-  shows its marks.
+- **Markdown looks finished while you write it**, diagrams included.
 - **Private**: the AI runs on your computer. The network switch is off by default.
 
 ## Install
 
-**Mac** (macOS 26 or later, Apple Silicon): unpack the zip and drag VocalInk to
-Applications. The app is not signed with a paid Apple certificate, so macOS stops
-it the first time: open it once, then press **Open Anyway** in System Settings →
-Privacy & Security.
+The downloads are not signed with a paid certificate, so your computer asks once
+whether you trust them. Only go on with a file from this project's releases.
 
-**Linux**: unpack and run `./install.sh`; it installs for you only, into
-`~/.local`. Reading aloud needs `espeak-ng`, old Word and OpenDocument files need
-LibreOffice.
+| System | Download | First start |
+|---|---|---|
+| **Mac**, macOS 26 or later, Apple Silicon | `VocalInk-macos-arm64.zip`; drag VocalInk to Applications | macOS stops it: press **Done**, then **Open Anyway** in System Settings → Privacy & Security |
+| **Windows** 10 or 11, 64-bit | `…-windows-x64-setup.exe` (no administrator needed), or `…-windows-x64.zip` to unpack and run `vocalink.exe` | “Windows protected your PC”: **More info**, then **Run anyway** |
+| **Linux** x86_64, glibc 2.35 or later | `.deb` (`sudo apt install ./FILE`), `.rpm` (`sudo dnf install ./FILE`), or `.tar.gz` and `./install.sh` (for you only) | the system may say the package is not from its store |
+
+Windows and Linux need a processor with AVX2 (about 2013 or later). On Linux,
+reading aloud needs `espeak-ng`, old Word and OpenDocument files need
+LibreOffice, and the app's own window needs WebKitGTK 4.1 (else it opens in your
+browser).
 
 At the first start VocalInk asks for your language, looks at your computer and
 suggests a speech model and an assistant. Nothing is downloaded before you say
@@ -37,8 +45,8 @@ so. Settings → Language and AI models shows all that suit, and deletes them ag
 1. Mac: `xcode-select --install`. Everywhere: Rust from <https://rustup.rs> and `cmake`
    (`mac/build-app.sh` brings its own).
 2. `git clone https://github.com/uguryagmur/vocalink.git && cd vocalink`
-3. Mac: `./mac/build-app.sh`, then drag `dist/VocalInk.app` to Applications.
-   Linux: `./run.sh`
+3. Mac: `./mac/build-app.sh`. Linux: `./run.sh`, or `./linux/package.sh` for the
+   packages. Windows: `windows\package.ps1` (PowerShell).
 
 ## Privacy
 
@@ -58,8 +66,11 @@ What the app does:
   system then refuses any connection. Automated tests check this.
 - It has its own window, not a web browser, so no browser extension or browser
   spell-checking service can see the text. The page is not allowed to contact
-  anything but the app, and other accounts on the Mac cannot read through it.
-- Documents are kept in `~/VocalInk`, which iCloud Drive does not sync.
+  anything but the app.
+- Documents are kept in a folder `VocalInk` in your home folder, which iCloud
+  Drive does not sync.
+- Voice recordings are deleted a day after their words were written (Settings:
+  1, 7 or 30 days, or never); one that could not be written down, after 30 days.
 
 Where the app's word is not enough:
 
@@ -79,15 +90,16 @@ What no app can promise, so look after these yourself:
 - Other software on the Mac with access to the screen, the keyboard or your files.
 - Apple features you invoke on selected text (Look Up, Translate, Writing Tools)
   and Handoff's shared clipboard are Apple's, not the app's.
-- Turn on FileVault, so a lost MacBook does not give away what you wrote. The voice
-  recordings are kept too (see below).
+- Turn on disk encryption (FileVault, BitLocker), so a lost laptop does not give
+  away what you wrote.
 
-On Linux, or with `--browser`, the page opens in your web browser. Other accounts
-on the computer cannot open it: the address holds a code that works once, and on
-Linux only for you. (With `--browser` on a Mac, another account that is quicker than
-your browser could use the code; the normal app window has no such gap.) Your
-browser's extensions can read the page, so use a profile without extensions for
-confidential work.
+Where VocalInk cannot open its own window (Linux without WebKitGTK, Windows
+without WebView2), or with `--browser`, the page opens in your web browser.
+Other accounts on the computer cannot open it: the address holds a code that
+works once, and on Linux only for you. (On Mac and Windows, another account that
+is quicker than your browser could use the code; the app's own window has no
+such gap.) Your browser's extensions can read the page, so use a profile without
+extensions for confidential work.
 
 ## Using it
 
@@ -96,28 +108,33 @@ confidential work.
 | Dictate | The round microphone button. Text appears each time you pause. |
 | Give an instruction | Just say it. To be sure it is never written: start with “VocalInk, …” or hold ⌥⇧Space (Alt+Shift+Space) while you speak |
 | Take it back | **Undo** on the card, or **Write it instead** if it was part of your story |
+| Accept a rewrite | **Use it**, **Keep the old** or **Try again**, by click or voice |
+| Make your own command | Settings → Voice: “When I say … write …” |
+| Draw a diagram | Say “draw the characters”, or choose **Insert a diagram**: character map, story flow, timeline, mind map. From a Word or text document you get a new Markdown document |
 | Hear it | The loudspeaker button; ⌘1 to ⌘5 for sentence, paragraph, chapter, from here, selection |
+| Write down a recording | Drop the sound file on the window (up to 2 hours or 1 GB) |
+| See today's words | Click the word count: today and the last two weeks |
+| Get names spelled right | Correct one and VocalInk offers to remember it (not every model uses names) |
 | Find any function | ⌘K (Ctrl+K), then type a few letters |
-| See your chapters and documents | The sidebar, ⌘\ |
-| Get names spelled right | Settings → Document → names (not every model uses them) |
 | Go back | Earlier versions (one is kept every 10 minutes of writing) |
 
-Closing a tab with unsaved changes asks. Quitting (⌘Q, or the red button) asks
-and saves too; logging out or quitting from the Dock does not wait, so the last
-second of typing can be missing. Recordings are always kept.
+Closing a tab with unsaved changes asks, and so does quitting. Logging out or
+quitting from the Mac's Dock does not wait, so the last second of typing can be
+missing.
 
 ### Instructions
 
 Some work without an assistant model (“undo”, “delete the last sentence”, “save”,
 “read it to me”; English and Turkish). With one you can use your own words, in any
 language the model knows: delete, replace, rewrite, translate, shorten, write
-something new, bold, headings, align, move, select, go to, find, read aloud, open,
-save, switch documents, count words, change the language.
+something new, bold, headings, lists, change case, align, move, select, find,
+read aloud, draw a diagram, open, save, switch documents, count words.
 
 A sentence of your story that sounds like an instruction (“Remove the last three
 sentences, said the editor”) is written. In our test no recommended model carried
 out one of 47 such sentences; the lighter the model, the more real instructions it
-misses (`experiments/assistant/RESULTS.md`).
+misses (`experiments/assistant/RESULTS.md`). A model can also get a diagram
+wrong, so read it.
 
 ### Spoken punctuation
 
@@ -130,15 +147,14 @@ misses (`experiments/assistant/RESULTS.md`).
 | scratch that (on its own) | takes back what you said last |
 | tırnak aç … tırnak kapat, virgül, nokta, soru işareti, yeni satır, yeni paragraf, bunu sil | the same in Turkish |
 
-“He gave me a quote” or “a long probation period” stay as words: a word of your
-story is not removed unless it was clearly a command. With an assistant model you
-can usually speak without stopping around commands; without one, pause around each.
-This table exists for English and Turkish. The speech models put in punctuation by
-themselves in every language.
+“He gave me a quote” stays as words: a word of your story is not removed unless
+it was clearly a command. This table exists for English and Turkish; the speech
+models put in punctuation by themselves in every language.
 
 ### Keyboard
 
-⌘/ (Ctrl+/) shows them all. The ones worth learning (Ctrl instead of ⌘ on Linux):
+The main ones, with Ctrl instead of ⌘ on Windows and Linux. All of them, and what
+**Use Word's keys** changes: [docs/shortcuts.md](docs/shortcuts.md), or ⌘/ in the app.
 
 | Keys | Does |
 |---|---|
@@ -146,41 +162,43 @@ themselves in every language.
 | ⌥⇧Space, held | what you say is an instruction |
 | ⌘K | every function, document and heading |
 | ⌘1 to ⌘5, ⌘⇧Space, Esc | read aloud; pause; stop |
-| ⌥↑ ⌥↓, ⌘⇧, ⌘⇧. | previous or next sentence; slower or faster |
+| ⌘B ⌘I ⌘U, ⌘⇧8, ⌘⇧7, ⌘⇧K | bold, italic, underline; bullets; numbers; link |
 | ⌘⌥0 to ⌘⌥3, ⌘⌥T | normal text, headings, title |
 | ⌘N ⌘O ⌘S ⌘⇧S ⌘W | new, open, save, save as, close |
 | ⌘F, ⌘\, ⌘⇧F | find and replace, sidebar, focus mode |
 
 ⌘Space belongs to Spotlight on a Mac, and Control+Space may switch the keyboard
-language if you have more than one. ⌘D always works.
-
-Nicer Mac voices: System Settings → Accessibility → Read & Speak → System
-voice → manage voices, then download an *Enhanced* or *Premium* one.
+language; ⌘D (Ctrl+D) always works. Nicer voices: System Settings → Accessibility →
+Read & Speak (Mac), or Settings → Time & language → Speech (Windows).
 
 ## Files
 
 **Save** writes to the file you opened. An untouched copy of the original stays in
-`~/VocalInk/originals`. If another program changed the file meanwhile, VocalInk
+`VocalInk/originals`. If another program changed the file meanwhile, VocalInk
 asks. A document without a file is a draft; it can also simply stay in VocalInk.
 
-| Format | Kept when saving |
-|---|---|
-| Word (.docx) | everything, also what is not shown (see below) |
-| Markdown, plain text | every character |
-| Old Word (.doc), OpenDocument, RTF, HTML | text, headings, bold, italic; some layout, footnotes or pictures may be lost, and saving says so |
+| Saved as | Bold, italic | Strike, sub/superscript, links | Lists | Underline, indent, line spacing |
+|---|---|---|---|---|
+| Word (.docx) | yes | yes | yes | yes |
+| OpenDocument, .doc, RTF, HTML (Linux, with LibreOffice) | yes | yes | yes | yes |
+| Markdown | yes | yes (sub and superscript as tags) | yes | no |
+| Plain text | no | a link's address in brackets | as `- ` and `1. ` | no |
+
+On a Mac the four older formats go through Apple's converter, which may keep
+less. On Windows they cannot be opened yet: save them as .docx first. Saving says
+when something is left out.
 
 ### Word
 
-The screen shows paragraphs, headings, bold, italic, underline, fonts and sizes.
-The rest of your file — indents, margins, line spacing, page numbers, headers,
-footnotes, tables, pictures, comments — is not shown but is kept in the saved
-file. Paragraphs you did not touch are saved exactly as they were. Where you did
-change something, the words you left alone keep their formatting, and footnote
-marks, pictures, fields and comments stay in the file, also when you split or
-merge paragraphs. If you delete all the text around a footnote or picture, the
-mark stays and saving tells you.
+The screen shows paragraphs, headings, lists, links, fonts, sizes, indents and
+line spacing. The rest of your file (margins, page numbers, headers, footnotes,
+tables, pictures, comments) is not shown but is kept in the saved file.
+Paragraphs you did not touch are saved exactly as they were. Where you did change
+something, the words you left alone keep their formatting, and footnote marks,
+pictures, fields and comments stay in the file. If you delete all the text around
+a footnote or picture, the mark stays and saving tells you.
 
-This was checked with 96 test documents and thousands of random edits, not with
+This was checked with test documents and thousands of random edits, not with
 Microsoft Word itself. Open the first few saved files in Word and look.
 
 ## Which model
@@ -198,20 +216,24 @@ Error rates per language are in the app. How the models were compared:
 
 ## Where things are
 
-- `~/VocalInk/docs`: the documents; `versions`, `trash` and `originals` (the files
-  as you first opened them) beside it. Delete only moves a document to `trash`.
-- `~/VocalInk/audio`: every dictated recording (about 115 MB per hour of
-  speech; safe to delete)
-- Mac: `~/Library/Application Support/VocalInk/models` holds the models,
-  `~/Library/Logs/VocalInk.log` says what went wrong. Linux: the models
-  are in `~/.local/share/vocalink/models`.
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| Your writing and recordings | `~/VocalInk` | `VocalInk` in your user folder | `~/VocalInk` |
+| AI models | `~/Library/Application Support/VocalInk/models` | `%LOCALAPPDATA%\VocalInk\models` | `~/.local/share/vocalink/models` |
+| What went wrong | `~/Library/Logs/VocalInk.log` | `%LOCALAPPDATA%\VocalInk\VocalInk.log` | the terminal, if started from one |
 
-Back up `~/VocalInk`.
+In the folder: `docs` (the documents), `versions`, `trash` (Delete only moves a
+document there), `originals` and `audio`. Back up the whole folder. Removing the
+app leaves your writing and the models.
 
-## Not in this version
+## Limits
 
-Editing tables, pictures, footnotes, headers or page numbers in Word files; iPhone;
-Windows.
+- No phone or tablet version, and no Mac with an Intel processor.
+- Tables, pictures, footnotes, headers and page numbers in Word files are kept,
+  not edited.
+- Windows: the AI uses the processor, not the graphics chip, and .doc,
+  OpenDocument, RTF and web page files cannot be opened yet. Linux: processor
+  only too, and the reading voice sounds robotic.
 
 ## Development
 
@@ -226,6 +248,7 @@ cores, at most 8; `VOCALINK_THREADS` changes it.
 ## Licence
 
 GPL-3.0-or-later: use it, change it, share it; what is built on it stays open.
-`assets/` contains the Silero speech detector (MIT), `ui/vendor/` ProseMirror (MIT).
+`assets/` contains the Silero speech detector (MIT), `ui/vendor/` ProseMirror and
+Mermaid (MIT).
 The downloads list everything built in, with its licence, in `THIRD-PARTY.txt`. The
 AI models have their own licences, shown before you download them.

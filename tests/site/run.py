@@ -2,6 +2,9 @@
 """Browser tests of the website. Needs Python Playwright (with Chromium) and a
 built target/release/vocalink:  python tests/site/run.py
 
+It also checks the documents: their links, and docs/shortcuts.md against the
+actions of the page (--write-shortcuts writes that table anew).
+
 The site is served as GitHub Pages does, under /vocalink/. The program is run
 with temporary folders only to compare the model picker with it."""
 
@@ -18,10 +21,17 @@ ROOT = HERE.parent.parent
 SITE = ROOT / "site"
 BINARY = ROOT / "target" / "release" / "vocalink"
 RELEASE = "https://github.com/uguryagmur/vocalink/releases/latest/download/"
+DOWNLOADS = {
+    "mac": ["VocalInk-macos-arm64.zip"],
+    "windows": ["VocalInk-windows-x64-setup.exe", "VocalInk-windows-x64.zip"],
+    "linux": ["VocalInk-linux-x86_64.deb", "VocalInk-linux-x86_64.rpm", "VocalInk-linux-x86_64.tar.gz"],
+}
+SHORTCUTS = ROOT / "docs" / "shortcuts.md"
 AGENTS = {
     "mac": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15",
     "linux": "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
     "windows": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0 Safari/537.36",
+    "iphone": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile/15E148 Safari/604.1",
     "android": "Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/140.0 Mobile Safari/537.36",
     "linux-arm": "Mozilla/5.0 (X11; Linux aarch64) Chrome/140.0 Safari/537.36",
 }
@@ -49,10 +59,21 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         return super().translate_path(path[len("/vocalink"):])
 
 
-def serve():
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(SITE)))
+class Modules(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
+
+    def log_message(self, *args):
+        pass
+
+
+def start(handler, folder):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(folder)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return f"http://127.0.0.1:{server.server_port}/vocalink/"
+    return f"http://127.0.0.1:{server.server_port}/"
+
+
+def serve():
+    return start(Quiet, SITE) + "vocalink/"
 
 
 class Visit:
@@ -105,19 +126,31 @@ def files(browser, url):
             check(f"{sheet.name}: url({target}) exists", (sheet.parent / target.strip("\"'")).is_file())
 
     # The downloads must be named as the release makes them.
-    released = (ROOT / ".github/workflows/release.yml").read_text() + (ROOT / "linux/package.sh").read_text()
+    released = "".join((ROOT / f).read_text() for f in (
+        ".github/workflows/release.yml", ".github/release/publish.sh", "linux/package.sh", "windows/package.ps1"))
     names = {link[len(RELEASE):] for link in links if link.startswith(RELEASE)}
-    equal("download names", names, {"VocalInk-macos-arm64.zip", "VocalInk-linux-x86_64.tar.gz", "SHA256SUMS"})
+    equal("download names", names, {n for group in DOWNLOADS.values() for n in group} | {"SHA256SUMS"})
     check("the release makes every download", all(n.replace("VocalInk-linux-x86_64", "$name") in released
                                                   or n in released for n in names), names)
-
+    check("a line leads to all releases", page.locator('.get a[href$="/releases"]').is_visible())
+    for name in ("README.md", "CHANGELOG.md"):
+        check(f"{name}: no longer says there is no Windows version", "no Windows" not in (ROOT / name).read_text())
     text = page.content()
     check("the old slogan is gone", "AI for Authors" not in text)
     check("says it loads nothing from others", "This page loads nothing from anyone else" in text)
     size = sum(f.stat().st_size for f in SITE.rglob("*") if f.is_file() and not f.name.startswith("app-"))
     check("under 300 KB without pictures of the app", size < 300_000, size)
-    if (SITE / "img/app-light.png").exists():
-        check("the app's picture is on the page", page.locator(".shot img").count() == 1)
+    pictures = sorted(f.name for f in (SITE / "img").glob("app-*"))
+    shown = sorted(link.split("/")[-1] for link in links if "img/app-" in link)
+    equal("every picture of the app is on the page, light and dark", shown, pictures)
+    equal("pictures: a dark one for each light one", sorted(p.replace("-light", "-dark") for p in pictures if "-light" in p),
+          [p for p in pictures if "-dark" in p])
+    check("pictures of the app are small", all((SITE / "img" / p).stat().st_size < 80_000 for p in pictures), pictures)
+    for img in page.locator(".shot img, .gallery img").all():
+        img.scroll_into_view_if_needed()
+        page.wait_for_function("i => i.complete && i.naturalWidth > 0", arg=img.element_handle())
+        sizes = img.evaluate("i => [i.naturalWidth / i.naturalHeight, i.getAttribute('width') / i.getAttribute('height')]")
+        check(f"{img.get_attribute('src')}: the given size fits", abs(sizes[0] - sizes[1]) < 0.01 and img.get_attribute("alt"), sizes)
     visit.close("page")
 
 
@@ -135,23 +168,28 @@ def widths(browser, url):
 def without_script(browser, url):
     visit = Visit(browser, url, java_script_enabled=False)
     page = visit.page
-    check("without JS: both downloads", page.locator(".button:visible").count() == 2)
+    equal("without JS: every download", page.locator(".button:visible").count(), 6)
     check("without JS: the demo's text", page.locator(".story").inner_text().startswith("The keeper"))
-    check("without JS: no dead controls", not page.locator("#demo-toggle, .picker, .picks, .other-system").locator("visible=true").count())
+    check("without JS: no dead controls", not page.locator("#demo-toggle, .picker, .picks, .other-system, .all-systems").locator("visible=true").count())
     check("without JS: the models are still explained", "8 GB" in page.locator("#computer").inner_text())
     visit.close("without JS")
 
 
+def buttons(page):
+    return page.eval_on_selector_all(
+        ".button", "(els, base) => els.filter(e => e.offsetParent).map(e => e.href.slice(base.length))", RELEASE)
+
+
 def systems(browser, url):
-    wanted = {"mac": ["mac"], "linux": ["linux"], "windows": [], "android": [], "linux-arm": []}
-    for system, buttons in wanted.items():
+    for system in ("mac", "windows", "linux", "android", "iphone", "linux-arm"):
         visit = Visit(browser, url, user_agent=AGENTS[system])
         page = visit.page
-        shown = page.eval_on_selector_all(".button", "els => els.filter(e => !e.hidden).map(e => e.dataset.system)")
-        equal(f"{system}: download buttons", shown, buttons)
-        equal(f"{system}: told to build it", page.locator(".other-system").is_visible(), not buttons)
+        equal(f"{system}: its downloads", buttons(page), DOWNLOADS.get(system, []))
+        equal(f"{system}: told there is none", page.locator(".other-system").is_visible(), system not in DOWNLOADS)
         page.click(".all-systems")
-        equal(f"{system}: all downloads on request", page.locator(".button:visible").count(), 2)
+        equal(f"{system}: all downloads on request", len(buttons(page)), 6)
+        equal(f"{system}: the keyboard goes on at a download",
+              page.evaluate("document.activeElement.classList.contains('button')"), True)
         visit.close(system)
     visit = Visit(browser, url, user_agent=AGENTS["mac"], has_touch=True)
     visit.page.add_init_script("Object.defineProperty(navigator, 'maxTouchPoints', {get: () => 5})")
@@ -270,11 +308,64 @@ def picker(browser, url):
     visit.close("picker")
 
 
+def shortcut_table(browser):
+    """docs/shortcuts.md as the page's own list of actions makes it."""
+    url = start(Modules, ROOT / "ui")
+    keys = {}  # (group, title) -> {(mac, word): keys as shown}
+    for mac in (False, True):
+        page = browser.new_page()
+        if mac:
+            page.add_init_script("Object.defineProperty(navigator, 'platform', {get: () => 'MacIntel'})")
+        page.route(url + "blank", lambda r: r.fulfill(body="<!doctype html>", content_type="text/html"))
+        page.goto(url + "blank")
+        for word in (False, True):
+            rows, groups = page.evaluate("""async (word) => {
+                const { actions, GROUPS } = await import('/js/actions.js');
+                const { createKeys, keysLabel } = await import('/js/shell/keys.js');
+                const app = { actions, on() {}, emit() {}, prefs: { get: () => (word ? '1' : '0') } };
+                return [createKeys(app).shortcuts().map((s) => [s.group, s.title, keysLabel(s.keys)]), Object.keys(GROUPS)];
+            }""", word)
+            for group, title, shown in rows:
+                keys.setdefault((group, title), {})[mac, word] = " or ".join(f"`{k}`" for k in shown)
+        page.close()
+
+    def cell(found, mac):
+        plain, word = found.get((mac, False), "–"), found.get((mac, True), "–")
+        return plain if plain == word else f"{plain} (Word’s keys: {word})"
+
+    lines = ["# Keyboard shortcuts", "",
+             "In the app, `Ctrl+/` (`⌘/` on a Mac) shows this list, and you can search it. **Use Word’s keys**",
+             "(in that list and in Settings) gives keys that differ Word’s meaning; they are noted below.",
+             "A browser may keep a few of these for itself; they all work in the VocalInk window.", "",
+             "<!-- Made from ui/js/actions/ by: python tests/site/run.py --write-shortcuts -->"]
+    for group in groups:
+        lines += ["", f"## {group}", "", "| What it does | Windows and Linux | Mac |", "|---|---|---|"]
+        lines += [f"| {title} | {cell(found, False)} | {cell(found, True)} |"
+                  for (g, title), found in keys.items() if g == group]
+    return "\n".join(lines) + "\n"
+
+
+def documents(browser, url):
+    equal("docs/shortcuts.md matches the actions (--write-shortcuts)",
+          SHORTCUTS.read_text(encoding="utf-8"), shortcut_table(browser))
+    broken = []
+    for doc in [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md"), ROOT / "tests" / "README.md"]:
+        for link in re.findall(r"\]\(([^)\s]+)\)|<img src=\"([^\"]+)\"", doc.read_text(encoding="utf-8")):
+            target = (link[0] or link[1]).split("#")[0]
+            if target and not target.startswith("https://") and not (doc.parent / target).exists():
+                broken.append(f"{doc.name}: {target}")
+    equal("links between the documents", broken, [])
+
+
 def main():
     url = serve()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        for test in (files, widths, without_script, systems, demo, markdown, picker):
+        if "--write-shortcuts" in sys.argv:
+            SHORTCUTS.write_text(shortcut_table(browser), encoding="utf-8")
+            browser.close()
+            return
+        for test in (files, widths, without_script, systems, demo, markdown, picker, documents):
             try:
                 test(browser, url)
             except Exception:
