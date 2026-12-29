@@ -56,7 +56,7 @@ fn an_assistant_says_how_often_it_was_right() {
     let e4b = of("gemma-4-e4b");
     assert_eq!(
         e4b["quality"],
-        json!({ "at_once": 56, "offered": 17, "of": 92, "story": 4, "story_of": 66 })
+        json!({ "at_once": 56, "offered": 15, "of": 92, "story": 3, "story_of": 66 })
     );
     assert_eq!(
         (&e4b["context"], &e4b["context_max"], &e4b["words"]),

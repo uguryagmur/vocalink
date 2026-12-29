@@ -148,7 +148,7 @@ extensions for confidential work.
 | See today's words | Click the word count: today and the last two weeks |
 | Get names spelled right | Correct one and VocalInk offers to remember it (not every model uses names) |
 | Find any function | ⌘K (Ctrl+K), then type a few letters |
-| Go back | Earlier versions (one every 10 minutes of writing and before a large deletion; older ones are thinned out) |
+| Go back | Earlier versions (one every 10 minutes of writing and before much is deleted, at once or bit by bit; older ones are thinned out) |
 
 Closing a tab with unsaved changes asks, and so does quitting. On a Mac, logging out or quitting
 from the Dock does not wait, so the last second of typing, or what you are dictating just then, can

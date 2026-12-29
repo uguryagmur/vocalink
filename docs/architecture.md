@@ -61,7 +61,8 @@ whatever the document's home is, so a crash loses nothing.
 - A block's `rtl` comes from its Word file; what the page sends for it is ignored.
 
 **Versions** (`store/versions.rs`): at most one every 10 minutes, and one before a
-save that removes much text. All of the last day stay, then one an hour for a
+save with which 1,000 letters or more (or a quarter of the text, from 100 letters)
+have gone since the newest version. All of the last day stay, then one an hour for a
 week, one a day for three months, one a week after that; the first and last
 always, and those from which much text is gone in the next one kept. A damaged document stays listed; restoring sets the damaged file aside.
 
@@ -165,7 +166,9 @@ language data is downloaded only with the network on or `once=1`.
 
 The assistant's process serves one question at a time (`src/assistant.rs`): spoken
 instructions go ahead of waiting writes, what has no room is refused before it
-starts (`too_long`), and after 15 idle minutes the model is let go.
+starts (`too_long`), and after 15 idle minutes the model is let go. The
+helper keeps the state after six fixed prompts of 200 tokens or more; the one unused
+longest is read again.
 
 ## The harness: what the assistant can reach
 

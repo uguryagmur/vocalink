@@ -54,6 +54,8 @@ Both are part of `./test.sh`. The workflows get their models with
 
 Each browser suite takes names of tests and `i/n` for one of n parts. Tests that
 load a model share one lock, so they never run at the same time.
+`VOCALINK_BROWSER=webkit` runs a page suite in the engine of the Mac and Linux
+windows; what only Chromium can do is printed as SKIPPED.
 
 ## Security tests
 

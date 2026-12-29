@@ -49,6 +49,13 @@ Each release takes its notes from its section here.
 - Undo on a card takes back only what that instruction did.
 - A document damaged on the disk while it is open is saved as a copy.
 - A full disk no longer leaves half an export.
+- Exporting says when something is left out, as saving does.
+- Text deleted bit by bit is kept in an earlier version too.
+- Word: a changed box in a table keeps your words; a cross-reference whose words
+  you deleted is mentioned.
+- A muted microphone and faults inside the page are said.
+- A key typed in Settings stays until you save or close.
+- The bar at selected text works by keyboard on Mac and Linux too.
 - The AI models and LibreOffice are shut in more tightly. The page no longer
   signs in with a cookie, which other programs on the computer could see.
 

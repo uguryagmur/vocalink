@@ -482,7 +482,7 @@ pub const CATALOG: &[ModelSpec] = &[
             read: 120,
             write: 18,
             growth: 16,
-            quality: Some(Quality { at_once: 56, offered: 17, of: 92, story: 4, story_of: 66 }),
+            quality: Some(Quality { at_once: 56, offered: 15, of: 92, story: 3, story_of: 66 }),
         }),
     },
     // Retired: slower than E4B and not better in the first test, and Qwen4 does more

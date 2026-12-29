@@ -46,7 +46,7 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc # for tests/*-types.sh
           python3 -m venv "$RUNNER_TEMP/py"
           "$RUNNER_TEMP/py/bin/pip" install -q playwright==1.66.1
-          "$RUNNER_TEMP/py/bin/playwright" install --with-deps chromium
+          "$RUNNER_TEMP/py/bin/playwright" install --with-deps chromium webkit
           # Ubuntu forbids `unshare -rn` by default; this runner is thrown away.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
@@ -67,4 +67,22 @@ jobs:
             exit 1
           fi
           exit "$code"
+        shell: bash {0}
+      # The windows on a Mac and on Linux show the page in this engine. Three at a
+      # time: more would only wait for each other on this machine.
+      - name: The page in WebKit
+        run: |
+          export VOCALINK_BROWSER=webkit
+          one() {
+            "$RUNNER_TEMP/py/bin/python" "tests/ui/$1.py" "${@:2}" >"webkit-${1////-}$2.log" 2>&1 && return
+            echo "::error::$* failed in WebKit"
+            grep -E '^FAIL|Error' "webkit-${1////-}$2.log" | head -n 20
+            return 1
+          }
+          (one editor && one session) & a=$!
+          (one run 1/2 && one voice && one diagram) & b=$!
+          (one run 2/2 && one editing && one voice/reach && one joined) & c=$!
+          bad=0
+          for job in $a $b $c; do wait "$job" || bad=1; done
+          exit "$bad"
         shell: bash {0}
