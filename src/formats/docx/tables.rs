@@ -220,3 +220,42 @@ fn a_line_added_and_another_removed_shift_nothing() {
         assert!(notes.is_empty(), "{notes:?}");
     }
 }
+
+/// Many lines, not in the cells: a table is known by the words that stayed.
+#[test]
+fn many_lines_beside_a_table_stay_out_of_it() {
+    let people: &[&[&str]] = &[&["Name", "Ann Smith"], &["Born", "1980"]];
+    let names = ["Name", "Ann Smith", "Born", "1980"];
+    let clause = |n| format!("Clause number {n} of this contract, as agreed.");
+    let clauses: Vec<String> = (1..=10).map(clause).collect();
+    let clauses: Vec<&str> = clauses.iter().map(String::as_str).collect();
+    let others: Vec<String> = (1..=10).map(|n| format!("Another sentence {n}.")).collect();
+    let others: Vec<&str> = others.iter().map(String::as_str).collect();
+    let typed = [
+        "Notice to the buyer",
+        "The goods arrive in May.",
+        "Payment is due in June.",
+        "Both sides sign here",
+    ];
+    // Above and below before, and after.
+    type Sides<'a> = (Vec<&'a str>, Vec<&'a str>);
+    let cases: [(Sides, Sides); 4] = [
+        // It begins like the first cell and ends like it.
+        ((vec![], vec!["End"]), (typed.to_vec(), vec!["End"])),
+        ((vec![], clauses.clone()), (clauses.clone(), vec![])),
+        ((clauses.clone(), vec![]), (vec![], clauses.clone())),
+        ((clauses, vec![]), (vec![], others)),
+    ];
+    for ((above, below), (now_above, now_below)) in cases {
+        let original = lines(&[&["Contract"][..], &above].concat(), people, &below);
+        let (mut doc, _) = read(&original, "t").unwrap();
+        doc.blocks = blocks(&[&["Contract"][..], &now_above, &names, &now_below].concat());
+        let (bytes, notes) = write(&doc, Some(&original)).unwrap();
+        assert_eq!(
+            texts(&main_part(&bytes)),
+            names,
+            "{now_above:?} {now_below:?}"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+}

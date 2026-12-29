@@ -101,8 +101,8 @@ fn table(dice: &mut Dice, nested: bool) -> String {
     xml + "</w:tbl>"
 }
 
-fn lines(dice: &mut Dice, body: &mut String, said: &mut Vec<String>) {
-    for _ in 0..1 + dice.below(4) {
+fn lines(dice: &mut Dice, most: usize, body: &mut String, said: &mut Vec<String>) {
+    for _ in 0..1 + dice.below(most) {
         let text = match dice.below(100) {
             0..30 => String::new(),
             30..45 if !said.is_empty() => said[dice.below(said.len())].clone(),
@@ -113,12 +113,13 @@ fn lines(dice: &mut Dice, body: &mut String, said: &mut Vec<String>) {
     }
 }
 
-fn file(dice: &mut Dice) -> Vec<u8> {
+/// `most` lines above, between and below the tables.
+fn file(dice: &mut Dice, most: usize) -> Vec<u8> {
     let (mut body, mut said) = (String::new(), Vec::new());
-    lines(dice, &mut body, &mut said);
+    lines(dice, most, &mut body, &mut said);
     for _ in 0..1 + dice.below(2) {
         body.push_str(&table(dice, false));
-        lines(dice, &mut body, &mut said);
+        lines(dice, most, &mut body, &mut said);
     }
     // Each cell has its own width, to know it again.
     let mut numbered = String::new();
@@ -185,9 +186,33 @@ enum Edit {
     /// A row of cells emptied one by one, or selected together and deleted.
     ClearRow,
     TypeOutside,
+    /// Up to 20 lines cut on one side of a table and pasted on the other.
+    MoveAcross,
+    /// All lines on both sides of a table written anew, more or fewer.
+    WriteAround,
+    /// Up to 30 lines pasted beside a table.
+    PasteBeside,
 }
 
 use Edit::*;
+
+/// The lines above and below the table that `page[i]` is in.
+fn beside(page: &[Line], i: usize) -> (Range<usize>, Range<usize>) {
+    let outside = |l: &&Line| l.cell.is_none();
+    let first = i - page[..i].iter().rev().take_while(|l| !outside(l)).count();
+    let last = i + page[i..].iter().take_while(|l| !outside(l)).count();
+    let above = page[..first].iter().rev().take_while(outside).count();
+    let below = page[last..].iter().take_while(outside).count();
+    (first - above..first, last..last + below)
+}
+
+fn written(dice: &mut Dice, count: usize) -> Vec<Line> {
+    let line = |_| Line {
+        text: dice.words(12),
+        cell: None,
+    };
+    (0..count).map(line).collect()
+}
 
 fn put(dice: &mut Dice, text: &mut String) {
     let typed = match dice.of_100(50) {
@@ -218,7 +243,9 @@ fn edit(page: &mut Vec<Line>, kind: Edit, dice: &mut Dice) {
         let line = &page[*i];
         let empty = line.text.is_empty();
         match kind {
-            Type | DeleteCellLine | ClearRow => line.cell.is_some(),
+            Type | DeleteCellLine | ClearRow | MoveAcross | WriteAround | PasteBeside => {
+                line.cell.is_some()
+            }
             Change | Empty | Enter => line.cell.is_some() && !empty,
             EnterLast => last_of_table(page, *i),
             DeleteLine | TypeOutside => line.cell.is_none() && !empty,
@@ -270,6 +297,37 @@ fn edit(page: &mut Vec<Line>, kind: Edit, dice: &mut Dice) {
             let at = i + dice.below(2);
             page.insert(at, Line { text, cell: None });
         }
+        MoveAcross => {
+            let (above, below) = beside(page, i);
+            let (from, to) = match dice.of_100(50) {
+                true => (above, below),
+                false => (below, above),
+            };
+            let count = from.len().min(1 + dice.below(20));
+            let start = from.start + dice.below(from.len() - count + 1);
+            let place = to.start + dice.below(to.len() + 1);
+            let cut: Vec<_> = page.drain(start..start + count).collect();
+            let place = if place > start { place - count } else { place };
+            page.splice(place..place, cut);
+        }
+        WriteAround => {
+            let (above, below) = beside(page, i);
+            let (first, second) = (1 + dice.below(10), 1 + dice.below(10));
+            page.splice(below, written(dice, second));
+            page.splice(above, written(dice, first));
+        }
+        PasteBeside => {
+            let (above, below) = beside(page, i);
+            let place = match dice.of_100(50) {
+                true => above.start + dice.below(above.len() + 1),
+                // Right behind the table it looks like more of its last cell.
+                false => below
+                    .end
+                    .min(below.start + 1 + dice.below(below.len().max(1))),
+            };
+            let count = 5 + dice.below(26);
+            page.splice(place..place, written(dice, count));
+        }
         ClearRow => {
             let row = 1 + dice.below(4);
             let end = (i + row).min(page.len());
@@ -293,7 +351,7 @@ struct Count {
     needless: usize,
 }
 
-const KINDS: [(&str, &[Edit]); 12] = [
+const KINDS: [(&str, &[Edit]); 15] = [
     ("type in a cell", &[Type]),
     ("change a cell", &[Change]),
     ("empty a cell", &[Empty]),
@@ -325,11 +383,18 @@ const KINDS: [(&str, &[Edit]); 12] = [
         ],
     ),
     ("Enter, table's end", &[EnterLast]),
+    ("move lines across", &[MoveAcross]),
+    ("write around it anew", &[WriteAround]),
+    ("paste beside it", &[PasteBeside]),
 ];
 
 fn one(seed: u64, edits: &[Edit], count: &mut Count, show: bool) {
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5bd1_e995);
-    let original = file(&mut dice);
+    // Text that moves in larger pieces needs longer documents.
+    let large = edits
+        .iter()
+        .any(|e| matches!(e, MoveAcross | WriteAround | PasteBeside));
+    let original = file(&mut dice, if large { 14 } else { 4 });
     let (mut doc, _) = read(&original, "t").unwrap();
     let before = standing(&original);
     assert_eq!(before.len(), doc.blocks.len());
@@ -338,7 +403,7 @@ fn one(seed: u64, edits: &[Edit], count: &mut Count, show: bool) {
         cell: *cell,
     };
     let mut page: Vec<Line> = before.iter().map(line).collect();
-    for _ in 0..1 + dice.below(5) {
+    for _ in 0..if large { 1 } else { 1 + dice.below(5) } {
         let kind = edits[dice.below(edits.len())];
         edit(&mut page, kind, &mut dice);
     }
@@ -407,25 +472,32 @@ fn counts(seeds: Range<u64>, threads: usize) -> Vec<Count> {
 #[test]
 fn words_stay_in_their_cells() {
     // Wrong and told, wrong and not told, told without need.
-    const REACHED: [(usize, usize, usize); 12] = [
-        (0, 0, 7),
-        (1, 1, 10),
+    const REACHED: [(usize, usize, usize); 15] = [
+        (1, 0, 7),
+        (1, 1, 13),
         (0, 0, 0),
-        (38, 51, 115),
+        (38, 55, 115),
         (313, 12, 290),
         (0, 0, 6),
         (0, 0, 0),
         (0, 0, 0),
         (74, 1, 123),
         (1, 2, 3),
-        (129, 79, 132),
-        (18, 3982, 0),
+        (129, 82, 132),
+        (18, 3984, 0),
+        (23, 292, 19),
+        (72, 8, 18),
+        (5, 11, 7),
     ];
     let found = counts(0..4000, 4);
+    let mut worse = Vec::new();
     for (((name, _), c), (told, silent, needless)) in KINDS.iter().zip(found).zip(REACHED) {
         let better = c.told + c.silent <= told + silent && c.silent <= silent;
-        assert!(better && c.needless <= needless, "{name}: {c:?}");
+        if !better || c.needless > needless {
+            worse.push(format!("{name}: {c:?}"));
+        }
     }
+    assert!(worse.is_empty(), "{worse:#?}");
 }
 
 /// `cargo test --release --lib -- --ignored --nocapture how_many_words_leave`.

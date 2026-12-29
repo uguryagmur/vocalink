@@ -36,6 +36,10 @@ const INSERT_LINE: f64 = 4.0;
 const INSERT_IN_CELL: f64 = 5.0;
 const SPLIT: f64 = 5.0;
 const SPLIT_AGAIN: f64 = 4.0;
+/// A line cut here and pasted there, at each of the two places: nobody typed it.
+const MOVE_LINE: f64 = 1.5;
+/// Unchanged text, there only once, has left its table or come into one.
+const CROSSED: f64 = 12.0;
 
 /// A paragraph is looked for in so many pieces.
 const MOST_PIECES: usize = 6;
@@ -43,7 +47,8 @@ const MOST_PIECES: usize = 6;
 /// Text whose cell is less certain than this is told.
 const SURE: f64 = 0.8;
 
-/// So many lines may be added and as many removed elsewhere in one stretch.
+/// So many lines may be added and as many removed elsewhere in one stretch,
+/// beside those that unchanged text shows to have moved.
 const DETOUR: usize = 8;
 
 /// Numbers in memory for one stretch: more would take longer than a moment.
@@ -57,7 +62,9 @@ const LARGEST: usize = 2_000_000;
 /// another cell.
 ///
 /// A stretch lies between two unchanged paragraphs outside every frame whose
-/// text is there only once, before and now. Without a frame in it, `ops`, the
+/// text is there only once, before and now, and across which no text of a table
+/// has moved: where many lines were moved over a small table, `ops` keeps the
+/// lines and gives up the table. Without a frame in it, `ops`, the
 /// comparison of whole paragraphs, is followed as it is.
 pub(super) fn plan(
     paras: &[Para],
@@ -76,16 +83,27 @@ pub(super) fn plan(
         follow(&mut parts, &matches, 0..old.len(), 0..new.len());
         return (parts, false);
     }
-    let (before, now) = (seen(old), seen(new));
-    let once = |s: &Shape| before.get(&s.text) == Some(&1) && now.get(&s.text) == Some(&1);
-    let certain = |i: usize| paras[i].frame.is_none() && !old[i].text.is_empty() && once(&old[i]);
+    let once = once(old, new);
+    let crossed = crossed(paras, &once, old.len());
+    let certain = |&(i, j): &(usize, usize)| {
+        let there = once.binary_search(&(i, j)).is_ok();
+        there && paras[i].frame.is_none() && !crossed(i, j)
+    };
     let (mut i, mut j, mut from) = (0, 0, 0);
     let ends = matches.iter().enumerate();
-    let ends = ends.filter(|(_, m)| certain(m.0)).map(|(k, &m)| (k, m));
+    let ends = ends.filter(|(_, m)| certain(m)).map(|(k, &m)| (k, m));
     for (k, (a, b)) in ends.chain([(matches.len(), (old.len(), new.len()))]) {
         let (o, n) = (i..a, j..b);
-        let ways =
-            framed(&o).then(|| Ways::new(&paras[o.clone()], &new[n.clone()], &old[o.clone()]));
+        let ways = framed(&o).then(|| {
+            let here = once.iter().filter(|m| o.contains(&m.0) && n.contains(&m.1));
+            let certain: Vec<_> = here.map(|&(x, y)| (x - i, y - j)).collect();
+            Ways::new(
+                &paras[o.clone()],
+                &new[n.clone()],
+                &old[o.clone()],
+                &certain,
+            )
+        });
         match ways {
             Some(Some(ways)) => unclear |= ways.cheapest(&mut parts, i, j),
             too_large => {
@@ -103,6 +121,37 @@ pub(super) fn plan(
         (i, j, from) = (a + 1, b + 1, k + 1);
     }
     (parts, unclear)
+}
+
+/// Where each text is that is there only once, before and now: the old and the
+/// new place, in the order of the old ones.
+fn once(old: &[Shape], new: &[Shape]) -> Vec<(usize, usize)> {
+    let (before, now) = (seen(old), seen(new));
+    let places = new.iter().enumerate();
+    let places: HashMap<_, _> = places
+        .filter(|(_, s)| !s.text.is_empty() && now[&s.text] == 1)
+        .map(|(j, s)| (&s.text, j))
+        .collect();
+    let old = old.iter().enumerate().filter(|(_, s)| before[&s.text] == 1);
+    old.filter_map(|(i, s)| Some((i, *places.get(&s.text)?)))
+        .collect()
+}
+
+/// Whether some text of a frame was before `(i, j)` and is behind it now, or
+/// the other way round.
+fn crossed(paras: &[Para], once: &[(usize, usize)], count: usize) -> impl Fn(usize, usize) -> bool {
+    // The last place of what was before `i`, the first of what was behind it.
+    let (mut last, mut first) = (vec![0; count + 1], vec![usize::MAX; count + 1]);
+    for &(i, j) in once.iter().filter(|m| paras[m.0].frame.is_some()) {
+        (last[i + 1], first[i]) = (j + 1, j);
+    }
+    for i in 0..count {
+        last[i + 1] = last[i + 1].max(last[i]);
+    }
+    for i in (0..count).rev() {
+        first[i] = first[i].min(first[i + 1]);
+    }
+    move |i, j| last[i] > j || first[i + 1] < j
 }
 
 fn seen(shapes: &[Shape]) -> HashMap<&Vec<(char, Look)>, usize> {
@@ -138,14 +187,32 @@ struct Ways<'a> {
     is: Vec<Vec<char>>,
     /// Places are looked at only where `j - i` is in this range.
     band: Range<isize>,
+    /// Of a block whose text was there once and still is: the table it was in,
+    /// if any.
+    known: Vec<Option<Option<usize>>>,
+    /// Whether the text of a paragraph is there only once, and still is.
+    kept: Vec<bool>,
 }
 
 impl<'a> Ways<'a> {
-    /// `None` where there are too many.
-    fn new(paras: &'a [Para], new: &'a [Shape], old: &'a [Shape]) -> Option<Self> {
+    /// `None` where there are too many. `certain`: old and new place of unchanged
+    /// text that is there only once.
+    fn new(
+        paras: &'a [Para],
+        new: &'a [Shape],
+        old: &'a [Shape],
+        certain: &[(usize, usize)],
+    ) -> Option<Self> {
         let more = new.len() as isize - old.len() as isize;
         let detour = DETOUR as isize;
-        let band = more.min(0) - detour..more.max(0) + detour + 1;
+        let (mut known, mut kept) = (vec![None; new.len()], vec![false; old.len()]);
+        let (mut low, mut high) = (more.min(0), more.max(0));
+        for &(i, j) in certain {
+            (known[j], kept[i]) = (Some(paras[i].table()), true);
+            let off = j as isize - i as isize;
+            (low, high) = (low.min(off), high.max(off));
+        }
+        let band = low - detour..high + detour + 1;
         let texts = |shapes: &[Shape]| -> Vec<Vec<char>> {
             let text = |s: &Shape| s.text.iter().map(|c| c.0).collect();
             shapes.iter().map(text).collect()
@@ -157,6 +224,8 @@ impl<'a> Ways<'a> {
             was: texts(old),
             is: texts(new),
             band,
+            known,
+            kept,
         })
     }
 
@@ -164,6 +233,14 @@ impl<'a> Ways<'a> {
         let off = j as isize - i as isize;
         let inside = i <= self.old.len() && j <= self.new.len() && self.band.contains(&off);
         inside.then(|| i * self.band.len() + (off - self.band.start) as usize)
+    }
+
+    /// What it costs to put block `j` into `table`, or outside of all.
+    fn crossed(&self, j: usize, table: Option<usize>) -> f64 {
+        match self.known[j] {
+            Some(own) if own != table => CROSSED,
+            _ => 0.0,
+        }
     }
 
     /// The blocks explained when `i` paragraphs are done with.
@@ -194,11 +271,13 @@ impl<'a> Ways<'a> {
                 true => FILL + typed(was, is),
                 false => CHANGE + typed(was, is),
             };
-            (Edit::Match, (i + 1, j + 1), cost, own)
+            let crossed = self.crossed(j, para.and_then(Para::table));
+            (Edit::Match, (i + 1, j + 1), cost + crossed, own)
         });
         let deleted = para.map(|p| {
             let cost = match (p.frame, was.is_some_and(Vec::is_empty)) {
                 (Some(_), _) => DELETE_IN_CELL,
+                (None, _) if self.kept[i] => MOVE_LINE,
                 (None, true) => DELETE_EMPTY,
                 (None, false) => DELETE_LINE,
             };
@@ -206,17 +285,39 @@ impl<'a> Ways<'a> {
         });
         let inserted = is.map(|is| {
             let home = self.between(i);
-            let cost = home.map_or(INSERT_LINE, |_| INSERT_IN_CELL);
-            (Edit::Insert, (i, j + 1), cost + typed(&[], is), home)
+            let moved = self.known[j].is_some();
+            let cost = match home {
+                None if moved => MOVE_LINE,
+                None => INSERT_LINE + typed(&[], is),
+                Some(_) => INSERT_IN_CELL + typed(&[], is),
+            };
+            let table = home.and_then(|_| para?.table());
+            (
+                Edit::Insert,
+                (i, j + 1),
+                cost + self.crossed(j, table),
+                home,
+            )
         });
         let split = (2..=MOST_PIECES).filter_map(move |k| {
             let (was, pieces) = (was?, self.is.get(j..j + k)?);
             // Only where the text begins in the first piece and ends in the
-            // last: else a paragraph was added before or behind it.
+            // last, and most of it is still there: else paragraphs were added
+            // before or behind it.
             let (first, last) = (&pieces[0], &pieces[k - 1]);
             let begins = was.first().is_some_and(|c| first.first() == Some(c));
-            let fits = begins && was.last() == last.last() && first != was && last != was;
-            let cost = || SPLIT + SPLIT_AGAIN * (k - 2) as f64 + typed(was, &pieces.concat());
+            let whole = pieces.concat();
+            let same = |(x, y): &(&char, &char)| x == y;
+            let start = was.iter().zip(&whole).take_while(same).count();
+            let end = was.iter().rev().zip(whole.iter().rev());
+            let end = end.take_while(same).count();
+            let fits = begins
+                && was.last() == last.last()
+                && first != was
+                && last != was
+                && 4 * (start + end) >= 3 * was.len()
+                && self.known[j..j + k].iter().all(Option::is_none);
+            let cost = || SPLIT + SPLIT_AGAIN * (k - 2) as f64 + typed(was, &whole);
             fits.then(|| (Edit::Split, (i + 1, j + k), cost(), own))
         });
         [matched, deleted, inserted]

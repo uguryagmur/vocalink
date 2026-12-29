@@ -188,6 +188,13 @@ pub(super) struct Para {
     pub(super) base: Run,
 }
 
+impl Para {
+    /// The table (or box) it is in, by its place in the body.
+    pub(super) fn table(&self) -> Option<usize> {
+        self.frame.map(|_| self.top)
+    }
+}
+
 pub(super) struct Top {
     pub(super) xml: Range<usize>,
     pub(super) paragraph: bool,

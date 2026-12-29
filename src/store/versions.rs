@@ -115,20 +115,46 @@ impl Store {
     /// Reading them takes seconds, and saving must not wait for that: `lock` is
     /// taken only to delete.
     pub(super) fn thin(&self, id: &str) {
-        if let Err(e) = self.thin_until(id, Instant::now() + THINNING) {
+        // Begun elsewhere each time, so that a long history is gone through also
+        // when the program is never open for long.
+        let place = now_ms() as usize;
+        if let Err(e) = self.thin_until(id, place, Instant::now() + THINNING) {
             eprintln!("cannot thin the versions of {id}: {e:#}");
         }
     }
 
-    fn thin_until(&self, id: &str, end: Instant) -> Result<()> {
+    /// `place`: which of the versions that stay by their age it begins at. What
+    /// is thinned does not depend on it, because each is compared only with the
+    /// next newer one that stays.
+    fn thin_until(&self, id: &str, place: usize, end: Instant) -> Result<()> {
         let all = self.versions(id)?;
         let spare: HashSet<u128> = too_many(&all, now_ms()).into_iter().collect();
-        let told = |v| read(&self.version_path(id, v)).ok().map(|d| Told::of(&d));
-        let Some(&first) = all.first() else {
+        let stay: Vec<usize> = (0..all.len())
+            .filter(|&n| n == 0 || !spare.contains(&all[n]))
+            .collect();
+        if stay.is_empty() {
             return Ok(());
-        };
+        }
+        let start = stay[place % stay.len()];
+        for part in [&all[start..], &all[..=start]] {
+            if !self.thin_part(id, part, &spare, end)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// The first of `all` stays. False when it could not go through all.
+    fn thin_part(
+        &self,
+        id: &str,
+        all: &[u128],
+        spare: &HashSet<u128>,
+        end: Instant,
+    ) -> Result<bool> {
+        let told = |v| read(&self.version_path(id, v)).ok().map(|d| Told::of(&d));
         // What was read of `newer`, if it was.
-        let (mut newer, mut known) = (first, None);
+        let (mut newer, mut known) = (all[0], None);
         for &version in &all[1..] {
             // Versions never change: what has to stay is read once, not at
             // every save.
@@ -138,7 +164,7 @@ impl Store {
                 continue;
             }
             if Instant::now() >= end {
-                break;
+                return Ok(false);
             }
             let old = told(version);
             known = known.or_else(|| told(newer));
@@ -152,10 +178,10 @@ impl Store {
                 lock(&self.held).insert(pair);
                 (newer, known) = (version, old);
             } else if !self.remove_beside(id, version, newer)? {
-                break;
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Deletes a version that was read without `lock`, if all is still as it
@@ -307,7 +333,7 @@ mod tests {
         let far = Instant::now() + Duration::from_secs(60);
         std::thread::scope(|scope| {
             let guard = lock(&store.lock);
-            let thinning = scope.spawn(|| store.thin_until(&doc.id, far).unwrap());
+            let thinning = scope.spawn(|| store.thin_until(&doc.id, 0, far).unwrap());
             // It goes on to `day + 2`, which could go, and has to wait there.
             std::thread::sleep(Duration::from_millis(300));
             assert!(!thinning.is_finished());
@@ -320,15 +346,43 @@ mod tests {
         // Now nothing stands in the way of judging them, but it is in the trash.
         store.trash(&doc.id).unwrap();
         write(&store, &with_text(&doc, 0..50), day + 3);
-        store.thin_until(&doc.id, far).unwrap();
+        store.thin_until(&doc.id, 0, far).unwrap();
         assert_eq!(store.versions(&doc.id).unwrap().len(), 5);
         store.untrash(&doc.id).unwrap();
-        store.thin_until(&doc.id, far).unwrap();
+        store.thin_until(&doc.id, 0, far).unwrap();
         assert_eq!(
             store.versions(&doc.id).unwrap()[1..],
             [day + 3, day + 1, day]
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn every_beginning_thins_the_same() {
+        let left = |place| {
+            let (store, dir, doc) = library(&format!("begin-{place}"));
+            // Two days, each with an hour of versions, some with more text.
+            for day in [3, 5] {
+                let hour = (now_ms() / DAY - day) * DAY;
+                for (n, end) in [50, 50, 99, 50, 50, 99, 99].into_iter().enumerate() {
+                    write(&store, &with_text(&doc, 0..end), hour + n as u128);
+                }
+            }
+            write(&store, &doc, DAY);
+            // No time at all: nothing is judged, wherever it begins.
+            store.thin_until(&doc.id, place, Instant::now()).unwrap();
+            assert_eq!(store.versions(&doc.id).unwrap().len(), 15);
+            let far = Instant::now() + Duration::from_secs(60);
+            store.thin_until(&doc.id, place, far).unwrap();
+            let left = store.versions(&doc.id).unwrap();
+            fs::remove_dir_all(dir).unwrap();
+            left
+        };
+        let first = left(0);
+        assert!(first.len() < 15);
+        for place in 1..7 {
+            assert_eq!(left(place), first, "{place}");
+        }
     }
 
     #[test]
