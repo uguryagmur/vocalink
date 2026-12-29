@@ -2,7 +2,14 @@
 
 Each release takes its notes from its section here.
 
-## Next
+## 0.3.0
+
+VocalInk now suggests corrections you accept or reject, its assistant reaches the
+whole app, and much was done so that no word is lost. Your texts and settings from
+0.2.0 stay as they are: install this version over the old one.
+
+If you use VocalInk in a web browser, save your text and close its tab before you
+update.
 
 **New**
 
