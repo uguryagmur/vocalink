@@ -297,6 +297,13 @@ def test_suggestions(open_page):
     server.next = [editing.change(text, "dor", "door"), editing.change(text, "answerd", "answered")]
     words = lambda: p.texts()[0]
 
+    say(p, "Proofread the last paragraph.")
+    p.wait_for_selector("dialog.editing[open]")
+    equal("said plainly it needs no model", [p.fake.ai.asked, p.js("""[document.querySelector('#editing-ruleset').selectedOptions[0].textContent,
+        document.querySelector('dialog.editing input[name=scope]:checked').value]""")], [[], ["Proofreading", "selection"]])
+    equal("and writes nothing", words(), text)
+    p.keyboard.press("Escape")
+
     told = heard(p, [call("edit_with_ai", ruleset="Fiction", target={"unit": "paragraph", "which": "current"})])
     check("asking for suggestions is not taken for a change that failed", "Not done" not in told, told)
     p.wait_for_selector("dialog.editing[open]")

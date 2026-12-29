@@ -123,12 +123,19 @@ def test_filter(open_page):
             ("de", "Mach daraus eine Aufzählung.", "list", {"kind": "bullets", "target": {"unit": "selection"}}),
             ("de", "Streich das durch.", "format", {"mark": "strikethrough", "target": {"unit": "selection"}}),
             ("es", "Pon eso en mayúsculas.", "change_case", {"to": "capitals", "target": {"unit": "selection"}}),
+            ("en", "Proofread the last paragraph.", "edit_with_ai", {"ruleset": "proofreading", "target": {"unit": "paragraph", "which": "last"}}),
+            ("en", "Please proofread this chapter for me.", "edit_with_ai", {"ruleset": "proofreading", "target": {"unit": "section", "which": "current"}}),
+            ("en", "Proofread the whole text.", "edit_with_ai", {"ruleset": "proofreading", "target": {"unit": "document", "which": "all"}}),
+            ("en", "Proofread that.", "edit_with_ai", {"ruleset": "proofreading", "target": {"unit": "selection"}}),
+            ("tr", "Son paragraftaki yazım hatalarını düzelt.", "edit_with_ai", {"ruleset": "proofreading", "target": {"unit": "paragraph", "which": "last"}}),
+            ("tr", "Bu bölümdeki yazım hatalarını bul.", "edit_with_ai", {"ruleset": "proofreading", "target": {"unit": "section", "which": "current"}}),
+            ("tr", "Yazım hatalarını göster.", "edit_with_ai", {"ruleset": "proofreading", "target": {"unit": "document", "which": "all"}}),
             ("fr", "Barre ça.", "format", {"mark": "strikethrough", "target": {"unit": "selection"}})):
         equal(f"without a model: {said}", p.js("([l, s]) => intent.fixed(l, s, {unit: 'selection'})", [lang, said]), [call(tool, **args)])
     for lang, said in (("en", "Stop."), ("en", "Undo my buttons, she said."), ("en", "Delete the last word, he told her."),
                        ("en", "“Undo.”"), ("en", "Save?"), ("en", "Please delete that."), ("de", "Speichern."),
                        ("tr", "Sil bunu, dedi adam."), ("en", "I will not undo that"),
-                       ("en", "Make that a list of names, she said."), ("en", "Strike that bargain."), ("de", "Streich das durch, sagte der Mann."),
+                       ("en", "Make that a list of names, she said."), ("en", "Strike that bargain."), ("en", "Proofread the letter, she said."), ("en", "Proofread my heart."), ("tr", "Yazım hatalarını düzelt, dedi öğretmen."), ("de", "Streich das durch, sagte der Mann."),
                        ("fr", "Barre la porte."), ("es", "Tacha eso de la lista, dijo.")):
         equal(f"not without a model: {said}", p.js("([l, s]) => intent.fixed(l, s, null)", [lang, said]), None)
     long = " ".join(["delete"] + ["word"] * 25)

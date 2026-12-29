@@ -12,6 +12,8 @@ const number = (word) => (word ? NUMBERS[word] || +word : 1);
 const call = (tool, args = {}) => [{ tool, args }];
 const MARKS = { bold: "bold", italic: "italic", italics: "italic", underline: "underline", underlined: "underline", strikethrough: "strikethrough" };
 const KINDS = { bulleted: "bullets", bullet: "bullets", numbered: "numbers" };
+const PIECES = { sentence: "sentence", paragraph: "paragraph", section: "section", chapter: "section", selection: "selection" };
+const proofread = (target) => call("edit_with_ai", { ruleset: "proofreading", target });
 const CASES = { uppercase: "capitals", capitals: "capitals", "all caps": "capitals", lowercase: "small", "title case": "title", "sentence case": "sentence" };
 
 // Each must be the whole passage. `that` is what "that" means now.
@@ -32,6 +34,11 @@ export const fixed = [
     (m, that) => call("list", { target: that, kind: KINDS[m[1]] })],
   [/^(?:make|put) (?:that|this|it) (?:in |into )?(uppercase|capitals|all caps|lowercase|title case|sentence case)$/,
     (m, that) => call("change_case", { target: that, to: CASES[m[1]] })],
+  // Opens the dialog of AI Editing; nothing is changed by it.
+  [/^proof ?read (?:that|this|it)(?: for me)?$/, (m, that) => proofread(that)],
+  [/^proof ?read (?:(?:(?:this|the|my) )?(?:whole |entire )?(?:document|text|story)|everything)(?: for me)?$/, () => proofread({ unit: "document", which: "all" })],
+  [/^proof ?read (?:this|the|my) (last )?(sentence|paragraph|section|chapter|selection)(?: for me)?$/,
+    (m) => proofread({ unit: PIECES[m[2]], which: m[1] ? "last" : "current" })],
 ];
 
 // Answers to what the page offers; each is a passage of its own.

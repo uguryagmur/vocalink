@@ -504,6 +504,22 @@ def test_choosing_a_recording_by_voice(open_page):
     p.close()
 
 
+def test_opening_a_file_by_voice(open_page):
+    """In a browser on a computer whose system has no dialog for files."""
+    p = open_page()
+    new(p, "One.")
+    p.route("**/api/files/open", lambda r: r.fulfill(json={"dialog": False}))
+    p.js("() => { HTMLInputElement.prototype.click = function () { window.clicked = navigator.userActivation.isActive; } }")
+    p.fake.ai.calls += [[call("open_document")]]
+    p.js("() => void (window.job = app.assistant.handle({docId: app.docs.current.id, lang: 'en', text: 'Open a file.', raw: 'Open a file.'}))")
+    asks(p, "Open another file?")
+    equal("nothing is opened that the browser would refuse", p.js("window.clicked"), None)
+    p.button("Yes")
+    p.js("job")
+    equal("the chooser opens by that click", p.js("window.clicked"), True)
+    p.close()
+
+
 def test_quit_does_not_cover_a_question(open_page):
     p = open_page()
     new(p, "One.")
