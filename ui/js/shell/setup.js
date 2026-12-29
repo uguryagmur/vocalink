@@ -78,7 +78,7 @@ export function createSetup(app) {
       const card = (kind, m) => [h("label", { class: "choice" },
         h("input", { type: "radio", name: kind, value: m.id, checked: picked[kind] === m.id, onchange: () => ((picked[kind] = m.id), render()) }),
         h("span", {}, h("b", {}, m.name), m.id === engines.recommended[kind] && h("span", { class: "badge" }, "Recommended"),
-          m.downloaded && h("span", { class: "badge used" }, "Already here"), h("small", {}, models.facts(m, lang)), models.explain(m))),
+          m.downloaded && h("span", { class: "badge used" }, "Already here"), models.short(m, lang), models.licenceWarning(m))),
       // Outside the label: a button of its own.
       m.partial > 0 && h("p", { class: "note" }, `${size(m.partial)} of ${m.name} is here from a download that did not finish. `, models.discard(app, m))];
 

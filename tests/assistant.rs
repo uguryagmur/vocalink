@@ -304,7 +304,7 @@ fn a_real_model_tells_an_instruction_from_the_story() {
     assert!(text.contains("dog"), "{text}");
     let tokens = assistant.count(&model, "The cat slept.").unwrap();
     assert!((3..8).contains(&tokens), "{tokens}");
-    let speed = assistant.measure(&model).unwrap();
+    let speed = assistant.measure(&model, &job).unwrap();
     eprintln!("measured: {speed}");
     assert!(speed["read"].as_f64() > Some(0.0), "{speed}");
     // Another attempt is another wording.
@@ -314,7 +314,7 @@ fn a_real_model_tells_an_instruction_from_the_story() {
     assert_ne!(write(say, old, 2, &job).unwrap(), first);
     // Too long is refused before writing.
     let began = Instant::now();
-    let long = "Yağmur durmuştu ve yol bomboştu; kimse gelmedi. ".repeat(125);
+    let long = "Yağmur durmuştu ve yol bomboştu; kimse gelmedi. ".repeat(375);
     let error = write("shorten it", &long, 1, &job).unwrap_err();
     assert!(began.elapsed() < Duration::from_secs(1), "{error}");
     let code = |e: &anyhow::Error| e.downcast_ref::<vocalink::fault::Fault>().map(|f| f.code);

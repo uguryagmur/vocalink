@@ -4,7 +4,7 @@ use super::{App, Reply, Shared};
 use crate::{
     hardware::{self, Hardware},
     languages::LANGUAGES,
-    models::{self, download::HOST, fit, speeds, ModelSpec, Progress, Purpose, CATALOG, CONTEXT},
+    models::{self, context, download::HOST, fit, speeds, ModelSpec, Progress, Purpose, CATALOG},
     speech::stt,
 };
 use axum::{
@@ -25,7 +25,10 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/models/{id}",
             post(download_model).delete(delete_model),
         )
-        .route("/api/models/{id}/measure", post(measure))
+        .route(
+            "/api/models/{id}/measure",
+            post(measure).delete(stop_measuring),
+        )
 }
 
 async fn computer() -> Json<&'static Hardware> {
@@ -50,6 +53,9 @@ async fn languages() -> Json<Value> {
 /// `partner`: the recommended model of the other purpose.
 fn entry(app: &App, m: &ModelSpec, lang: &str, partner: Option<&ModelSpec>) -> Value {
     let hardware = hardware::get();
+    let tokens = m.lm.map(|_| context::of(m, hardware));
+    // From here on the model as it is with that much to read.
+    let m = &context::with(m, tokens.unwrap_or(context::BASE));
     let fit = fit::fit(m, hardware, partner);
     // Only the speech model stands beside an assistant in the reason: it is
     // chosen first.
@@ -70,14 +76,37 @@ fn entry(app: &App, m: &ModelSpec, lang: &str, partner: Option<&ModelSpec>) -> V
         "purpose": if m.purpose == Purpose::Speech { "speech" } else { "assistant" },
         // Shortest form: 3.27 as an f32 would be sent as 3.2699999809.
         "error_rate": rate.map(|r| (f64::from(r) * 100.0).round() / 100.0),
-        "context": m.lm.map(|_| CONTEXT), "context_max": m.lm.map(|lm| lm.context_max),
-        "words": m.lm.map(|_| speeds::words(lang)),
+        "context": tokens, "context_max": m.lm.map(|lm| lm.context_max),
+        "contexts": tokens.map(|now| contexts(m.id, now, hardware, lang)),
+        "words": tokens.map(|n| speeds::words(lang, n)),
         "speed": speeds::of(m, hardware, lang),
         "quality": m.lm.and_then(|lm| lm.quality),
         "licence": m.licence, "names": m.names, "note": m.note,
         "right": m.right, "retired": m.retired,
         "downloaded": downloaded, "partial": partial, "progress": done, "error": error,
     })
+}
+
+/// What each context this computer can give costs: memory in all, and the
+/// seconds until the first word when all of it is to be read.
+fn contexts(id: &str, now: u32, hardware: &Hardware, lang: &str) -> Vec<Value> {
+    let Ok(model) = models::spec(id) else {
+        return Vec::new();
+    };
+    let read = speeds::of(model, hardware, lang).read;
+    let cost = |n| {
+        let words = speeds::words(lang, n);
+        let wait = read
+            .filter(|&r| r > 0.0)
+            .map(|r| (words as f64 / r).round());
+        json!({ "tokens": n, "words": words, "memory": context::with(model, n).memory(), "wait": wait })
+    };
+    let mut choices = context::choices(model, hardware);
+    // Short of memory the one in use can be one that is not offered.
+    if !choices.contains(&now) {
+        choices.push(now);
+    }
+    choices.into_iter().map(cost).collect()
 }
 
 /// The models of one purpose that suit, best first, then any other that is here
@@ -199,6 +228,14 @@ struct Language {
     lang: String,
 }
 
+/// The job a measurement is cancelled by.
+const MEASURE: &str = "measure";
+
+async fn stop_measuring(State(app): Shared) -> Json<Value> {
+    app.assistant.cancel(MEASURE);
+    Json(json!({}))
+}
+
 /// Asks the assistant how fast it is here, and keeps the answer. Words per
 /// second.
 async fn measure(
@@ -212,7 +249,10 @@ async fn measure(
     }
     let path = app.models.path(spec);
     let lang = language(&app, q.lang);
-    let found = tokio::task::spawn_blocking(move || app.assistant.measure(&path)).await??;
+    let found = tokio::task::spawn_blocking(move || {
+        app.assistant.measure(&path, &app.assistant.job(MEASURE))
+    })
+    .await??;
     let (read, write) = (found["read"].as_f64(), found["write"].as_f64());
     speeds::note(spec.id, read, write);
     let words = |tokens: Option<f64>| tokens.map(|n| speeds::in_words(n, lang));

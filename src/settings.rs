@@ -27,6 +27,9 @@ pub struct Values {
     pub recordings: u32,
     /// The user's own voice commands, in the order they were made.
     pub phrases: Vec<Phrase>,
+    /// Tokens an assistant is given at once, by model id; only what the user
+    /// chose.
+    pub context: BTreeMap<String, u32>,
 }
 
 /// "When I say `say`, write `write`."
@@ -49,6 +52,7 @@ impl Default for Values {
             cloud: Cloud::default(),
             recordings: 1,
             phrases: Vec::new(),
+            context: BTreeMap::new(),
         }
     }
 }
@@ -126,6 +130,7 @@ impl Settings {
             }
             Err(_) => Values::default(),
         };
+        crate::models::context::choose(&values.context);
         Settings {
             path,
             values: Mutex::new(values),
@@ -239,6 +244,7 @@ impl Settings {
         crate::store::write_atomic(&self.path, &serde_json::to_vec_pretty(&new)?)
             .context("cannot save the settings")?;
         *values = new.clone();
+        crate::models::context::choose(&values.context);
         if speech.is_some() || assistant.is_some() {
             if let Some(key) = speech {
                 keys.speech = key.to_string();
