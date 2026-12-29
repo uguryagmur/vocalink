@@ -19,7 +19,7 @@ if ! command -v cmake >/dev/null; then
     PATH="$PWD/.tools/bin:$PATH"
 fi
 
-cargo build --release
+cargo build --release --locked
 
 app=dist/VocalInk.app
 rm -rf "$app"
@@ -31,14 +31,6 @@ sed "s/@VERSION@/$version/g" mac/Info.plist > "$app/Contents/Info.plist"
 cp target/release/vocalink "$app/Contents/MacOS/vocalink"
 # The program that runs the command helper; it has to sit next to vocalink.
 cp target/release/vocalink-assistant "$app/Contents/MacOS/vocalink-assistant"
-
-# A small launcher, so that errors end up in a log file.
-cat > "$app/Contents/MacOS/launch" <<'EOF'
-#!/bin/sh
-mkdir -p "$HOME/Library/Logs"
-exec "$(dirname "$0")/vocalink" >>"$HOME/Library/Logs/VocalInk.log" 2>&1
-EOF
-chmod +x "$app/Contents/MacOS/launch"
 
 mkdir -p "$app/Contents/Resources" target/icon.iconset
 for size in 16 32 128 256 512; do
@@ -56,8 +48,16 @@ if ! swiftc -O -parse-as-library mac/apple-dictation.swift \
     rm -f "$app/Contents/MacOS/apple-dictation"
 fi
 
-codesign --force --sign - "$app/Contents/MacOS/vocalink-assistant"
 cp LICENSE "$app/Contents/Resources/"
 python3 tools/third-party.py "$app/Contents/Resources/THIRD-PARTY.txt"
-codesign --force --deep --sign - "$app"
+# Signed from the inside out, with the hardened runtime. Ad hoc, unless
+# MAC_SIGN_ID names a Developer ID certificate in a keychain.
+id=${MAC_SIGN_ID:--}
+stamp=--timestamp
+[ "$id" != - ] || stamp=--timestamp=none
+sign() { codesign --force --options runtime "$stamp" --sign "$id" "$@"; }
+[ ! -e "$app/Contents/MacOS/apple-dictation" ] || sign "$app/Contents/MacOS/apple-dictation"
+sign "$app/Contents/MacOS/vocalink-assistant"
+# Signs vocalink too, the program of the bundle: it uses the microphone.
+sign --entitlements mac/entitlements.plist "$app"
 echo "Done: $PWD/$app  — drag it to Applications and double-click."

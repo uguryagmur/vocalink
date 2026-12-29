@@ -23,5 +23,7 @@ END
 chmod +x "$bin" "$share/vocalink/uninstall.sh"
 # Quoted, as the desktop file format asks, for home folders with a space.
 sed "s|@BIN@|\"$bin\"|" "$from/vocalink.desktop" > "$share/applications/vocalink.desktop"
+# Or it is missing under "Open with" until something else updates the list.
+update-desktop-database "$share/applications" 2>/dev/null || true
 
 echo "Installed. Open VocalInk from your applications menu, or run: $bin"

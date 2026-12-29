@@ -12,6 +12,15 @@ Runs everything and ends with PASS, FAIL or SKIP for each step.
 
 No test downloads anything or contacts the internet.
 
+Without Playwright the browser suites are not run, and the summary says so; do
+not read "no failures" as their passing. In CI (`linux.yml`) every `SKIPPED` or
+`SKIP` that its short list does not name fails the run.
+
+The release scripts are checked against stand-ins by `.github/release/test.sh`,
+the licences of what is built in by `tools/third-party.py OUT.txt [TARGET]`.
+Both are part of `./test.sh`. The workflows get their models with
+`tools/get-models.sh`, at the catalog's revision and checksum.
+
 ## Layers
 
 | Where | What it covers |

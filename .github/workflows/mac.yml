@@ -13,14 +13,32 @@ on:
       ref:
         description: the commit to build
         type: string
+    # A Developer ID certificate and a notary key (docs/releasing.md). Without
+    # them the app is signed ad hoc.
+    secrets:
+      MAC_CERT_P12:
+      MAC_CERT_PASSWORD:
+      MAC_SIGN_ID:
+      APPLE_API_KEY:
+      APPLE_API_KEY_ID:
+      APPLE_API_ISSUER:
 
 permissions:
   contents: read
 
+# A newer push of a branch ends the run of the older one. A release calls this
+# with `ref`: that run has a group of its own and is never ended.
+concurrency:
+  group: mac-${{ inputs.ref && github.run_id || github.ref }}
+  cancel-in-progress: ${{ !inputs.ref }}
+
 jobs:
   mac:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 90 # Apple's notary can take long
+    env:
+      # `if:` cannot read secrets, so it reads this.
+      SIGNING: ${{ secrets.MAC_CERT_P12 != '' }}
     steps:
       # actions/checkout cannot read SHA-256 repositories like this one.
       - name: Get the code
@@ -33,12 +51,41 @@ jobs:
 
       # All failures at once: these machines can take long to get.
       - name: Tests
-        run: cargo test --release --no-fail-fast
+        run: cargo test --release --locked --no-fail-fast
+
+      - name: The Developer ID certificate, in a keychain of this run
+        id: certificate
+        if: ${{ !cancelled() && env.SIGNING == 'true' }}
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
 
       - name: Build VocalInk.app
         id: build
-        if: ${{ !cancelled() }}
-        run: STRICT=1 ./mac/build-app.sh
+        # Never an ad hoc app where a signed one is expected.
+        if: ${{ !cancelled() && steps.certificate.outcome != 'failure' }}
+        env:
+          MAC_SIGN_ID: ${{ secrets.MAC_SIGN_ID }}
+        run: |
+          [ "$SIGNING" != true ] || : "${MAC_SIGN_ID:?the secret MAC_SIGN_ID is not set}"
+          STRICT=1 ./mac/build-app.sh
+          # What the microphone needs, on the program that uses it.
+          codesign -d --entitlements - -v dist/VocalInk.app/Contents/MacOS/vocalink > signature.txt 2>&1
+          cat signature.txt
+          grep -q 'Identifier=local.vocalink' signature.txt
+          grep -q 'runtime' signature.txt
+          grep -q 'com.apple.security.device.audio-input' signature.txt
 
       - name: Both AI helpers cannot reach the network
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -82,9 +129,7 @@ jobs:
       - name: A local model writes speech down with networking forbidden
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          mkdir -p models
-          curl -sfL -o models/whisper-small-Q8_0.gguf \
-            https://huggingface.co/handy-computer/whisper-small-gguf/resolve/main/whisper-small-Q8_0.gguf
+          tools/get-models.sh models whisper-small
           say -o doubt.wav --data-format=LEI16@16000 "We lived there for a long period of time."
           say -o hello.wav --data-format=LEI16@16000 "The quick brown fox jumps over the lazy dog."
           # The program switches its own networking off (macOS refuses a second
@@ -96,8 +141,7 @@ jobs:
       - name: Get the command model
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          curl -sfL -o models/Qwen3.5-2B-Q4_K_M.gguf \
-            https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+          tools/get-models.sh models qwen3.5-2b
           echo "SMART=qwen3.5-2b" >> "$GITHUB_ENV"
 
       # No sandbox-exec here: the running program has to cut its helpers off itself.
@@ -164,22 +208,44 @@ jobs:
           fi
 
       # ditto keeps what a signed app needs; unpacked again, it must still verify.
+      # A zip cannot be stapled: the app is notarized from a zip of its own, and
+      # the ticket stapled to the app before the published zip is made.
+      - name: Notarize
+        if: env.SIGNING == 'true'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          : "${APPLE_API_KEY:?}" "${APPLE_API_KEY_ID:?}" "${APPLE_API_ISSUER:?}"
+          printf '%s' "$APPLE_API_KEY" > "$RUNNER_TEMP/notary.p8"
+          ditto -c -k --keepParent dist/VocalInk.app "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --wait --timeout 30m --output-format json \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" | tee notary.json
+          rm "$RUNNER_TEMP/notary.p8"
+          grep -q '"status" *: *"Accepted"' notary.json
+          xcrun stapler staple dist/VocalInk.app
+
       - name: Pack
         run: |
           ditto -c -k --keepParent dist/VocalInk.app VocalInk-macos-arm64.zip
           mkdir unpacked
           ditto -x -k VocalInk-macos-arm64.zip unpacked
           codesign --verify --deep --strict unpacked/VocalInk.app
+          if [ "$SIGNING" = true ]; then
+            xcrun stapler validate unpacked/VocalInk.app
+            spctl --assess --type execute -vv unpacked/VocalInk.app 2>&1 | grep 'Notarized Developer ID'
+          fi
           unpacked/VocalInk.app/Contents/MacOS/vocalink stt-worker --probe
           unpacked/VocalInk.app/Contents/MacOS/vocalink-assistant --probe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mac
           path: VocalInk-macos-arm64.zip
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screen

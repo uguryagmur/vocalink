@@ -82,4 +82,47 @@ check "nor one still waiting" "go" "$(RUNS="linux=success windows=success mac=" 
 check "Windows not finished has to wait" "stop" "$(RUNS="linux=success windows= mac=success" green)"
 # "Nothing new" must reach the workflow through its pipe.
 check "the monthly workflow sees every exit code" "set -o pipefail" "$(cat "$here/../workflows/monthly.yml")"
+# A system is published only when its own tests and the page's have passed.
+job() { awk -v head="  $1:" '$0 == head { on = 1; next } on && /^  [a-z]/ { exit } on' "$here/../workflows/release.yml"; }
+for name in publish publish-mac; do
+    check "$name waits for the page tests" "needs.linux-tests.result == 'success'" "$(job $name)"
+done
+check "which run whenever anything is built" "needs.plan.outputs.mac == 'true'" "$(job linux-tests)"
+check "the Mac's own publish takes only the Mac's files" "name: mac" "$(job publish-mac)"
+check "rehearsals are a group of their own" "format('rehearsal-{0}'" "$(cat "$here/../workflows/release.yml")"
+
+# The models of the workflows: the catalog's revision and checksum, or nothing.
+cat >"$work/bin/curl" <<'END'
+#!/usr/bin/env bash
+while [ "$1" != -o ]; do shift; done
+echo "$3" >>asked
+printf '%s' "${SERVED:-model}" >"$2"
+END
+chmod +x "$work/bin/curl"
+mkdir -p repo/tools repo/src/models
+cp "$here/../../tools/get-models.sh" repo/tools/
+sum=$(printf model | sha256sum)
+cat >repo/src/models/catalog.rs <<END
+    ModelSpec {
+        id: "a",
+        repo: "o/r",
+        revision: "r1",
+        files: &[ModelFile {
+            path: "a.gguf",
+            sha256: "${sum%% *}",
+        }],
+    },
+END
+get() { if PATH="$work/bin:$PATH" repo/tools/get-models.sh got "$@" >get.log 2>&1; then echo "go"; else echo "stop $(cat get.log)"; fi; }
+check "a model is what the catalog names" "go" "$(get a)"
+check "from its revision" "https://huggingface.co/o/r/resolve/r1/a.gguf" "$(cat asked)"
+check "a file with one changed byte is refused" "stop" "$(SERVED=modem get a)"
+check "and does not stay" "gone" "$([ -e got/a.gguf ] || echo gone)"
+check "an unknown model too" "c: not in the catalog" "$(get c)"
+# The real catalog names every model that a workflow asks for.
+asked=$(sed -n 's/.*get-models\.sh \("[^"]*"\|models\) //p' "$here"/../workflows/*.yml)
+[ -n "$asked" ] || { echo "FAIL no workflow gets a model"; failed=1; }
+for id in $asked; do
+    grep -q "id: \"$id\"," "$here/../../src/models/catalog.rs" || { echo "FAIL no model $id"; failed=1; }
+done
 exit "$failed"

@@ -1,0 +1,5 @@
+# Pinned, so that a new Rust with a new lint does not stop a release of unchanged
+# code. Raise it on purpose, in a commit of its own.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
