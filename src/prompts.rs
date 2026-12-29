@@ -184,6 +184,47 @@ pub fn second_examples() -> Vec<(String, &'static str)> {
         .collect()
 }
 
+/// The second step, when the first chose `other_command`: which of the other
+/// functions and settings was meant. Its tools are another list.
+const OTHER: &str = "You are the voice assistant of a writing app. The user has \
+asked the app for something. Choose the call that does it. A call named cannot_ is \
+for what only the user may do: choose it for every wish of that kind. When no call \
+fits, choose none_of_these; never choose one that does something else. Use only \
+what the user said for names and texts, and keep their language.";
+
+const OTHER_EXAMPLES: &[(&str, &str, &str)] = &[
+    (
+        "en",
+        "Everything in sepia, please.",
+        r#"[{"tool":"set_theme","args":{"value":"sepia"}}]"#,
+    ),
+    (
+        "en",
+        "Let the app connect to the web and use my online account.",
+        r#"[{"tool":"cannot_network","args":{}}]"#,
+    ),
+    (
+        "en",
+        "Make the page smaller and show the library.",
+        r#"[{"tool":"set_zoom","args":{"value":"smaller"}},{"tool":"library","args":{}}]"#,
+    ),
+    (
+        "tr",
+        "Daktilo gibi kaydırmayı kapat.",
+        r#"[{"tool":"set_typewriter","args":{"value":"off"}}]"#,
+    ),
+    (
+        "en",
+        "Order me a pizza.",
+        r#"[{"tool":"none_of_these","args":{}}]"#,
+    ),
+    (
+        "de",
+        "Exportier es als Markdown.",
+        r#"[{"tool":"export","args":{"format":"markdown"}}]"#,
+    ),
+];
+
 const WRITE: &str = "You write and change text in a writing app, exactly as the user \
 asks. Answer with the new text only: no introduction, no explanation, no quotation \
 marks around it. Keep the language of the passage unless you are asked to translate \
@@ -299,6 +340,70 @@ pub fn decide_system(tools: &Value) -> String {
     )
 }
 
+/// The tool of the first step that asks for the second.
+pub const OTHER_TOOL: &str = "other_command";
+
+/// `tools` without it.
+pub fn without_other(tools: &Value) -> Value {
+    let kept = list(tools).iter().filter(|t| name_of(t) != OTHER_TOOL);
+    kept.cloned().collect()
+}
+
+/// Tells of it at the end of a question, for a model whose fixed start does not.
+pub fn also(tools: &Value) -> String {
+    let other = list(tools).iter().find(|t| name_of(t) == OTHER_TOOL);
+    other.map_or_else(String::new, |tool| {
+        format!(
+            "\nWhen none of the calls fits, there is one more:\n{}",
+            describe(&json!([tool])).trim_end()
+        )
+    })
+}
+
+pub fn other_system(tools: &Value) -> String {
+    format!(
+        "{OTHER}\n\nThe calls you can make:\n{}\nAnswer in JSON: [{{\"tool\": name, \"args\": {{...}}}}].",
+        describe(tools)
+    )
+}
+
+/// `what`: the wish as the first step put it; `state`: what is open and chosen now.
+pub fn other_user(lang: &str, heard: &str, what: &str, state: &str) -> String {
+    let mut out = String::new();
+    if !state.is_empty() {
+        out.push_str(&format!("Now: {state}\n"));
+    }
+    out.push_str(&format!("Heard ({lang}): {}\n", json!(heard)));
+    if !what.is_empty() {
+        out.push_str(&format!("Meant: {}\n", json!(what)));
+    }
+    out + "Which call?"
+}
+
+pub fn other_examples(tools: &Value) -> Vec<(String, String)> {
+    OTHER_EXAMPLES
+        .iter()
+        .filter(|(_, _, calls)| allowed(calls, tools))
+        .map(|(lang, heard, calls)| (other_user(lang, heard, "", ""), calls.to_string()))
+        .collect()
+}
+
+/// For a service: one system text, and the answer is `{"run": [calls]}`.
+pub fn cloud_other(tools: &Value) -> (String, Value) {
+    let mut system = other_system(tools);
+    system.push_str(" Put that list into the field \"run\" of one object.\n\nExamples:\n");
+    for (question, calls) in other_examples(tools) {
+        system.push_str(&format!("{question}\n-> {{\"run\":{calls}}}\n"));
+    }
+    let schema = json!({
+        "type": "object",
+        "properties": { "run": calls_shape(tools) },
+        "required": ["run"],
+        "additionalProperties": false,
+    });
+    (system, schema)
+}
+
 /// Added to the question when the user made clear that it is an instruction.
 pub const SURE: &str = "\nThe user talks to the app: every sentence is for the app.";
 
@@ -315,15 +420,16 @@ pub fn number(i: usize, count: usize) -> String {
     }
 }
 
+fn allowed(calls: &str, tools: &Value) -> bool {
+    serde_json::from_str::<Value>(calls)
+        .is_ok_and(|c| valid_calls(&c, tools).len() == list(&c).len())
+}
+
 /// The examples whose calls the tools allow.
 fn shown(tools: &Value) -> impl Iterator<Item = &'static Example> + '_ {
-    let known = |calls: &str| {
-        serde_json::from_str::<Value>(calls)
-            .is_ok_and(|c| valid_calls(&c, tools).len() == list(&c).len())
-    };
     EXAMPLES
         .iter()
-        .filter(move |(_, parts)| parts.iter().all(|(_, calls)| known(calls)))
+        .filter(move |(_, parts)| parts.iter().all(|(_, calls)| allowed(calls, tools)))
 }
 
 /// Those examples, as (question, answer).
@@ -755,6 +861,32 @@ mod tests {
             .0
             .contains("\n1 \"The boat was gone.\"\n2 \"Shorten"));
         assert!(several.1.starts_with("1\n[]\n2\n[{\"tool\":\"rewrite\""));
+    }
+
+    #[test]
+    fn the_second_step_has_its_own_list_and_every_example_fits_it() {
+        let others: Value =
+            serde_json::from_str(include_str!("../experiments/assistant/others.json")).unwrap();
+        assert_eq!(other_examples(&others).len(), OTHER_EXAMPLES.len());
+        let system = other_system(&others);
+        assert!(system.contains("\nset_theme(value: auto|light|dark|sepia): "));
+        assert!(!system.contains("\ndelete("), "{system}");
+        let user = other_user("en", "Go \"dark\".", "", "theme=light");
+        assert_eq!(
+            user,
+            "Now: theme=light\nHeard (en): \"Go \\\"dark\\\".\"\nWhich call?"
+        );
+        let (system, _) = cloud_other(&others);
+        assert!(system.contains(r#"-> {"run":[{"tool":"cannot_network","args":{}}]}"#));
+    }
+
+    #[test]
+    fn a_model_can_be_told_of_the_second_step_in_the_question() {
+        let (all, first) = (tools(), without_other(&tools()));
+        assert_eq!(list(&first).len() + 1, list(&all).len());
+        assert!(!decide_system(&first).contains(OTHER_TOOL));
+        assert!(also(&all).contains("\nother_command(what: text): Anything else"));
+        assert_eq!(also(&first), "");
     }
 
     #[test]

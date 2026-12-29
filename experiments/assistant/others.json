@@ -1,0 +1,941 @@
+[
+ {
+  "name": "save_as",
+  "description": "Save the document as a file, also as another kind of file.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "format": {
+     "enum": [
+      "docx",
+      "markdown",
+      "text",
+      "manuscript",
+      "subtitles",
+      "table",
+      "data",
+      "doc",
+      "odt",
+      "rtf",
+      "html"
+     ],
+     "description": "docx is Word"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "export",
+  "description": "Put a copy of the document into Downloads, also as another kind of file.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "format": {
+     "enum": [
+      "docx",
+      "markdown",
+      "text",
+      "manuscript",
+      "subtitles",
+      "table",
+      "data",
+      "doc",
+      "odt",
+      "rtf",
+      "html"
+     ],
+     "description": "docx is Word"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "print",
+  "description": "Print the document on paper.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "rename_document",
+  "description": "Give this document another name.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "title"
+   ]
+  }
+ },
+ {
+  "name": "grow_font",
+  "description": "Make the letters of the selected text larger.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "shrink_font",
+  "description": "Make the letters of the selected text smaller.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "copy_format",
+  "description": "Remember the look of the text at the cursor, to give it to other text.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "paste_format",
+  "description": "Give the selected text the look that was remembered.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "paste_plain",
+  "description": "Paste what was copied, as plain text without its look.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "indent_more",
+  "description": "Move the paragraph or list item in, away from the margin.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "indent_less",
+  "description": "Move the paragraph or list item back out, towards the margin.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "line_spacing",
+  "description": "Set the space between the lines of the paragraph; 0 is normal, 2 is double.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "line": {
+     "enum": [
+      1,
+      1.15,
+      1.5,
+      2,
+      0
+     ]
+    }
+   },
+   "required": [
+    "line"
+   ]
+  }
+ },
+ {
+  "name": "page_break",
+  "description": "Start a new page at the cursor.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "link",
+  "description": "Turn the selected text into a link; without an address it is asked for.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "type": "string"
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "repeat",
+  "description": "Give the selected text the last formatting once more.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "replace_text",
+  "description": "Open the bar for finding and replacing words.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "find_next",
+  "description": "Go to the next place where the word searched for is found.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "go_to_place",
+  "description": "Go to a chapter or heading by its words.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "place": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "place"
+   ]
+  }
+ },
+ {
+  "name": "insert_date",
+  "description": "Write today's date at the cursor.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "pause_reading",
+  "description": "Pause reading aloud, or go on with it.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "read_next",
+  "description": "While reading aloud: on to the next sentence.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "read_previous",
+  "description": "While reading aloud: back to the sentence before.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "palette",
+  "description": "Show the list of everything the app can do.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "library",
+  "description": "Show the library, the list of all documents.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "versions",
+  "description": "Show earlier versions of this document, to go back to one.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "settings",
+  "description": "Open the settings, to look at them.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "section": {
+     "enum": [
+      "models",
+      "voice",
+      "look",
+      "document",
+      "shortcuts",
+      "editing"
+     ]
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "shortcuts",
+  "description": "Show the list of keyboard shortcuts.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "setup",
+  "description": "Go through the questions of the first start again.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "quit",
+  "description": "Close the whole app.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "write_down",
+  "description": "Choose a sound file and write down what is said in it.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "go_to_card",
+  "description": "Put the keyboard on the newest message of the app.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "delete_document",
+  "description": "Move this whole document to the trash.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "trash",
+  "description": "Show the documents deleted lately, to put one back.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "recordings",
+  "description": "Show what was said whose words are not in a document yet.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "move_tab",
+  "description": "Move the tab of this document one place to the left or right.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    }
+   },
+   "required": [
+    "to"
+   ]
+  }
+ },
+ {
+  "name": "letters",
+  "description": "Give only the selected text another font or size in points.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "font": {
+     "enum": [
+      "Times New Roman",
+      "Georgia",
+      "Garamond",
+      "Palatino",
+      "Calibri",
+      "Arial",
+      "Helvetica",
+      "Verdana",
+      "Courier New"
+     ]
+    },
+    "points": {
+     "type": "integer",
+     "minimum": 6,
+     "maximum": 96
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "own_command",
+  "description": "From now on, when the user says one thing, write another: a signature, an address.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "say": {
+     "type": "string"
+    },
+    "write": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "say",
+    "write"
+   ]
+  }
+ },
+ {
+  "name": "set_engine",
+  "description": "Speech recognition.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "local"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_speech_model",
+  "description": "Speech model: the model that writes down what is said.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "speech"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_assistant_model",
+  "description": "Assistant model: the model that understands instructions.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "helper",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_punctuation",
+  "description": "Spoken punctuation.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_instructions",
+  "description": "Instructions by voice.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_review",
+  "description": "Show changes before using them: ask before new wording is used.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_recordings",
+  "description": "Keep recordings: for how many days; 0 is always.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "1",
+      "7",
+      "30",
+      "0"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_voice",
+  "description": "Voice for reading aloud.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_rate",
+  "description": "Speed of the voice: how fast text is read aloud.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "slower",
+      "faster",
+      "0.6",
+      "0.7",
+      "0.8",
+      "0.9",
+      "1",
+      "1.1",
+      "1.2",
+      "1.3",
+      "1.4",
+      "1.5",
+      "1.6"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_theme",
+  "description": "Theme.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "auto",
+      "light",
+      "dark",
+      "sepia"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_interface_size",
+  "description": "Interface size: buttons and menus.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "smaller",
+      "larger",
+      "1",
+      "1.25",
+      "1.5",
+      "1.75",
+      "2"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_zoom",
+  "description": "Page zoom: how big the page and its text look on the screen.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "smaller",
+      "larger",
+      "0.85",
+      "1",
+      "1.15",
+      "1.3",
+      "1.5"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_selection_bar",
+  "description": "Bar at selected text.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_focus",
+  "description": "Focus mode: only the paragraph being written is clear, the bars are hidden.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_typewriter",
+  "description": "Typewriter scrolling: the line being written stays in the middle.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_monospace",
+  "description": "Monospace for plain text.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_sidebar",
+  "description": "Sidebar: the library and the headings at the side.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_goal",
+  "description": "Words to write today: a goal; 0 for none.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 100000
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_font",
+  "description": "Font of the document.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "Times New Roman",
+      "Georgia",
+      "Garamond",
+      "Palatino",
+      "Calibri",
+      "Arial",
+      "Helvetica",
+      "Verdana",
+      "Courier New"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_text_size",
+  "description": "Size of normal text: in points, for the whole document.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "16",
+      "18",
+      "20",
+      "24",
+      "28",
+      "36"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_paper",
+  "description": "Paper.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "a4",
+      "letter",
+      "a5",
+      "b5",
+      "6x9"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_orientation",
+  "description": "Direction of the paper.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "Portrait",
+      "Landscape"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_names",
+  "description": "Names to spell right: character and place names, comma separated; replaces the list.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_word_keys",
+  "description": "Use Word's keys.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "cannot_network",
+  "description": "Going online, services, API keys, addresses: Allow the internet; Writing down speech in the cloud; Instructions in the cloud.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "cannot_spelling",
+  "description": "Check spelling.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "none_of_these",
+  "description": "Nothing in this list does what the user wants.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ }
+]

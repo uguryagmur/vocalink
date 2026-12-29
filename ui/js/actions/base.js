@@ -130,7 +130,7 @@ export function cannot(app, what, voice) {
 }
 
 // Runs a command of the editor, or says why this document cannot.
-export const command = (app, done, what) => (done ? "" : cannot(app, what));
+export const command = (app, done, what, voice) => (done ? "" : cannot(app, what, voice));
 
 // A link is opened only when the user asked for it, and with the network switch
 // off only after who will see the address was named.
@@ -195,20 +195,6 @@ export const times = (app, step, count = 1) => {
   return done;
 };
 
-export function cycle(app, key, order) {
-  const next = order[(order.indexOf(app.prefs.get(key) ?? order[0]) + 1) % order.length];
-  app.prefs.set(key, next);
-  app.emit("settings");
-  return next;
-}
-
-export function rate(app, by) {
-  const next = Math.min(1.6, Math.max(0.6, Math.round(((+app.prefs.get("rate") || 1) + by) * 10) / 10));
-  app.prefs.set("rate", String(next));
-  app.emit("settings");
-  return `Voice speed ${next.toFixed(1)}`;
-}
-
 export const STYLES = { title: "title", heading1: "h1", heading2: "h2", heading3: "h3", normal: "p" };
 
 // How a target sounds in words a person understands: "the last 2 sentences".
@@ -230,6 +216,6 @@ export function subject() {
   const list = [];
   const action = (entry) => list.push(entry);
   // Shorthand for what only changes the text at the cursor.
-  const editing = (id, title, keys, run, more = {}) => action({ id, title, keys, palette: true, when: open, edits: true, run, ...more });
+  const editing = (id, title, keys, run, more = {}) => action({ id, title, keys, palette: true, when: open, edits: true, effect: "text", run, ...more });
   return { list, action, editing };
 }

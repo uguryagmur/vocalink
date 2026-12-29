@@ -1059,5 +1059,20 @@
     "text"
    ]
   }
+ },
+ {
+  "name": "other_command",
+  "description": "Anything else the app can do: its look and settings, fonts and spacing, today's date, page breaks, save as or export another kind of file, print, rename, earlier versions, quit. what: the wish in the user's words.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "what": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "what"
+   ]
+  }
  }
 ]

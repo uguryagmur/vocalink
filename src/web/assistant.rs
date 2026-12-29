@@ -27,6 +27,8 @@ const TEXT: usize = 6000;
 /// The page's tools, as JSON.
 const TOOLS: usize = 32 * 1024;
 const CONTEXT: usize = 600;
+/// What is open and chosen, for the second step.
+const STATE: usize = 1200;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -48,6 +50,14 @@ struct Heard {
     /// The wake word or the instruction key: nothing of it is dictation.
     #[serde(default)]
     sure: bool,
+    /// The second step: `tools` are the other functions of the app, `what` is the
+    /// wish as the first step put it, `state` what is open and chosen now.
+    #[serde(default)]
+    other: bool,
+    #[serde(default)]
+    what: String,
+    #[serde(default)]
+    state: String,
     /// The user was asked about this one use of the network and said yes.
     #[serde(default)]
     once: bool,
@@ -158,6 +168,34 @@ fn as_said(utterance: &str, sure: bool) -> Vec<Value> {
     }
 }
 
+/// The second step: which of the other functions was meant. Like the first it only
+/// says so; the page does it, or refuses.
+fn other(app: &App, heard: &Heard, lang: &str, utterance: &str, model: Model) -> Result<Value> {
+    let what = cut(&heard.what, CONTEXT, false);
+    let state = cut(&heard.state, STATE, false);
+    match model {
+        Model::Local(path) => {
+            let question = json!({
+                "op": "decide",
+                "other": true,
+                "lang": lang,
+                "utterance": utterance,
+                "what": what,
+                "state": state,
+                "tools": heard.tools,
+            });
+            let reply = app.assistant.ask(&path, question, &app.assistant.job(""))?;
+            Ok(reply["parts"].clone())
+        }
+        Model::Cloud => {
+            let (system, schema) = prompts::cloud_other(&heard.tools);
+            let user = prompts::other_user(lang, utterance, &what, &state);
+            let reply = ask_cloud(app, heard.once, &system, &user, &schema)?;
+            Ok(json!([{ "heard": utterance, "calls": reply["run"] }]))
+        }
+    }
+}
+
 /// The parts of what was heard, and what to tell the user when something went
 /// wrong.
 fn parts_of(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
@@ -167,26 +205,36 @@ fn parts_of(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
     if utterance.is_empty() || utterance.chars().count() > UTTERANCE {
         return Ok((as_said(utterance, heard.sure), None));
     }
+    // The user's words were taken for an instruction already.
+    let sure = heard.sure || heard.other;
     let context = context(&heard.context);
     let answer = model(app, &heard.model).and_then(|model| match model {
+        model if heard.other => other(app, heard, lang, utterance, model),
         Model::Local(path) => {
             app.assistant
                 .decide(&path, lang, utterance, heard.sure, &heard.tools, &context)
         }
         Model::Cloud => {
-            let system = prompts::cloud_system(&heard.tools);
+            // Nobody measured whether a service takes more of a story for an
+            // instruction with it: only when the user made clear that it is one.
+            let tools = if sure {
+                heard.tools.clone()
+            } else {
+                prompts::without_other(&heard.tools)
+            };
+            let system = prompts::cloud_system(&tools);
             let sentences = prompts::sentences(utterance);
             let mut user = prompts::decide_user(lang, &sentences, &context);
             if heard.sure {
                 user.push_str(prompts::SURE);
             }
-            let schema = prompts::reply_schema(&heard.tools);
+            let schema = prompts::reply_schema(&tools);
             let reply = ask_cloud(app, heard.once, &system, &user, &schema)?;
             Ok(prompts::cloud_parts(&reply, utterance, heard.sure))
         }
     });
     let answer = answer.and_then(|parts| {
-        let (parts, dropped) = prompts::check_parts(&parts, &heard.tools, heard.sure);
+        let (parts, dropped) = prompts::check_parts(&parts, &heard.tools, sure);
         ensure!(
             prompts::covers(&parts, utterance),
             "it lost some of the words"
@@ -205,7 +253,7 @@ fn parts_of(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
         Err(e) => {
             eprintln!("assistant: {e:#}");
             Ok((
-                as_said(utterance, heard.sure),
+                as_said(utterance, sure),
                 Some(format!("the assistant did not work: {e:#}")),
             ))
         }
