@@ -24,12 +24,13 @@ const SAMPLES: [&[u8]; 3] = [
 const MORE: &str = r#"<w:p><w:r><w:t xml:space="preserve">Quickly zebras </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">juggle heavy </w:t></w:r><w:hyperlink w:anchor="x" r:id="rIdMore"><w:r><w:t>linked</w:t></w:r></w:hyperlink><w:ins w:id="7" w:author="Ann" w:date="2020-01-01T00:00:00Z"><w:r><w:t xml:space="preserve"> Ann wrote this</w:t></w:r></w:ins><w:r><w:t xml:space="preserve"> before lunch.</w:t></w:r></w:p>"#;
 
 fn with_more(original: &[u8]) -> Vec<u8> {
+    let more = [TABLE, MORE].concat();
     let mut zip = ZipArchive::new(Cursor::new(original)).unwrap();
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..zip.len() {
         let name = zip.by_index_raw(i).unwrap().name().unwrap().into_owned();
         let add = match name.as_str() {
-            "word/document.xml" => Some(("<w:sectPr", MORE)),
+            "word/document.xml" => Some(("<w:sectPr", &*more)),
             "word/_rels/document.xml.rels" => Some((
                 "</Relationships>",
                 r#"<Relationship Id="rIdMore" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="http://www.w3.org/" TargetMode="External"/>"#,
@@ -48,6 +49,22 @@ fn with_more(original: &[u8]) -> Vec<u8> {
         }
     }
     out.finish().unwrap().into_inner()
+}
+
+/// A table whose cells sit beside each other: two alike, one empty, one with
+/// two paragraphs.
+const TABLE: &str = r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Apples</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>100</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>100</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc><w:tc><w:p><w:r><w:t>first line</w:t></w:r></w:p><w:p><w:r><w:t>second line</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>200</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+
+/// For each paragraph, which cell or box it stands in, counted through.
+fn cells(bytes: &[u8]) -> Vec<Option<usize>> {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let (parts, rels) = parts(&mut zip);
+    let xml = read_part(&mut zip, &parts.main).unwrap();
+    let parsed = parse(&xml, "", "", &rels).unwrap();
+    let mut frames: Vec<usize> = parsed.paras.iter().filter_map(|p| p.frame).collect();
+    frames.dedup();
+    let number = |f| frames.iter().position(|&x| x == f).expect("listed");
+    parsed.paras.iter().map(|p| p.frame.map(number)).collect()
 }
 
 /// Every character of the editor's blocks with what the user sees of it.
@@ -94,6 +111,10 @@ fn edit(blocks: &mut [Block], dice: &mut Dice) {
         let b = dice.below(blocks.len());
         let runs = &mut blocks[b].runs;
         if runs.is_empty() {
+            runs.push(Run {
+                text: "ψω".into(),
+                ..Run::default()
+            });
             continue;
         }
         let r = dice.below(runs.len());
@@ -109,24 +130,32 @@ fn edit(blocks: &mut [Block], dice: &mut Dice) {
 
 #[test]
 fn edited_sample_files_keep_what_stands_at_the_words() {
+    let each = Duration::from_secs(10) / SAMPLES.len() as u32;
     for (sample, original) in SAMPLES.iter().enumerate() {
+        let start = Instant::now();
         let original = with_more(original);
         let (doc, _) = read(&original, "t").unwrap();
         let (marks, _) = hidden(&original);
-        for seed in 0..300 {
+        let stood = cells(&original);
+        // The paragraphs of the table that was added, to edit them more often.
+        let table = stood.iter().rposition(Option::is_some).unwrap() - 6;
+        for seed in 0.. {
+            if seed >= 300 && start.elapsed() > each {
+                break;
+            }
             let mut dice = Dice(seed);
             let mut edited = doc.clone();
-            edit(&mut edited.blocks, &mut dice);
+            if seed % 2 == 0 {
+                edit(&mut edited.blocks, &mut dice);
+            } else {
+                edit(&mut edited.blocks[table..table + 7], &mut dice);
+            }
             let at = format!("sample {sample}, seed {seed}");
             let (bytes, _) = write(&edited, Some(&original)).unwrap();
             let again = read(&bytes, "t").unwrap().0;
-            // A table cell whose text moved on keeps an empty paragraph.
-            let lines = |blocks| {
-                let mut chars = seen(blocks);
-                chars.dedup_by(|a, b| a.0 == '\n' && b.0 == '\n');
-                chars
-            };
-            let (now, wanted) = (lines(&again.blocks), lines(&edited.blocks));
+            // Each paragraph, and so each word, is in its cell.
+            assert_eq!(cells(&bytes), stood, "{at}");
+            let (now, wanted) = (seen(&again.blocks), seen(&edited.blocks));
             let first = now.iter().zip(&wanted).position(|(a, b)| a != b);
             let first = first.unwrap_or(now.len().min(wanted.len()));
             let near =

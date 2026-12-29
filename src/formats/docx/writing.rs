@@ -505,6 +505,28 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// A new first or last paragraph of a cell would else go where one
+    /// between two cells goes, or behind the table.
+    fn keep_in_frame(&mut self, first: usize, paras: Range<usize>) {
+        let mut frames = self.parsed.paras[paras.clone()].iter().map(|p| p.frame);
+        let Some(Some(frame)) = frames.next() else {
+            return;
+        };
+        if frames.any(|f| f != Some(frame)) {
+            return;
+        }
+        let mut last = paras.start;
+        for out in &mut self.out[first..] {
+            match out.home {
+                Some(home) if paras.contains(&home) => last = home,
+                _ => {
+                    out.home = Some(last);
+                    out.before = self.parsed.paras[last].top;
+                }
+            }
+        }
+    }
+
     /// The content controls among `wraps` have other text than before.
     fn edited(&mut self, wraps: &Wraps) {
         for (tag, close, place) in wraps {
@@ -552,26 +574,24 @@ pub(super) fn rebuild(
             new_len: new.len(),
         }]
     });
-    let mut pending: Option<(Range<usize>, Range<usize>)> = None;
-    for op in ops {
-        let (o, n) = (op.old_range(), op.new_range());
-        if op.tag() != DiffTag::Equal {
-            let p = pending.get_or_insert((o.start..o.start, n.start..n.start));
-            p.0.end = o.end;
-            p.1.end = n.end;
-            continue;
-        }
-        if let Some((o, n)) = pending.take() {
-            b.stretch(o, n)?;
-        }
-        for (i, j) in o.zip(n) {
-            // Anything left over from before goes in front.
-            b.pieces.extend(parsed.paras[i].atoms.iter().map(Out::of));
-            b.end_paragraph(j, Some(i), i, false);
-        }
+    let frames: Vec<Option<usize>> = parsed.paras.iter().map(|p| p.frame).collect();
+    let (plan, unclear) = plan(&frames, &old, &new, &ops);
+    if unclear {
+        b.notes.insert(UNCLEAR_CELL);
     }
-    if let Some((o, n)) = pending.take() {
-        b.stretch(o, n)?;
+    for part in plan {
+        match part {
+            Part::Copy(i, j) => {
+                // Anything left over from before goes in front.
+                b.pieces.extend(parsed.paras[i].atoms.iter().map(Out::of));
+                b.end_paragraph(j, Some(i), i, false);
+            }
+            Part::Change(o, n) => {
+                let first = b.out.len();
+                b.stretch(o.clone(), n)?;
+                b.keep_in_frame(first, o);
+            }
+        }
     }
     // A section break left over after the last paragraph, or kept elements
     // with no paragraph at all.
