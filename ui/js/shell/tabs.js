@@ -31,17 +31,25 @@ export function createTabs(app) {
       h("button", {
         role: "tab", class: "name", "aria-selected": String(on), tabindex: on ? "0" : "-1",
         title: doc.home.kind === "file" ? doc.home.path : title,
+        "aria-keyshortcuts": "Alt+Shift+ArrowLeft Alt+Shift+ArrowRight",
         onclick: () => select(doc.id),
         ondblclick: () => app.run("rename_document"),
         onkeydown: (e) => {
           const tabs = app.docs.tabs;
           const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabs.length - 1 }[e.key];
-          if (to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+          if (to === undefined || e.ctrlKey || e.metaKey) return;
+          // With Alt and Shift the tab itself moves; dragging is not for everybody.
+          if (e.altKey && e.shiftKey && e.key.startsWith("Arrow")) {
+            e.preventDefault();
+            if (to >= 0 && to < tabs.length) app.docs.move(doc.id, to);
+            return;
+          }
+          if (e.altKey) return;
           e.preventDefault();
           select(tabs[(to + tabs.length) % tabs.length].id);
           list.querySelector("[aria-selected=true]")?.focus();
         },
-      }, h("span", {}, title), doc.unsaved && h("span", { class: "dot", "aria-label": "not saved", title: "Not saved" })),
+      }, h("span", { dir: "auto" }, title), doc.unsaved && h("span", { class: "dot", "aria-label": "not saved", title: "Not saved" })),
       h("button", { class: "shut", "aria-label": `Close ${title}`, title: "Close", tabindex: on ? "0" : "-1", onclick: () => closeTab(doc.id) }, icon("close")));
   }
 

@@ -3,6 +3,7 @@
 
 import { tools } from "../actions.js";
 import { hostOf, throughNetwork } from "./network.js";
+import { quietest } from "./quiet.js";
 import { encodeWav, RATE } from "./wav.js";
 
 const SILENCE_MS = 900, MAX_MS = 25000, MIN_VOICE_MS = 120;
@@ -21,8 +22,9 @@ export function createDictation(app) {
   const unwritten = new Map();
   const flying = new Set();
   let heard = Promise.resolve();
-  // What the user would not send, to be tried again.
-  const unsent = [];
+  // Passages that are not written yet, to be tried again: [sound, passage].
+  // Those without a number are not stored, and only here.
+  let unsent = [];
   // Raised by stop(), so that a microphone still being opened is let go.
   let opening = 0;
   // Reading aloud holds the microphone, so that it does not hear itself.
@@ -91,7 +93,7 @@ export function createDictation(app) {
         stream.getTracks().forEach((t) => t.stop());
         return void ctx.close();
       }
-      recording = { stream, ctx, before: [], chunk: [], voiced: 0, quiet: 0, length: 0, floor: 0.003, doc: app.docs.current.id, lang: app.lang };
+      recording = { stream, ctx, before: [], chunk: [], quiet: 0, length: 0, floor: 0.003, doc: app.docs.current.id, lang: app.lang };
       node.port.onmessage = (e) => recording?.ctx === ctx && listen(e.data);
       // Headphones disconnecting or the computer sleeping must not go unnoticed.
       stream.getAudioTracks()[0].onended = () => {
@@ -124,25 +126,41 @@ export function createDictation(app) {
     r.floor = Math.min(rms, r.floor * 1.02 + 0.00002);
     const speaking = rms > Math.max(r.floor * 3, 0.006);
     app.emit("dictation", { level: Math.min(1, rms * 6) });
+    const piece = { samples, rms, ms, speaking };
     if (!r.chunk.length && !speaking) {
-      r.before.push(samples);
+      r.before.push(piece);
       if (r.before.length > 8) r.before.shift();
       return;
     }
     if (!r.chunk.length) r.chunk = r.before.splice(0);
-    r.chunk.push(samples);
+    r.chunk.push(piece);
     r.length += ms;
-    if (speaking) { r.voiced += ms; r.quiet = 0; } else r.quiet += ms;
-    if (r.quiet >= SILENCE_MS || r.length >= MAX_MS) flush();
+    r.quiet = speaking ? 0 : r.quiet + ms;
+    if (r.quiet >= SILENCE_MS) flush();
+    else if (r.length >= MAX_MS) split();
+  }
+
+  // Speech without a pause: cut at the quietest moment of its second half, so
+  // that no word is cut in two. What follows begins the next passage.
+  function split() {
+    const r = recording;
+    const half = Math.floor(r.chunk.length / 2);
+    const radius = Math.ceil(100 / r.chunk.at(-1).ms);
+    const at = quietest(r.chunk.map((p) => p.rms), half, r.chunk.length, radius);
+    const rest = r.chunk.splice(at);
+    flush();
+    r.chunk = rest;
+    r.length = rest.reduce((n, p) => n + p.ms, 0);
   }
 
   function flush() {
     const r = recording;
     if (!r) return;
-    const { chunk, voiced } = r;
+    const { chunk } = r;
     r.chunk = [];
-    r.voiced = r.quiet = r.length = 0;
-    if (voiced >= MIN_VOICE_MS) send(toWav(chunk, r.ctx.sampleRate), settled(r.doc, r.lang, instructing));
+    r.quiet = r.length = 0;
+    const voiced = chunk.reduce((n, p) => n + (p.speaking ? p.ms : 0), 0);
+    if (voiced >= MIN_VOICE_MS) send(toWav(chunk.map((p) => p.samples), r.ctx.sampleRate), settled(r.doc, r.lang, instructing));
   }
 
   function stop() {
@@ -175,17 +193,24 @@ export function createDictation(app) {
     return encodeWav((await offline.startRendering()).getChannelData(0));
   }
 
-  async function transcribe(wav, passage) {
-    const { docId, lang, engine: used, names, commands, smart } = passage;
+  // Stored before anything is done with it, and by its number from then on.
+  async function store(wav, passage) {
+    const answer = await app.api(`/api/docs/${passage.docId}/recordings`, { method: "POST", body: wav });
+    if (answer?.stored !== true) throw new Error("it was not stored");
+    passage.n = answer.n;
+  }
+
+  async function transcribe(passage) {
+    const { docId, n, lang, engine: used, names, commands, smart } = passage;
     const params = {
-      doc: docId, lang, engine: used, model: await passage.model, names, commands, smart,
+      doc: docId, n, lang, engine: used, model: await passage.model, names, commands, smart,
       // Asked only now: a passage before this one may have opened a quotation.
       quote: quoteOpen(docId, passage.ticket) ? 1 : 0,
     };
     const post = (once) => {
       // Said yes for one file: not asked again for each passage of it.
       passage.agreed ||= once;
-      return app.api("/api/transcribe?" + new URLSearchParams(once ? { ...params, once: 1 } : params), { method: "POST", body: wav });
+      return app.api("/api/transcribe?" + new URLSearchParams(once ? { ...params, once: 1 } : params), { method: "POST" });
     };
     if (passage.agreed) return post(true);
     if (used === "apple") return app.withNetwork("Apple", "Apple dictation has to download its data for this language first.", post);
@@ -217,48 +242,58 @@ export function createDictation(app) {
     app.editor.forgetDictated();
   }
 
-  // Each passage is sent to be written down, and by that stored, as soon as it is
-  // cut: the assistant may take minutes over the one before. Only what is done
-  // with the words waits its turn, so the text stays in spoken order.
+  const retry = () => unsent.splice(0).forEach((args) => send(...args));
+  // What a failed passage says, with the way to try again. One message stands
+  // for all of a kind, and its button tries all there are.
+  function keep(sound, passage, text) {
+    unsent.push([sound, passage]);
+    say(text, [{ label: "Try again", run: retry }],
+      // Closed: what is stored is not to be sent with a later one. What is not
+      // stored is only here, and stays.
+      () => (unsent = unsent.filter(([, p]) => p.n === undefined)));
+  }
+  const NOTHING = "One passage had no words to write down.";
+
+  // Each passage is stored as soon as it is cut, and then written down: the
+  // assistant may take minutes over the one before. Only what is done with the
+  // words waits its turn, so the text stays in spoken order.
   function send(wav, passage) {
     const ticket = ++tickets;
     waiting.set(ticket, passage.docId);
     passage.ticket = ticket;
-    // Not for long: what is not stored yet is lost with the page. A service on
-    // the internet may first ask the user, so there they go one at a time.
+    const stored = passage.n === undefined ? Promise.resolve(wav).then((audio) => store(audio, passage)) : Promise.resolve();
+    stored.catch(() => {}); // said when its turn comes
+    // Not for long: the words should follow the voice. A service on the
+    // internet may first ask the user, so there they go one at a time.
     const turn = passage.engine === "local" ? Promise.race([heard, new Promise((go) => setTimeout(go, QUOTE_MS))]) : heard;
     const written = turn.then(async () => {
-      const audio = await wav;
+      await stored;
       while (flying.size >= MOST) await Promise.race(flying);
-      const answer = transcribe(audio, passage);
+      const answer = transcribe(passage);
       const landed = answer.catch(() => {}).then(() => flying.delete(landed));
       flying.add(landed);
       const reply = await answer;
       if (reply) unwritten.set(ticket, { doc: passage.docId, text: reply.text });
-      return { audio, reply };
+      return reply;
     });
     heard = written.catch(() => {}); // said when its turn comes
     queue = queue.then(async () => {
       try {
         emit();
-        const { audio, reply } = await written;
+        const reply = await written;
         if (!reply) {
           missed(passage);
           const host = passage.engine === "apple" ? "Apple" : hostOf(app, "speech");
-          unsent.push([audio, passage]);
-          // One message stands for all of them, so its button tries all.
-          return void say(`Nothing was sent to ${host}, so what you said is not written. The recording is kept in the audio folder.`,
-            [{ label: "Try again", run: () => unsent.splice(0).forEach((args) => send(...args)) }],
-            // Closed: these are not to be sent with a later one.
-            () => unsent.splice(0));
+          return void keep(wav, passage, `Nothing was sent to ${host}, so what you said is not written. The recording is kept, under “Recordings not written down” in the library.`);
         }
+        if (reply.empty && !reply.action) return void app.message(NOTHING);
         app.emit("dictation", { heard: reply.text });
         await app.assistant.handle({ ...passage, ...reply, ticket });
-        dealtWith(passage.docId, reply.recording);
+        dealtWith(passage.docId, passage.n);
       } catch (e) {
         missed(passage);
-        // An HTTP status means the server got the audio and stored it first.
-        say(`Could not write one passage (${e.message}). ` + (e.status ? "Its recording is kept in the audio folder." : "Please say it again."));
+        keep(wav, passage, `Could not write one passage (${e.message}). ` + (passage.n === undefined
+          ? "It is only in this window: do not close it, and try again." : "Its recording is kept, under “Recordings not written down” in the library."));
       } finally {
         waiting.delete(ticket);
         unwritten.delete(ticket);
@@ -273,13 +308,27 @@ export function createDictation(app) {
     get busy() { return Boolean(recording || starting || waiting.size); },
     start,
     stop,
+    // Sound that is not stored yet and only in this window.
+    get holding() { return unsent.filter(([, p]) => p.n === undefined).length; },
+    retry,
+    // Writes down a stored recording; null when the user would not send it.
+    async again(docId, lang, n) {
+      const reply = await transcribe({ ...settled(docId, lang, false), commands: 0, smart: "", n });
+      return reply && { ...reply, written: () => dealtWith(docId, n) };
+    },
     // Writes down the passages of a sound file for document `docId`; null when
     // the user would not send them. Words are left as they were heard.
     writer(docId, lang) {
       const passage = { ...settled(docId, lang, false), commands: 0, smart: "" };
       return async (wav) => {
-        const reply = await transcribe(wav, passage);
-        return reply && { ...reply, written: () => dealtWith(docId, reply.recording) };
+        const one = { ...passage };
+        await store(wav, one);
+        const reply = await transcribe(one);
+        // Said yes for one file: not asked again for each passage of it.
+        passage.agreed ||= one.agreed;
+        // Not sent: the user has the file, so nothing of it is kept.
+        if (!reply) await app.api(`/api/recordings/${docId}/${one.n}`, { method: "DELETE" }).catch(() => {});
+        return reply && { ...reply, written: () => dealtWith(docId, one.n) };
       };
     },
     toggle: () => (recording ? stop() : start()),

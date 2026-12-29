@@ -3,7 +3,7 @@
 // box of a link that was clicked.
 
 import { openLink } from "../actions.js";
-import { $, h } from "../core/dom.js";
+import { $, h, onPage } from "../core/dom.js";
 import { icon } from "../core/icons.js";
 import { keysLabel, keysOf } from "./keys.js";
 
@@ -104,10 +104,10 @@ export function createToolbar(app) {
       entry.el.hidden = Boolean(entry.can) && !active.can[entry.can];
       if (entry.checked) entry.el.setAttribute("aria-checked", String(entry.checked(active)));
     }
-    const box = more.getBoundingClientRect();
+    const box = onPage(more.getBoundingClientRect());
     menu.style.top = box.bottom + 4 + "px";
-    menu.style.right = Math.max(8, innerWidth - box.right) + "px";
-    menu.style.maxHeight = innerHeight - box.bottom - 12 + "px";
+    menu.style.right = Math.max(8, document.body.offsetWidth - box.right) + "px";
+    menu.style.maxHeight = document.body.offsetHeight - box.bottom - 12 + "px";
   });
   const shownItems = () => [...menu.children].filter((el) => el.offsetParent !== null);
   menu.addEventListener("toggle", (e) => e.newState === "open" && shownItems()[0]?.focus());
@@ -179,8 +179,9 @@ export function createToolbar(app) {
       button({ class: "link", onclick: () => (hide(), app.run("link")) }, "Edit"),
       button({ class: "link", onclick: () => (hide(), edit(() => app.editor.setLink(null))()) }, "Remove"));
     box.hidden = false;
-    box.style.left = Math.max(8, Math.min(x - 20, innerWidth - box.offsetWidth - 8)) + "px";
-    box.style.top = Math.min(y + 16, innerHeight - box.offsetHeight - 8) + "px";
+    const at = onPage({ left: x, top: y });
+    box.style.left = Math.max(8, Math.min(at.left - 20, document.body.offsetWidth - box.offsetWidth - 8)) + "px";
+    box.style.top = Math.min(at.top + 16, document.body.offsetHeight - box.offsetHeight - 8) + "px";
   }
   $("#mount").addEventListener("click", (e) => {
     const { clientX, clientY } = e;

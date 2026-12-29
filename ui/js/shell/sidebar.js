@@ -2,6 +2,7 @@
 
 import { $, h } from "../core/dom.js";
 import { icon } from "../core/icons.js";
+import { showRecordings, showTrash } from "./kept.js";
 
 export function when(ms) {
   const date = new Date(ms);
@@ -18,10 +19,11 @@ export function createSidebar(app) {
     const wanted = search.value.trim().toLocaleLowerCase();
     const found = docs.filter((d) => (d.title || "Untitled").toLocaleLowerCase().includes(wanted));
     $("#library").replaceChildren(...found.map((d) => {
+      if (d.damaged) return damaged(d);
       const title = d.title || "Untitled";
       return h("li", { class: d.id === app.docs.current?.id ? "on" : "" },
         h("button", { class: "item", onclick: () => app.docs.open(d.id).catch(app.report) },
-          h("span", { class: "name", title }, h("span", {}, title), d.unsaved && h("span", { class: "dot", title: "Not saved" })),
+          h("span", { class: "name", title }, h("span", { dir: "auto" }, title), d.unsaved && h("span", { class: "dot", title: "Not saved" })),
           h("small", {}, when(d.modified), d.home.kind === "file" ? " · " + d.home.path.split("/").at(-1) : d.home.kind === "draft" ? " · draft" : "")),
         h("button", { class: "plain small trash", "aria-label": `Delete ${title}`, title: "Move to the trash", onclick: () => app.docs.remove(d.id).catch(app.report) }, icon("trash")));
     }));
@@ -29,11 +31,24 @@ export function createSidebar(app) {
     $("#library-empty").textContent = docs.length ? "Nothing found." : "Nothing written yet.";
   }
 
+  // Its file cannot be read; an earlier version of it may.
+  function damaged(d) {
+    return h("li", { class: "damaged" },
+      h("span", { class: "item" }, h("span", { class: "name" }, "A damaged document"),
+        h("small", {}, d.versions ? "It cannot be read." : "It cannot be read, and has no earlier version.")),
+      d.versions > 0 && h("button", { class: "link", onclick: () => restore(d.id).catch(app.report) }, "Bring back"));
+  }
+  async function restore(id) {
+    const [newest] = await app.api(`/api/docs/${id}/versions`);
+    await app.api(`/api/docs/${id}/versions/${newest}`, { method: "POST" });
+    await app.docs.open(id);
+  }
+
   function renderOutline() {
     const headings = app.editor.outline();
     $("#outline").replaceChildren(...headings.map((o) => h("li", {},
       h("button", {
-        class: "item h" + o.level,
+        class: "item h" + o.level, dir: "auto",
         onclick: () => {
           app.editor.select({ from: o.from });
           app.editor.focus();
@@ -62,6 +77,8 @@ export function createSidebar(app) {
   }
   for (const b of document.querySelectorAll("#sidebar [data-part]")) b.onclick = () => choose(b.dataset.part);
   search.oninput = renderLibrary;
+  $("#deleted").onclick = () => showTrash(app).catch(app.report);
+  $("#unwritten").onclick = () => showRecordings(app).catch(app.report);
   app.on("documents", soon);
   app.on("changed", soon);
   app.on("document", soon);

@@ -23,7 +23,6 @@ export function createMic(app) {
     if (app.dictation?.on && app.reading?.on && !paused) look = "paused";
     else if (look === "listening" && held) look = "instruction";
     mic.dataset.state = look;
-    mic.setAttribute("aria-pressed", String(Boolean(app.dictation?.on)));
     mic.setAttribute("aria-label", app.dictation?.on ? "Stop dictating" : "Start dictating");
     mic.setAttribute("aria-disabled", String(!app.dictation));
     mic.replaceChildren(icon(look === "instruction" ? "command" : look === "paused" ? "mic" : app.dictation?.on ? "stop" : "mic"));

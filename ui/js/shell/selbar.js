@@ -3,7 +3,7 @@
 // Alt+F10 moves to it (shell/keys.js lists the key).
 
 import { dialog } from "../core/dialogs.js";
-import { $, h } from "../core/dom.js";
+import { $, h, onPage } from "../core/dom.js";
 import { icon } from "../core/icons.js";
 
 const SETTLE = 200, GAP = 8;
@@ -98,15 +98,15 @@ export function createSelectionBar(app) {
   function place() {
     const range = selected();
     if (!range) return hide();
-    const box = range.getBoundingClientRect();
-    const view = scroller.getBoundingClientRect();
+    const box = onPage(range.getBoundingClientRect());
+    const view = onPage(scroller.getBoundingClientRect());
     if (box.bottom < view.top || box.top > view.bottom) return void (bar.style.visibility = "hidden");
     bar.style.visibility = "";
     const { offsetWidth: width, offsetHeight: height } = bar;
     let top = box.top - height - GAP;
     if (top < view.top) top = box.bottom + GAP + height < view.bottom ? box.bottom + GAP : Math.max(0, view.top - height);
     bar.style.top = top + "px";
-    bar.style.left = Math.max(GAP, Math.min(box.left + box.width / 2 - width / 2, innerWidth - width - GAP)) + "px";
+    bar.style.left = Math.max(GAP, Math.min(box.left + box.width / 2 - width / 2, document.body.offsetWidth - width - GAP)) + "px";
   }
 
   function show() {

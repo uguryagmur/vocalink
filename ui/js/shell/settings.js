@@ -1,5 +1,6 @@
 // Settings: language and models, voice, network, looks, the document, keys.
 
+import { openLink } from "../actions.js";
 import { dialog } from "../core/dialogs.js";
 import { h, size } from "../core/dom.js";
 import { THEMES } from "./view.js";
@@ -7,6 +8,7 @@ import { FONTS, SIZES } from "./toolbar.js";
 import * as models from "./models.js";
 
 const SECTIONS = [["models", "Language & models"], ["voice", "Voice"], ["network", "Network & cloud"], ["look", "Look"], ["document", "Document"], ["shortcuts", "Shortcuts"]];
+const RELEASES = "https://github.com/uguryagmur/vocalink/releases";
 const PAGES = [["a4", "A4"], ["letter", "US Letter"], ["a5", "A5"], ["b5", "B5"], ["6x9", "6 × 9 in"]];
 
 const row = (label, control, note) => h("label", { class: "row" }, h("span", {}, label), control, note && h("small", {}, note));
@@ -95,17 +97,17 @@ export function createSettings(app) {
 
   function modelItem(m, key, used, recommended) {
     const busy = app.voiceBusy();
-    return h("li", { class: "model", "data-id": m.id },
+    return models.row(h("li", { class: "model", "data-id": m.id },
       h("div", { class: "about" },
         h("b", {}, m.name), m.id === recommended && h("span", { class: "badge" }, "Recommended"),
-        h("small", {}, models.facts(m)), models.explain(m), m.error && h("small", { class: "bad" }, m.error)),
+        h("small", {}, models.facts(m, app.lang)), models.explain(m), m.error && h("small", { class: "bad" }, m.error)),
       h("div", { class: "actions" },
         m.downloaded
-          ? [used === m.id ? h("span", { class: "badge used" }, "In use") : h("button", { onclick: () => pref(key, m.id) }, "Use"),
-            h("button", { class: "danger-text", disabled: busy, title: busy ? "Stop dictating first." : null, onclick: () => models.remove(app, m).catch(app.report) }, "Delete")]
+          ? [used === m.id ? h("span", { class: "badge used" }, "In use") : h("button", { "aria-label": `Use ${m.name}`, onclick: () => pref(key, m.id) }, "Use"),
+            h("button", { class: "danger-text", "aria-label": `Delete ${m.name}`, disabled: busy, title: busy ? "Stop dictating first." : null, onclick: () => models.remove(app, m).catch(app.report) }, "Delete")]
           : m.progress != null
-            ? [models.progressBar(m), h("button", { onclick: () => models.cancel(app, m).catch(app.report) }, "Cancel")]
-            : [h("button", { onclick: () => models.download(app, [m]).catch(app.report) }, m.error ? "Retry" : "Download"), models.discard(app, m)]));
+            ? [models.progressBar(m), h("button", { "aria-label": `Cancel ${m.name}`, onclick: () => models.cancel(app, m).catch(app.report) }, "Cancel")]
+            : [h("button", { "aria-label": `${m.error ? "Retry" : "Download"} ${m.name}`, onclick: () => models.download(app, [m]).catch(app.report) }, m.error ? "Retry" : "Download"), models.discard(app, m)])));
   }
 
   const sections = {
@@ -207,7 +209,11 @@ export function createSettings(app) {
       const zoom = app.prefs.get("zoom") || "1";
       return [
         row("Theme", select("theme", THEMES, app.prefs.get("theme") || "auto", (v) => app.view.set("theme", v))),
+        row("Interface size", select("size", ["1", "1.25", "1.5", "1.75", "2"].map((z) => [z, Math.round(z * 100) + " %"]), app.prefs.get("size") || "1", (v) => app.view.set("size", v)),
+          "Makes everything larger: buttons, menus and the page."),
         row("Page zoom", select("zoom", ["0.85", "1", "1.15", "1.3", "1.5"].map((z) => [z, Math.round(z * 100) + " %"]), zoom, (v) => app.view.set("zoom", v))),
+        app.settings.window === false && check("spelling", "Check spelling", app.prefs.get("spelling") === "1", (on) => pref("spelling", on ? "1" : "0"),
+          "Some browsers send what you write to their maker to check it."),
         check("selection-bar", "Bar at selected text", app.prefs.get("selbar") !== "0", (on) => pref("selbar", on ? "1" : "0"), "Bold, italic, read aloud and more, beside what you select. Alt+F10 goes to it."),
         check("focus", "Focus mode", app.prefs.get("focus") === "1", (on) => app.view.set("focus", on ? "1" : "0"), "Dims all but the paragraph you write and hides the bars."),
         check("typewriter", "Typewriter scrolling", app.prefs.get("typewriter") === "1", (on) => app.view.set("typewriter", on ? "1" : "0"), "The line you write stays in the middle."),
@@ -253,13 +259,22 @@ export function createSettings(app) {
       body.scrollTop = scroll;
       if (id) body.querySelector("#" + id)?.focus();
       else if (model) body.querySelector(`.model[data-id="${model}"] button`)?.focus();
-      for (const b of nav.children) b.setAttribute("aria-current", String(b.dataset.section === part));
+      for (const b of nav.querySelectorAll("button[data-section]")) b.setAttribute("aria-current", String(b.dataset.section === part));
       app.decorate(body);
     }
-    const offs = [app.on("settings", () => render()), app.on("engines", () => render())];
+    // A download says how far it is every second: only its row is drawn then.
+    // Nothing else shown depends on the models.
+    function update() {
+      if (part !== "models") return;
+      const fresh = h("div", {}, sections.models().flat().filter(Boolean));
+      if (!models.updateRows(body, [...fresh.querySelectorAll("li.model")])) render();
+    }
+    const offs = [app.on("settings", () => render()), app.on("engines", update)];
     closing = dialog({ title: "Settings", className: "settings" }, (el, close) => {
       nav = h("nav", { "aria-label": "Sections of the settings" }, SECTIONS.map(([id, title]) =>
-        h("button", { "data-section": id, onclick: () => open.go(id), autofocus: id === part }, title)));
+        h("button", { "data-section": id, onclick: () => open.go(id), autofocus: id === part }, title)),
+        app.settings.version && h("p", { class: "version" }, `VocalInk ${app.settings.version}`,
+          h("button", { class: "link", onclick: () => openLink(app, RELEASES).catch(app.report) }, "Releases page")));
       body = h("div", { class: "body" });
       el.append(nav, body, h("button", { class: "close", onclick: () => close() }, "Done"));
       // A click beside it closes. (A property handler returning false would cancel clicks.)
