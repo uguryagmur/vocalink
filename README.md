@@ -47,7 +47,8 @@ all that suit, and deletes them again.
    Mac: `xcode-select --install` (the script fetches `cmake`). Linux packages:
    the WebKitGTK 4.1 and GTK 3 development files, and Python 3. Windows: Visual
    Studio's C++ tools, Python 3 and Inno Setup 6, and once `git config --global
-   core.longpaths true` (one of the sources has very long file names).
+   core.longpaths true`. If it still complains about long names, set `CARGO_HOME`
+   to a short folder such as `C:\c`.
 2. `git clone https://github.com/uguryagmur/vocalink.git && cd vocalink`
 3. Mac: `./mac/build-app.sh`. Linux: `./run.sh`, or `./linux/package.sh` for the
    packages. Windows: `windows\package.ps1` (PowerShell).
