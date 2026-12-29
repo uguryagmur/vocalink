@@ -7,6 +7,8 @@
 
 .vi-page del.vi-del { color: var(--old); text-decoration: line-through; text-decoration-thickness: 1.5px; }
 .vi-page ins.vi-ins { margin-inline: 1px; color: var(--new); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 2px; unicode-bidi: isolate; white-space: pre-wrap; cursor: pointer; user-select: none; }
+/* Old and new apart, so that they are not read as one word. */
+.vi-page del.vi-del + ins.vi-ins { margin-inline-start: .25em; }
 .vi-page del.vi-current, .vi-page ins.vi-current { background: var(--soft); outline: 2px solid var(--accent); border-radius: 2px; }
 /* Markdown shows the source of what a change is about. */
 .vi-md p.vi-has-change .md-hide { display: inline; }
@@ -14,6 +16,8 @@
 .vi-md p.md-row.vi-has-change, .vi-md p.md-head.vi-has-change, .vi-md p.md-separator.vi-has-change { display: block; }
 .vi-md p.vi-has-change .md-cells { display: none; }
 .vi-md p.md-diagram-hidden.vi-has-change { display: block; }
+
+#formatbar .suggest button:not([aria-pressed=true]) { border-color: var(--field-edge); }
 
 body.suggesting { grid-template-areas: "top top top" "bar bar bar" "side main edit" "foot foot foot"; grid-template-columns: 260px minmax(0, 1fr) 320px; }
 body.suggesting.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) 320px; }
@@ -25,7 +29,7 @@ body.suggesting.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) 320px; }
 .changes-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .changes-bulk { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 #changes ol { flex: none; margin: 0; padding: 2px; list-style: none; }
-#changes li { margin-bottom: 8px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); contain: content; }
+#changes li { margin-bottom: 8px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); content-visibility: auto; contain-intrinsic-size: auto 96px; }
 #changes li.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 #changes button.what { flex-direction: column; align-items: stretch; gap: 2px; width: 100%; margin-bottom: 6px; padding: 2px 4px; border: 0; background: none; text-align: start; }
 #changes .words, #changes small { display: block; overflow-wrap: anywhere; }
@@ -35,7 +39,8 @@ body.suggesting.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) 320px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .ask.editing form > label { display: block; margin: 10px 0 4px; font-weight: 600; }
-.ask.editing fieldset { margin: 12px 0 0; padding: 0; border: 0; }
+.ask.editing form > button.link { padding-block: 0; }
+.ask.editing fieldset { margin: 8px 0 0; padding: 0; border: 0; }
 .ask.editing legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
 .ask.editing select { width: 100%; }
 .ask.editing textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--field-edge); border-radius: var(--radius); background: var(--field); color: inherit; font: inherit; resize: vertical; }
@@ -74,5 +79,5 @@ body.suggesting.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) 320px; }
 }
 
 /* The dialog is long: its buttons stay in sight. */
-.ask.editing .choice { margin-bottom: 4px; padding: 6px 10px; }
+.ask.editing .choice { margin-bottom: 4px; padding: 3px 10px; }
 .ask.editing .buttons { position: sticky; bottom: -20px; margin: 8px 0 -20px; padding: 10px 0 20px; background: var(--bar); }

@@ -206,6 +206,40 @@ def test_instruction(p):
     check("the story is written, not carried out", re.search(r"remove the last two sentences", text, re.I), repr(text))
 
 
+# Big enough to be trusted with a text: the smaller ones miss too much.
+EDITORS = ["gemma-4-e4b", "qwen3.5-4b"]
+# Each with five mistakes in all, and how each is written when mended.
+MISTAKES = ["Yesterday we recieved the letter from the bank.", "She do not likes the cold weather in winter.",
+            "The childrens were playing in there garden."]
+MENDED = ["received", "does not like", "children were", "their garden"]
+
+
+def test_editing(p):
+    """AI Editing with a real model: a mistake is offered, taken, and given back."""
+    p.pg.evaluate("blocks => app.docs.create({ title: 'Mistakes', blocks })",
+                  [{"style": "p", "runs": [{"text": text}]} for text in MISTAKES])
+    began = time.time()
+    p.pg.click("#formatbar [data-action=edit_with_ai]")
+    p.pg.select_option("#editing-ruleset", "proofreading")
+    p.pg.check("dialog[open] input[value=careful]")
+    p.pg.locator("dialog[open]").get_by_role("button", name="Suggest changes").click()
+    p.wait("document.querySelector('.changes-status')?.textContent.startsWith('Finished')", 120)
+    took = time.time() - began
+    offered = p.pg.locator("#changes li button.what").all_inner_texts()
+    print(f"     offered in {took:.0f} s: {[' '.join(o.split()) for o in offered]}", flush=True)
+    check("at least one mistake is offered", offered, p.pg.inner_text("#changes"))
+    check("in under a minute", took < 60, took)
+    check("nothing changes before it is accepted", p.paragraphs() == MISTAKES, p.paragraphs())
+    p.pg.locator("#changes li button", has_text="Accept").first.click()
+    after = p.paragraphs()
+    check("accepting it mends the text", after != MISTAKES and any(word in " ".join(after) for word in MENDED), after)
+    p.pg.evaluate("app.run('undo')")
+    check("and Undo brings it back", p.paragraphs() == MISTAKES, p.paragraphs())
+    p.pg.evaluate("void app.editing.stop()")
+    p.pg.locator("dialog[open]").get_by_role("button", name="Stop and remove").click()
+    p.wait("document.querySelector('#changes').hidden")
+
+
 def test_word_round_trip(p, spoken):
     if not spoken:
         p.new_doc("Quotes")
@@ -311,6 +345,7 @@ def main():
             p.load()
             tests = [] if why else [test_quote, test_new_paragraph, test_comma, test_scratch_that]
             tests += [test_instruction] if judge else []
+            tests += [test_editing] if judge in EDITORS else []
             tests += [lambda p: test_word_round_trip(p, not why), test_final_line_break, test_delete_model]
             for test in tests:
                 try:
