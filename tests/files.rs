@@ -14,7 +14,6 @@ use std::{
     sync::Once,
 };
 
-#[cfg(target_os = "linux")]
 const SAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples");
 
 /// A server whose dialogs answer with the file `answer` in its home folder.
@@ -122,7 +121,6 @@ fn type_after(doc: &mut Value, after: &str, words: &str) {
     panic!("no {after}");
 }
 
-#[cfg(target_os = "linux")]
 fn part(docx: &[u8], name: &str) -> String {
     use std::io::Read as _;
     let mut zip = zip::ZipArchive::new(Cursor::new(docx)).unwrap();
@@ -252,7 +250,6 @@ fn a_word_file_with_footnotes_survives_many_saves() {
 }
 
 /// The sample was written by LibreOffice.
-#[cfg(target_os = "linux")]
 #[test]
 fn lists_and_links_stay_when_one_sentence_changes() {
     let server = start();
@@ -285,7 +282,6 @@ fn lists_and_links_stay_when_one_sentence_changes() {
     assert_eq!(changed, 1, "{after}");
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn what_another_program_wrote_is_taken_over() {
     let server = start();
@@ -411,7 +407,6 @@ fn uploaded_files_are_drafts_and_binary_ones_are_refused() {
 }
 
 /// One word of an Arabic contract changes: nothing else in the file may.
-#[cfg(target_os = "linux")]
 #[test]
 fn one_word_of_an_arabic_contract_changes_only_that_word() {
     let server = start();

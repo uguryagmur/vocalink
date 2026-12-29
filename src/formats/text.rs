@@ -25,7 +25,7 @@ const fn plain(
         open: |bytes, title| {
             Ok(Opened {
                 doc: document(bytes, title, Mode::Text)?,
-                notes: Vec::new(),
+                notes: guessed(bytes),
             })
         },
         save: |doc, original| {
@@ -50,6 +50,14 @@ pub const DATA: Format = plain(
     &["json", "yaml", "yml", "toml", "ini", "cfg", "xml"],
     false,
 );
+
+/// What to say when the encoding had to be guessed: Russian or Greek letters,
+/// say, come out as nonsense, and the user should hear why.
+pub(super) fn guessed(bytes: &[u8]) -> Vec<String> {
+    let guess = matches!(decode(bytes), Ok((_, Encoding::Windows { .. })));
+    let note = "This file is not UTF-8 text, so its letters were guessed. If some look wrong, do not save it: make it UTF-8 in the program it came from and open it again.";
+    guess.then(|| note.to_string()).into_iter().collect()
+}
 
 /// What Windows-1252 has at 0x80–0x9F. The five bytes it leaves free stand for
 /// themselves, so that every byte comes back.
@@ -246,7 +254,7 @@ fn lines_of(doc: &Doc) -> (Vec<String>, Vec<String>) {
         .collect();
     let mut notes = Vec::new();
     if doc.mode == Mode::Rich && markdown::has_formatting(doc) {
-        notes.push("plain text cannot keep headings, bold or other formatting".into());
+        notes.push("Plain text cannot keep headings, bold or other formatting.".into());
     }
     (lines, notes)
 }
@@ -312,6 +320,15 @@ mod tests {
 
     fn utf16(text: &str, big: bool) -> Vec<u8> {
         encode(text, Encoding::Utf16 { big }).unwrap()
+    }
+
+    #[test]
+    fn a_guessed_encoding_is_told() {
+        let opened = |bytes| (PLAIN.open)(bytes, "t").unwrap().notes;
+        assert!(opened(b"\xcf\xf0\xe8\xe2\xe5\xf2")[0].contains("guessed"));
+        assert!(opened("Привет".as_bytes()).is_empty());
+        let markdown = (markdown::FORMAT.open)(b"caf\xe9", "t").unwrap();
+        assert_eq!(markdown.notes.len(), 1);
     }
 
     #[test]

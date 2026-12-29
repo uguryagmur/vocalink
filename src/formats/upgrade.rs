@@ -1,9 +1,9 @@
 //! Documents stored by a version that did not know some formatting: their file
 //! still has it, and saving must not take the silence for a wish to remove it.
 
+use super::docx::{diff, LONGEST_COMPARISON};
 use crate::doc::{Block, Run};
-use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
-use std::time::{Duration, Instant};
+use similar::DiffTag;
 
 /// Characters as they are compared, with `None` for the end of a paragraph.
 fn stream(blocks: &[Block]) -> Vec<Option<char>> {
@@ -18,14 +18,18 @@ fn stream(blocks: &[Block]) -> Vec<Option<char>> {
 
 /// Gives `blocks` what `file` has of the newer fields: each character that is
 /// still there its strikethrough, script and link, and each paragraph its list,
-/// indent and line spacing. What a block has already stays.
-pub(super) fn carry(blocks: &mut [Block], file: &[Block]) {
+/// indent and line spacing. What a block has already stays. `false`, with
+/// nothing done, when there was no time to match them all.
+#[must_use]
+pub(super) fn carry(blocks: &mut [Block], file: &[Block]) -> bool {
     let old = stream(file);
     let new = stream(blocks);
-    let deadline = Instant::now() + Duration::from_secs(2);
     // Where each character and paragraph end of the file is now.
     let mut from: Vec<Option<usize>> = vec![None; new.len()];
-    for op in capture_diff_slices_deadline(Algorithm::Myers, &old, &new, Some(deadline)) {
+    let Some(ops) = diff(&old, &new, LONGEST_COMPARISON) else {
+        return false;
+    };
+    for op in ops {
         if op.tag() == DiffTag::Equal {
             for (i, j) in op.old_range().zip(op.new_range()) {
                 from[j] = Some(i);
@@ -90,4 +94,5 @@ pub(super) fn carry(blocks: &mut [Block], file: &[Block]) {
             block.line = block.line.or(source.line);
         }
     }
+    true
 }

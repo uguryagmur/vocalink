@@ -101,7 +101,7 @@ fn save(format: &str, name: &str, doc: &Doc, original: Option<&[u8]>) -> Result<
     }
     let (word, mut notes) = docx::write(&doc, base.as_deref())?;
     notes.push(format!(
-        "saved as {name}: some layout, footnotes or pictures may be lost"
+        "Saved as {name}. Some layout, footnotes or pictures may be lost."
     ));
     Ok(Saved {
         bytes: convert(&word, "docx", format)?,
@@ -124,7 +124,7 @@ fn scripts(word: &[u8]) -> Result<Vec<u8>> {
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..zip.len() {
         let file = zip.by_index_raw(i)?;
-        if file.name() != "word/document.xml" {
+        if file.name()? != "word/document.xml" {
             out.raw_copy_file(file)?;
             continue;
         }

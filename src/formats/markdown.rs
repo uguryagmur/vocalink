@@ -19,7 +19,7 @@ pub const FORMAT: Format = Format {
     open: |bytes, title| {
         Ok(Opened {
             doc: text::document(bytes, title, Mode::Markdown)?,
-            notes: Vec::new(),
+            notes: text::guessed(bytes),
         })
     },
     save: |doc, original| {
@@ -206,7 +206,7 @@ fn from_rich(doc: &Doc) -> (Vec<String>, Vec<String>) {
                 .iter()
                 .any(|r| r.u || r.size.is_some() || r.font.is_some())
     });
-    let note = "Markdown cannot keep underlining, fonts, sizes, alignment, indents, line spacing or page breaks";
+    let note = "Markdown cannot keep underlining, fonts, sizes, alignment, indents, line spacing or page breaks.";
     (out, lost.then(|| note.to_string()).into_iter().collect())
 }
 
