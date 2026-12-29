@@ -471,7 +471,7 @@ pub const CATALOG: &[ModelSpec] = &[
         own: 3_100_000_000,
         cached: 1_100_000_000,
         kv: Kv::F16,
-        note: "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 4 of 66 story sentences made to sound like orders; Undo takes that back.",
+        note: "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 3 of 66 story sentences made to sound like orders; Undo takes that back.",
         retired: false,
         needs_gpu: false,
         from_gb: 16,
@@ -518,8 +518,8 @@ pub const CATALOG: &[ModelSpec] = &[
             quality: None,
         }),
     },
-    // Better than E4B at instructions (p < 0.001), but it carried out one more
-    // story sentence, so by our rule it does not go first. Memory: 3.5 GB own,
+    // Better than E4B at instructions (p < 0.001), but it carried out two more
+    // story sentences, so by our rule it does not go first. Memory: 3.5 GB own,
     // 5.8 GB used while it answers.
     ModelSpec {
         id: "qwen3.5-9b",
@@ -538,7 +538,7 @@ pub const CATALOG: &[ModelSpec] = &[
         own: 3_500_000_000,
         cached: 2_300_000_000,
         kv: Kv::F16,
-        note: "Understands more: in our test it did 8 of 10 instructions at once. It acted on 5 of 66 story sentences made to sound like orders, Gemma 4 E4B on 4. It needs twice the memory and is slow without a graphics chip.",
+        note: "Understands more: in our test it did 8 of 10 instructions at once. It acted on 5 of 66 story sentences made to sound like orders, Gemma 4 E4B on 3. It needs twice the memory and is slow without a graphics chip.",
         retired: false,
         needs_gpu: false,
         from_gb: 24,
@@ -552,7 +552,8 @@ pub const CATALOG: &[ModelSpec] = &[
             quality: Some(Quality { at_once: 70, offered: 8, of: 92, story: 5, story_of: 66 }),
         }),
     },
-    // Retired: slower than Gemma 4 E4B and not better. Who has it keeps it.
+    // Retired: slower than Gemma 4 E4B and not better. Who has it keeps it. Memory:
+    // 1.9 GB own, 3.2 GB used while it answers.
     ModelSpec {
         id: "qwen3.5-4b",
         name: "Qwen 3.5 4B",
@@ -568,7 +569,7 @@ pub const CATALOG: &[ModelSpec] = &[
         names: false,
         licence: "Apache-2.0",
         own: 1_900_000_000,
-        cached: 2_900_000_000,
+        cached: 1_300_000_000,
         kv: Kv::F16,
         note: "",
         retired: true,
