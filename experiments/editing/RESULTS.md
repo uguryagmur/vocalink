@@ -15,72 +15,70 @@ passages and all mistakes are by the author of the editor, so they are his idea 
 
 ## How good it is
 
-With the real program (`run.py app`, `long.py`), 8,192 tokens of context. "Needless" counts every
-change that mends none of the known mistakes, "wrong" one at a mistake that does not give the right
-form. The code changed between the runs (below), so no row is a clean test of the last version.
+With the real program (`run.py app`, `long.py`), 8,192 tokens of context, on 29 December 2026 with the
+code of 6dce314 (the last version; only the marked rows are older). "Needless" counts every change
+that mends none of the known mistakes, "wrong" one at a mistake that does not give the right form.
+`quick` is the `careful` run with what the second look dropped.
 
 ### Proofreading, texts with mistakes
 
-| Model, strategy | Texts | Words | Found | Wrong | Needless |
-|---|---|---|---|---|---|
-| Qwen4 35B, `careful` | final.txt: 2 English, 2 Turkish, 2 German passages | 1,009 | 18 of 24 (English 6 of 6, Turkish 6 of 9, German 6 of 9) | 1 | 0 |
-| Qwen4 35B, `quick` | its English part | 403 | 6 of 6 | 0 | 0 |
-| Gemma 4 E4B, `careful` | final.txt: 2 English passages | 403 | 3 of 6 | 0 | 0 |
-| Gemma 4 E4B, `careful` | story.txt and 13 passages of tune.txt (the long run) | 4,705 | 38 of 85 | 4 | 6 = 1.3 per 1,000 |
-| Gemma 4 E4B, `quick` | the same | 4,705 | 41 of 85 | 6 | 13 = 2.8 per 1,000 |
-| Gemma 4 E4B, `thorough` | the first 4 passages of story.txt | 949 | 6 of 19 | 0 | 0 |
-| Gemma 4 E4B, `careful` | the same 4 passages | 949 | 7 of 19 | 1 | 1 |
+All 21 passages of `final.txt`, which nothing was tuned on (3,902 words, 83 mistakes).
 
-`quick` is the `careful` run with what the second look dropped. `thorough` was stopped in its last
-round, which had looked at one of its pieces again; with 19 mistakes, 6 and 7 are the same.
-Of the 83 mistakes of final.txt, Qwen4 was asked about 24 and E4B about 6 in this round.
+| Model, strategy | Found | English | German | Turkish | Wrong | Needless | s per 1,000 words |
+|---|---|---|---|---|---|---|---|
+| Qwen4 35B, `careful` | 52 of 83 = 63 % | 39 of 61 | 7 of 13 | 6 of 9 | 2 | 1 = 0.3 per 1,000 | 297 |
+| Qwen4 35B, `quick` | 62 of 83 = 75 % | | | | 4 | 5 = 1.3 | |
+| Gemma 4 E4B, `careful` | 37 of 83 = 45 % | 31 of 61 | 6 of 13 | **0 of 9** | 1 | 1 = 0.3 | 156 |
+| Gemma 4 E4B, `quick` | 41 of 83 = 49 % | | | | 2 | 6 = 1.5 | |
 
-### Clean texts, Proofreading: measured in the round before, with 4,096 tokens and the older checks
+E4B in Turkish was tried again on `tune.txt`: 2 of 7. It works there, but sees next to nothing.
+`thorough` (older code): the first 4 passages of story.txt with E4B, 6 of 19 mistakes; `careful` found 7.
 
-| Model, strategy | Words | Needless |
-|---|---|---|
-| Gemma 4 E4B, `careful` / `quick` | 3,900 | 0 / 2 = 0.5 per 1,000 |
-| Qwen4 35B, `careful` / `quick` | 1,150 | 0 / 6 = 5.2 per 1,000 |
+### Clean texts: every change is needless or worse
 
-### The other rulesets, `careful`, clean English passages of tune.txt, every change read
+| Ruleset, model | Words | Changes, `careful` | `quick` |
+|---|---|---|---|
+| Proofreading, Qwen4 35B (final.txt) | 3,898 | 1 = 0.3 per 1,000 (Turkish, wrong) | 13 = 3.3 |
+| Proofreading, E4B (older code) | 3,900 | 0 | 2 = 0.5 |
+| Non-fiction, E4B (tune.txt) | 4,002 | 0 | |
+| Letters and e-mail, E4B (tune.txt) | 4,002 | 0 | |
+| Article, E4B (tune.txt, older code) | 2,160 | 0 | |
+| Fiction, Qwen4 35B (tune.txt, older code) | 712 | 0 | |
 
-| Ruleset, model | Words | Changes | Better | Needless | Worse |
-|---|---|---|---|---|---|
-| Fiction, Qwen4 35B | 712 | 0 | - | - | - |
-| Article as it was, Qwen4 35B | 233 | 1 | 0 | 0 | 1 |
-| Article as it was, E4B | 1,142 | 2 | 0 | 0 | 2 |
-| Article with a stricter second look (margin 2.5), E4B | 2,769 | 1 | 0 | 1 | 0 |
-| **Article as it is now, E4B** | 2,160 | 0 | - | - | - |
-| Article as it is now, E4B, on correct but clumsy text (clumsy.txt) | 280 | 3 | 3 | 0 | 0 |
+### Correct but clumsy text (clumsy.txt, 388 words), every change read
 
-Not measured: Fiction with E4B, Article as it is now with Qwen4, and Non-fiction, Letters and Plain
-language with any model.
-The margin of the second look for style was chosen on 25 changes, 16 of them from clumsy.txt: the
-last row is where it was tuned, not a check of it.
+| Ruleset, model | Changes | Better | Worse |
+|---|---|---|---|
+| Plain language, E4B | 5 | 5 | 0 |
+| Article, E4B | 4 | 3 | 1 ("What will happen is nobody is in a position to say") |
+| Non-fiction, E4B | 3 | 3 | 0 |
+| Letters and e-mail, E4B | 2 | 2 | 0 |
+
+The margin of the second look for style was chosen on 25 changes, 16 of them from clumsy.txt, so this
+table is where it was tuned, not a check of it. Fiction with E4B was not measured.
 
 ### A long text
 
-E4B, `careful`, the 8,423 words of `long.py`: **not edited to the end.** 4,747 words took 590 s of
-the model (124 s per 1,000 words, 18 mistakes in 1,000), 600 s in all with seven starts of the program.
-Worked out from that, 8,400 words take about 17 minutes, 20,000 about 41; clean text takes 20 to 40 s
-per 1,000 words. Killed with `kill -9` in piece 11 of 27: all 36 changes were there again, and it went
-on. A recording was sent in the middle and answered at once, and the job went on; it held only
-silence, so no speech model was loaded.
+E4B, `careful`, the 8,423 words of `long.py`, with 156 mistakes: **edited to the end** in 26 minutes
+(185 s per 1,000 words; 13 starts of the program). 74 mistakes found, 6 mended wrongly, 12 needless
+changes = 1.4 per 1,000; `quick` would have 81, 8 and 29. Killed with `kill -9` in piece 11 of 27: all
+35 changes were there again, and it went on. A recording sent in the middle was answered at once; it
+held only silence, so no speech model was loaded.
 
-One hour of Qwen4 35B on this computer does about 9,000 words full of mistakes (330 s per 1,000 in
-English, 420 to 490 in Turkish and German, 24 mistakes in 1,000 words) and about 48,000 of clean text
-(75 s per 1,000, 712 words). E4B is about three times as fast.
+So 20,000 words full of mistakes take about an hour with E4B and 100 minutes with Qwen4; clean text goes
+faster (E4B 37 s, Qwen4 118 s per 1,000 words).
 
 ## What each strategy says about itself
 
 Word for word in `src/editing/rules.rs`:
 
-- `quick`: "Reads the text once and shows every mistake it thinks it sees; only changes of wording are looked at twice. In our test it found hardly more than Careful, with twice as many needless changes."
-- `careful`: "Looks at every change twice, the second time without knowing which version is yours, and drops what is no clear improvement. It misses mistakes: in our tests a quarter with Qwen4 35B, about half with Gemma 4 E4B."
+- `quick`: "Reads the text once and shows every mistake it thinks it sees; only changes of wording are looked at twice. In our tests it found up to a fifth more mistakes than Careful, with more than twice as many needless changes."
+- `careful`: "Looks at every change twice, the second time without knowing which version is yours, and drops what is no clear improvement. It misses mistakes: in our tests more than a third with Qwen4 35B, more than half with Gemma 4 E4B, and in Turkish nearly all with Gemma 4 E4B."
 - `thorough`: "First notes what happens in the text, then works like Careful, and goes over the pieces that changed once more. Takes longer; in our one small test it found no more than Careful."
 
-"A quarter" is 6 of 24, "about half" 50 of 91; "hardly more" 41 against 38 of 85, "twice as many" 13
-against 6; "one small test" 19 mistakes.
+"More than a third" is 31 of 83, "more than half" 46 of 83 and 82 of 156, "nearly all" 14 of 16; "a fifth"
+62 against 52 (Qwen4; E4B a tenth), "more than twice" 29 against 12, 13 against 1; "one small test" 19
+mistakes.
 
 ## What this round changed
 
@@ -113,7 +111,7 @@ The margin was set with E4B and is used for every model.
 
 ## What is left
 
-- E4B misses about half: "a inch", "it's doors", "forgoten" beside mistakes it found.
+- E4B misses more than half: "a inch", "it's doors", "forgoten" beside mistakes it found.
 - A slip is mended into the wrong tense when only the sentence before would tell: "It dont drop" to
   "doesn't" in a story told in the past.
 - A rare right word becomes a common wrong one: a drawer "planed" to "planned", "had it by the wheels"

@@ -64,8 +64,8 @@ impl Strategy {
     /// What it may honestly say about itself: experiments/editing/RESULTS.md.
     pub fn about(self) -> &'static str {
         match self {
-            Strategy::Quick => "Reads the text once and shows every mistake it thinks it sees; only changes of wording are looked at twice. In our test it found hardly more than Careful, with twice as many needless changes.",
-            Strategy::Careful => "Looks at every change twice, the second time without knowing which version is yours, and drops what is no clear improvement. It misses mistakes: in our tests a quarter with Qwen4 35B, about half with Gemma 4 E4B.",
+            Strategy::Quick => "Reads the text once and shows every mistake it thinks it sees; only changes of wording are looked at twice. In our tests it found up to a fifth more mistakes than Careful, with more than twice as many needless changes.",
+            Strategy::Careful => "Looks at every change twice, the second time without knowing which version is yours, and drops what is no clear improvement. It misses mistakes: in our tests more than a third with Qwen4 35B, more than half with Gemma 4 E4B, and in Turkish nearly all with Gemma 4 E4B.",
             Strategy::Thorough => "First notes what happens in the text, then works like Careful, and goes over the pieces that changed once more. Takes longer; in our one small test it found no more than Careful.",
         }
     }

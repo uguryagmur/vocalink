@@ -186,7 +186,8 @@ graphics chip; the start dialog estimates it.
   once, and shows some changes that are not needed; Thorough takes about twice as
   long, and in our one small test found no more than Careful.
 - **It misses mistakes**, and it can suggest wrong changes. Read your text
-  yourself too. What was measured: `experiments/editing/RESULTS.md`.
+  yourself too. In our tests Qwen4 35B missed more than a third and Gemma 4 E4B
+  more than half; in Turkish Gemma found almost none, so take Qwen4 there. What was measured: `experiments/editing/RESULTS.md`.
 
 ### Spoken punctuation
 
