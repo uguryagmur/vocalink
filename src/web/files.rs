@@ -4,6 +4,7 @@ use super::{App, Reply, Shared};
 use crate::{
     dialogs::Answer,
     doc::{Doc, Home},
+    fault::Fault,
     formats::{self, FORMATS},
     store::file_name,
 };
@@ -15,7 +16,12 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    io::{self, ErrorKind},
+    path::PathBuf,
+    sync::Arc,
+};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -35,11 +41,49 @@ pub(super) async fn blocking<T: Send + 'static>(
     app: Arc<App>,
     work: impl FnOnce(&App) -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
-    tokio::task::spawn_blocking(move || work(&app)).await?
+    match tokio::task::spawn_blocking(move || work(&app)).await {
+        Ok(done) => done.map_err(plain),
+        // A panic: ours, and its words are for us.
+        Err(e) => {
+            eprintln!("{e}");
+            Err(Fault::new(INTERNAL, BROKEN).into())
+        }
+    }
 }
 
-async fn list() -> Json<Value> {
-    let list: Vec<Value> = FORMATS
+/// Something is wrong with this program, not with what was asked.
+const INTERNAL: &str = "internal";
+const BROKEN: &str = "something went wrong in VocalInk; close it, open it again and try again";
+
+/// What the system says about a full disk or a locked folder, as a sentence
+/// that says what to do. Everything else stays as it is.
+fn plain(error: anyhow::Error) -> anyhow::Error {
+    let cause = error.chain().find_map(|e| e.downcast_ref::<io::Error>());
+    let sentence = match cause.map(io::Error::kind) {
+        Some(ErrorKind::StorageFull | ErrorKind::QuotaExceeded) => {
+            "the disk is full; free some space and try again"
+        }
+        Some(ErrorKind::PermissionDenied) => {
+            "VocalInk has no permission for this; check who may change the folder or file"
+        }
+        Some(ErrorKind::ReadOnlyFilesystem) => "this disk can only be read; save somewhere else",
+        _ => return error,
+    };
+    eprintln!("{error:#}");
+    // What was being done, when that was said.
+    match error.chain().next().filter(|e| e.is::<io::Error>()) {
+        Some(_) => anyhow::anyhow!(sentence),
+        None => anyhow::anyhow!("{error}: {sentence}"),
+    }
+}
+
+async fn list(State(app): Shared) -> Reply<Json<Value>> {
+    // Whether a converter is there is looked up on the disk.
+    Ok(Json(blocking(app, |_| Ok(json!(formats_list()))).await?))
+}
+
+fn formats_list() -> Vec<Value> {
+    FORMATS
         .iter()
         .map(|f| {
             let reason = (f.available)().err();
@@ -49,8 +93,7 @@ async fn list() -> Json<Value> {
                 "available": reason.is_none(), "reason": reason,
             })
         })
-        .collect();
-    Json(json!(list))
+        .collect()
 }
 
 fn without_dialog<T>(answer: Answer<T>) -> Result<T, Value> {
@@ -115,8 +158,9 @@ async fn upload(State(app): Shared, Query(q): Query<Upload>, body: Bytes) -> Rep
     Ok(Json(json!({ "docs": [doc], "notes": notes })))
 }
 
-async fn pending(State(app): Shared) -> Json<Value> {
-    Json(json!(app.store.take_pending()))
+async fn pending(State(app): Shared) -> Reply<Json<Value>> {
+    let pending = blocking(app, |app| Ok(json!(app.store.take_pending()))).await?;
+    Ok(Json(pending))
 }
 
 /// A second start of the program hands over the files it was given, so that
@@ -202,4 +246,30 @@ async fn save_as(
     })
     .await?;
     Ok(Json(answer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Context as _;
+
+    #[test]
+    fn system_errors_are_said_plainly() {
+        for (kind, words) in [
+            (ErrorKind::StorageFull, "the disk is full"),
+            (ErrorKind::PermissionDenied, "no permission"),
+            (ErrorKind::ReadOnlyFilesystem, "can only be read"),
+        ] {
+            let raw = || Err::<(), _>(io::Error::new(kind, "os error 28"));
+            let said = format!("{:#}", plain(raw().context("cannot write x").unwrap_err()));
+            assert!(
+                said.starts_with("cannot write x: ") && said.contains(words),
+                "{said}"
+            );
+            let said = format!("{:#}", plain(raw().unwrap_err().into()));
+            assert!(said.contains(words) && !said.contains("os error"), "{said}");
+        }
+        let fault = Fault::new("conflict", "changed");
+        assert!(plain(fault.into()).downcast_ref::<Fault>().is_some());
+    }
 }

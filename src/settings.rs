@@ -110,13 +110,22 @@ pub struct Settings {
 
 impl Settings {
     /// A missing file means the defaults. A damaged one does too: the switches
-    /// then are where they are safest, off.
+    /// then are where they are safest, off. It is set aside first, so that the
+    /// next change does not write over what the user had made.
     pub fn open(dir: &Path) -> Settings {
         let path = dir.join("settings.json");
-        let values = std::fs::read(&path)
-            .ok()
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default();
+        let values = match std::fs::read(&path).map(|data| serde_json::from_slice(&data)) {
+            Ok(Ok(values)) => values,
+            Ok(Err(e)) => {
+                let name = format!("settings.damaged-{}.json", crate::store::now_ms());
+                eprintln!("damaged settings, kept as {name}: {e}");
+                if let Err(e) = std::fs::rename(&path, path.with_file_name(name)) {
+                    eprintln!("cannot set the damaged settings aside: {e}");
+                }
+                Values::default()
+            }
+            Err(_) => Values::default(),
+        };
         Settings {
             path,
             values: Mutex::new(values),
@@ -268,6 +277,7 @@ impl Settings {
             file.write_all(&serde_json::to_vec(keys)?)?;
             file.sync_all()?;
             std::fs::rename(&tmp, &path)?;
+            crate::store::sync_folder(&path);
             Ok(())
         };
         write().context("cannot save the API key")
