@@ -105,7 +105,7 @@
     <p>In English and Turkish you can speak the punctuation: “comma”, “new paragraph”, “begin quote … end quote”, or “scratch that” to take back what you just said. In other languages the speech model sets punctuation itself. A word of your story is not removed unless it was clearly a command.</p>
     <p>Then listen. It reads a sentence, a paragraph or a whole chapter back to you, so your ear catches what your eye skipped. It uses the voices of macOS or Windows; on Linux the voice (espeak-ng) sounds robotic.</p>
     <p>Already have a recording? Drop a sound file, such as a WAV or MP3, on the window and it is written down into a new document. A small picture at the word count shows what you wrote today and in the last two weeks.</p>
-    <p>Every recording is stored before it is turned into text, so a sentence is not lost when something goes wrong. It is deleted a day after its words were written (you can choose longer), or after 30 days if it could not be written down.</p>
+    <p>Every recording is stored before it is turned into text, so a sentence is not lost when something goes wrong. It is deleted a day after its words were written (you can choose longer). One that could not be written down stays until you have used the app on more than 30 days, and you can try it again.</p>
   </div>
 </section>
 
@@ -127,7 +127,16 @@
     </ul>
     <p>Text and an instruction can come in one breath: “He closed the door. Delete the last sentence.” When it is not clear whether you meant an instruction, your words are written and a card offers “Do it instead”.</p>
     <p>A rewrite is shown first, old words struck through and new ones marked, and counts only when you say “use it” or click <b>Use it</b> (you can switch this preview off in Settings). You can also make commands of your own: “When I say <i>my sign-off</i>, write …”.</p>
-    <p>Whatever a spoken instruction did is one Undo away, with “Write it instead” next to it in case you meant the words. The AI changes your text only when you ask. A small model can misunderstand, which is why Undo is always there. These instructions need the second model, which understands them; a few simple ones work without it in English and Turkish.</p>
+    <p>Whatever a spoken instruction did is one Undo away, with “Write it instead” next to it in case you meant the words. The AI changes your text only when you ask. A small model can misunderstand, which is why Undo is always there. You can also ask for any other function of the app (“switch to the dark theme”), but never for the network settings. These instructions need the second model, which understands them; a few simple ones work without it in English and Turkish.</p>
+  </div>
+</section>
+
+<section class="chapter" id="editing" aria-labelledby="editing-title">
+  <h2 id="editing-title">AI Editing</h2>
+  <div class="body">
+    <p class="big">A model on your computer suggests corrections. You accept or reject each one.</p>
+    <p>It works like tracked changes: old words struck through, new ones beside them, with a reason. Choose what it may change, from proofreading to plain language, or write your own rules. Nothing changes until you accept.</p>
+    <p>It misses mistakes and can suggest wrong changes, so read your text yourself too. A long text takes a long time on a computer without a graphics chip.</p>
   </div>
 </section>
 
@@ -178,7 +187,7 @@
       <li>Plain text <span>.txt</span></li>
       <li>Web page <span>.html</span></li>
     </ul>
-    <p>VocalInk keeps an untouched copy of the original file. Changes are stored within a second, and delete means “move to the trash”. Some layout cannot be held by every format; the app tells you when saving leaves something out. On Linux, .doc, .odt, .rtf and .html need LibreOffice. On Windows these four cannot be opened yet: save them as .docx first.</p>
+    <p>VocalInk keeps an untouched copy of the original file. Changes are stored within a second, and delete means “move to the trash”, from where you can put a document back. Some layout cannot be held by every format; the app tells you when saving leaves something out. On Linux, .doc, .odt, .rtf and .html need LibreOffice. On Windows these four cannot be opened yet: save them as .docx first.</p>
     <p>The keys you know from Word work: lists, links, strikethrough, line spacing, change case and more, and a switch gives the few that differ Word’s meaning. Lists and links are kept in Word files and Markdown.</p>
   </div>
 </section>
@@ -219,6 +228,7 @@
   <h2 id="computer-title">Fits your computer</h2>
   <div class="body">
     <p class="big">Models are chosen by your memory and your language. The app only offers what will fit.</p>
+    <p>For each model it says how good it is, how much memory it needs and how fast it is on your computer.</p>
     <noscript><p>With 8 GB you get light models; with 16 GB or more, the best ones for your language.</p></noscript>
     <form class="picker" hidden>
       <p><label for="memory">Memory: <output id="memory-shown" for="memory">16 GB</output></label>
@@ -299,12 +309,13 @@ cd VocalInk-linux-x86_64
   <h2 id="questions-title">Questions</h2>
   <div class="body faq">
     <details><summary>Does it work without the internet?</summary><p>Yes. Once the app and its models are downloaded, you can turn Wi-Fi off.</p></details>
-    <details><summary>How big are the downloads?</summary><p>The app is small. The models are large, from about half a gigabyte to a few gigabytes for most computers. The best assistant, suggested from 48 GB of memory, is 27 GB. The picker above shows the suggested ones. You download a model once and can delete it again.</p></details>
+    <details><summary>How big are the downloads?</summary><p>The app is small. The models are large, from about half a gigabyte to a few gigabytes for most computers. The best assistant is 27 GB; it is suggested from 48 GB of memory (32 GB without a graphics chip). The picker above shows the suggested ones. You download a model once and can delete it again.</p></details>
     <details><summary>Will it get my words wrong?</summary><p>Sometimes, like any dictation. Read it, or listen to it, before you send it. Correct a name and VocalInk offers to remember it, which helps some models spell it next time.</p></details>
     <details><summary>Where is my writing?</summary><p>In a folder called VocalInk in your home folder (on Windows, your user folder), plus the files you chose to save. Back it up like anything you care about.</p></details>
+    <details><summary>How do I get a new version?</summary><p>VocalInk does not look for one by itself. Your version is shown in Settings; compare it with the <a href="https://github.com/uguryagmur/vocalink/releases">releases</a> and install the new one over the old. Your writing and your models stay.</p></details>
     <details><summary>How do I remove it?</summary>
       <p><b>The folder VocalInk in your home folder (on Windows, your user folder) is your writing.</b> Keep it, or copy what you need, before you delete it. Quit VocalInk first. Files you saved elsewhere stay.</p>
-      <p><b>Mac:</b> move VocalInk to the Trash. Then delete <code>~/Library/Application Support/VocalInk</code>, <code>~/Library/Logs/VocalInk.log</code> and, for your writing, <code>~/VocalInk</code>. In Finder, <b>Go → Go to Folder</b> takes you there.</p>
+      <p><b>Mac:</b> move VocalInk to the Trash. Then delete <code>~/Library/Application Support/VocalInk</code>, <code>~/Library/Logs/VocalInk.log</code> and, for your writing, <code>~/VocalInk</code>. In Finder, <b>Go → Go to Folder</b> takes you there. Files you saved elsewhere and the microphone permission stay; macOS may also keep small folders for the window.</p>
       <p><b>Windows:</b> uninstall VocalInk in Settings → Apps (for the zip file, delete its folder). Then delete <code>%LOCALAPPDATA%\VocalInk</code> and, for your writing, <code>VocalInk</code> in your user folder.</p>
       <p><b>Linux:</b> <code>sudo apt remove vocalink</code>, <code>sudo dnf remove vocalink</code> or <code>~/.local/share/vocalink/uninstall.sh</code>. Then delete <code>~/.local/share/vocalink</code> and, for your writing, <code>~/VocalInk</code>.</p>
     </details>

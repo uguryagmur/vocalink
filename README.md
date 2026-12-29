@@ -13,6 +13,8 @@ Windows 10 and 11, Linux x86_64)
   numbered list”, “Draw the characters”. One Undo takes it back. Text and an
   instruction can come in one breath; in doubt the words are written and **Do it
   instead** is offered. A rewrite is shown first, old words beside new (can be switched off).
+- **AI Editing**: a model on your computer suggests corrections, like tracked
+  changes. You accept or reject each one.
 - **Commands of your own**: “When I say *my sign-off*, write …”.
 - **The keys and tools you know from Word**: lists, links, styles, find and replace.
 - **Your files**: Word, old Word, OpenDocument, RTF, Markdown, plain text and
@@ -41,6 +43,10 @@ At the first start VocalInk asks for your language, looks at your computer and s
 model and an assistant. Nothing is downloaded before you say so. Settings → Language & models shows
 all that suit, and deletes them again.
 
+**A new version:** VocalInk does not look for one by itself. Your version is at the end of every page
+of Settings; compare it with the [releases page](https://github.com/uguryagmur/vocalink/releases) and
+install the new one over the old. Your writing and your models stay.
+
 ### Build it yourself
 
 1. Everywhere: Rust from <https://rustup.rs>, `cmake`, a C++ compiler and libclang.
@@ -65,18 +71,24 @@ What the app does:
 - **Cloud AI is optional**, with your own key: for dictation a service that speaks
   OpenAI's protocol, for instructions OpenAI's or Anthropic's. Dictation then sends
   your recordings and your list of names; instructions send what you say, the text
-  to change and around the cursor, and the title. The key is kept in a file only
-  you can read and never shown again.
+  to change and around the cursor, and the title; a diagram sends the whole
+  document, or the part you selected. The key is kept in a file only you can read
+  and never shown again. AI Editing never uses a cloud service.
 - **The AI models cannot reach the internet.** Each runs in its own process that
   switches networking off for itself before it loads anything; the operating
-  system then refuses any connection. Automated tests check this.
+  system then refuses any connection. It is also kept from your documents and
+  from writing files (on Linux this needs a kernel with Landlock). Automated
+  tests check this.
 - It has its own window, not a web browser, so no browser extension or browser
   spell-checking service can see the text. The page is not allowed to contact
-  anything but the app.
+  anything but the app. In a browser, spell checking is off until you switch it
+  on in Settings, because some browsers send what you write to their maker.
 - Documents are kept in a folder `VocalInk` in your home folder, which iCloud
   Drive does not sync.
 - Voice recordings are deleted a day after their words were written (Settings:
-  1, 7 or 30 days, or never); one that could not be written down, after 30 days.
+  1, 7 or 30 days, or never). One that could not be written down stays until
+  VocalInk has been used on more than 30 days; you find it under **Recordings not
+  written down**, to play, try again or delete.
 
 Where the app's word is not enough:
 
@@ -102,7 +114,9 @@ What no app can promise, so look after these yourself:
 Where VocalInk cannot open its own window (Linux without WebKitGTK, Windows
 without WebView2), or with `--browser`, the page opens in your web browser.
 VocalInk listens and opens its page at `127.0.0.1` only, not `localhost`, where
-another program on the computer could answer in its place. Other accounts on the computer cannot open it: the address holds a code that
+another program on the computer could answer in its place. So a new tab where you
+type the address does not work: start VocalInk again instead. Other accounts on
+the computer cannot open it: the address it is opened with holds a code that
 works once, and on Linux only for you. (On Mac and Windows, another account that
 is quicker than your browser could use the code; the app's own window has no
 such gap.) Your browser's extensions can read the page, so use a profile without
@@ -120,10 +134,13 @@ extensions for confidential work.
 | Draw a diagram | Say “draw the characters”, or choose **Insert a diagram**: character map, story flow, timeline, mind map. From a Word or text document you get a new Markdown document |
 | Hear it | The loudspeaker button; ⌘1 to ⌘5 for sentence, paragraph, chapter, from here, selection |
 | Write down a recording | Drop the sound file on the window (at most 2 hours and 1 GB). If you stop it, the document marks what is missing |
+| Let it correct your text | **Suggest changes** (see [AI Editing](#ai-editing)) |
+| Bring back a deleted document | ⌘K, **Recently deleted documents**: put back, or delete for good |
+| Make buttons and menus bigger | Settings → Look → Interface size, 100 to 200 % |
 | See today's words | Click the word count: today and the last two weeks |
 | Get names spelled right | Correct one and VocalInk offers to remember it (not every model uses names) |
 | Find any function | ⌘K (Ctrl+K), then type a few letters |
-| Go back | Earlier versions (one is kept every 10 minutes of writing) |
+| Go back | Earlier versions (one every 10 minutes of writing and before a large deletion; older ones are thinned out) |
 
 Closing a tab with unsaved changes asks, and so does quitting. Logging out or quitting from the
 Mac's Dock does not wait, so the last second of typing can be missing.
@@ -136,6 +153,12 @@ language the model knows: delete, replace, rewrite, translate, shorten, write
 something new, bold, headings, lists, change case, align, move, select, find,
 read aloud, draw a diagram, open, save, switch documents, count words.
 
+The assistant reaches every other function and setting too (“switch to the dark
+theme”, “show me earlier versions”, “save this as a Word file”), but never the
+network settings, services or keys. It asks before anything that leaves the app,
+such as printing, exporting or quitting. It can also pick the wrong function; the
+card says what it did.
+
 A sentence of your story that sounds like an instruction (“Remove the last three
 sentences, said the editor”) is written. In our last test the model for 16 GB
 (Gemma 4 E4B) acted on none of 65 passages of ordinary dictation, and on 4 of 66 written to
@@ -143,6 +166,24 @@ sound like orders to the app. It did 6 of 10 real instructions at once and offer
 2 more on a card. The light one for 8 GB does 1 of 10 at once and offers 6: one
 click more (`experiments/assistant/RESULTS.md`). A model can also get a diagram
 wrong, so read it.
+
+### AI Editing
+
+**Suggest changes** lets a model on your computer read your document, a selection
+or the text from the cursor on. Old words are struck through and new ones stand
+beside them, each with a reason. Nothing changes until you accept; accept or
+reject them one by one or all at once, and Undo takes a decision back. You can go
+on writing meanwhile. A long text takes a long time on a computer without a
+graphics chip; the start dialog estimates it.
+
+- **Rulesets** say what to change: Proofreading, Article, Fiction, Non-fiction,
+  Letters and e-mail, Plain language. Copy, rename, change or write your own in
+  Settings → AI Editing.
+- **Three ways to work:** Careful (recommended) looks at every change twice; Quick
+  once, and shows some changes that are not needed; Thorough takes about twice as
+  long, and we have not measured that it finds more.
+- **It misses mistakes**, and it can suggest wrong changes. Read your text
+  yourself too. What was measured: `experiments/editing/RESULTS.md`.
 
 ### Spoken punctuation
 
@@ -210,20 +251,22 @@ Microsoft Word itself. Open the first few saved files in Word and look.
 
 ## Which model
 
-VocalInk suggests the best pair for your language and memory. In short:
+VocalInk suggests the best pair for your language, memory and processor:
 
 | Memory | Speech | Assistant |
 |---|---|---|
 | 8 GB | a small one where the language has one (0.5 to 2.4 GB download) | Gemma 4 E2B |
-| 16 to 32 GB | the best for the language (0.5 to 2.4 GB) | Gemma 4 E4B (4 GB); larger ones as further choices |
-| 48 GB and more | the same | Qwen4 35B (27 GB), the best in our tests; also a choice from 32 GB |
+| 16 GB and more | the best for the language (0.5 to 2.4 GB) | Gemma 4 E4B (4 GB); larger ones as further choices |
+| 32 GB and more without a graphics chip, 48 GB and more on a Mac | the same | Qwen4 35B (27 GB), the best in our tests |
 
-On 8 GB Windows and Linux computers, Arabic, Hindi and Czech get dictation but
-no assistant: the two do not fit together.
+On 8 GB Windows and Linux computers, Arabic and Hindi get dictation but no
+assistant: the two do not fit together.
 
-If a better assistant than yours is recommended for your computer, VocalInk tells
-you once. Under a model that is not open source, Settings says so and on what
-terms it is free. Error rates per language are in the app. How the models were compared:
+Settings shows for every assistant how many of our test instructions it
+understood, how fast it is on your computer (expected, until you press **Measure**),
+what memory it needs and how much text it reads at once: usually about 5,000
+words, fewer where memory is short. The experienced can choose more; it needs
+memory and time. How the models were compared:
 `experiments/speech/RESULTS.md`, `experiments/assistant/RESULTS.md`.
 
 ## Where things are
@@ -235,7 +278,7 @@ terms it is free. Error rates per language are in the app. How the models were c
 | What went wrong | `~/Library/Logs/VocalInk.log` | `%LOCALAPPDATA%\VocalInk\VocalInk.log` | the terminal, if started from one |
 
 In the folder: `docs` (the documents), `versions`, `trash` (Delete only moves a
-document there), `originals` and `audio`. Back up the whole folder. If you use
+document there, until you delete it for good), `originals` and `audio`. Back up the whole folder. If you use
 cloud AI, it also holds your key, readable, in `secrets.json`.
 
 ## Remove it
@@ -243,7 +286,10 @@ cloud AI, it also holds your key, readable, in `secrets.json`.
 **`VocalInk` in your home (user) folder is your writing**: keep or copy it first. Quit, then:
 
 - **Mac:** move VocalInk to the Trash; delete `~/Library/Application Support/VocalInk`,
-  `~/Library/Logs/VocalInk.log` and `~/VocalInk`.
+  `~/Library/Logs/VocalInk.log` and, for your writing, `~/VocalInk`. What stays:
+  files you saved or exported elsewhere, the microphone permission in System
+  Settings, and perhaps small folders macOS keeps for the window under
+  `~/Library` (we have not checked which).
 - **Windows:** uninstall it in Settings → Apps (zip: delete its folder); delete
   `%LOCALAPPDATA%\VocalInk` and `VocalInk` in your user folder.
 - **Linux:** `sudo apt remove vocalink`, `sudo dnf remove vocalink` or

@@ -85,11 +85,18 @@ hit, and GitHub writes to you: update the part, or write it with the reason into
 VERSION`, ProseMirror by `tools/vendor-prosemirror.sh`, Rust by the version in
 `rust-toolchain.toml` (a commit of its own).
 
+## Notes between releases
+
+Write what users will notice under `## Next` in `CHANGELOG.md`, spelled exactly
+so. The monthly workflow turns that heading into the version; without it, it
+lists the commit messages.
+
 ## Each month
 
 On the 1st, the workflow "Monthly release pull request" opens a pull request
 from `monthly-release` (main plus a new version number) into `release`, when
-main has something new and its tests are green.
+main has something new and its tests are green (a Mac that got no machine does not
+count).
 
 1. In the pull request, open `CHANGELOG.md` and put the new section into plain
    words: it becomes the release notes. Commit on `monthly-release`.
@@ -107,7 +114,7 @@ next month's pull request brings them along. A repair made directly on
 
 ## At any other time
 
-Write a section `## X.Y.Z` into `CHANGELOG.md`, raise `version` in `Cargo.toml`
+Rename `## Next` in `CHANGELOG.md` to `## X.Y.Z` (or write that section), raise `version` in `Cargo.toml`
 (run `cargo build` so that `Cargo.lock` follows), commit to `main`, and merge
 `main` into `release`. Or run the monthly workflow by hand (Actions → Run
 workflow; "dry run" only shows what it would propose).

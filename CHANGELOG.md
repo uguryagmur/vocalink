@@ -2,6 +2,45 @@
 
 Each release takes its notes from its section here.
 
+## Next
+
+**New**
+
+- AI Editing: a model on your computer suggests changes, like tracked changes.
+  You accept or reject each one. It misses mistakes; read your text yourself too.
+  Six rulesets, and your own.
+- The assistant reaches every function and setting of the app, but never the
+  network settings.
+- Settings shows for every model how good it is, how fast it is on your computer
+  and what it needs. You can measure the speed and choose how much it reads.
+- “Recently deleted”, to put documents back or delete them for good, and
+  “Recordings not written down”, to play them or try again.
+- Interface size from 100 to 200 %. The version is shown in Settings.
+- A rewrite or diagram can be cancelled.
+
+**Changed**
+
+- In a web browser, a new tab with a typed address no longer works: start
+  VocalInk again. Spell checking is off there until you switch it on.
+- Older versions of a document are thinned out: all of the last day stay, then
+  one an hour, one a day, one a week.
+- The assistant's model is let go after 15 minutes without use and loaded again
+  when needed.
+- A recording that was not written down is kept until VocalInk has been used on
+  more than 30 days.
+- Some computers are offered bigger models, for example Qwen4 35B with 32 GB and
+  no graphics chip.
+
+**Fixed**
+
+- Saving a Word file after large changes could drop tables; words typed inside
+  another person's tracked change could get that person's name.
+- Words typed while a document was closing could be lost.
+- A recording could be called kept when it was not stored.
+- Find no longer stalls in a long book.
+- The AI models and LibreOffice are shut in more tightly. The page no longer
+  signs in with a cookie, which other programs on the computer could see.
+
 ## 0.2.0
 
 The first public release. VocalInk is a free writing app: talk to write, and hear

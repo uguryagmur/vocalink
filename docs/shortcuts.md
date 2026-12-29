@@ -125,3 +125,12 @@ A browser may keep a few of these for itself; they all work in the VocalInk wind
 | Change theme | `Ctrl+Shift+D` | `⌘⇧D` |
 | Focus mode | `Ctrl+Shift+F` | `⌘⇧F` |
 | Go to the newest message | `F6` | `F6` |
+
+## AI Editing
+
+| What it does | Windows and Linux | Mac |
+|---|---|---|
+| Next suggestion | `F8` | `⌘⌥]` |
+| Previous suggestion | `Shift+F8` | `⌘⌥[` |
+| Accept suggestion | `Ctrl+Alt+A` | `⌘⌥A` |
+| Reject suggestion | `Ctrl+Alt+R` | `⌘⌥R` |
