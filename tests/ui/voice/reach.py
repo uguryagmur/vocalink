@@ -12,12 +12,16 @@ from playwright.sync_api import sync_playwright
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 import run  # noqa: E402
+import editing  # noqa: E402
 import joined  # noqa: E402,F401  (the page with the real voice)
 from joined import call, press  # noqa: E402
 from run import BINARY, WRITE, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
 
 # The 28 tools of the first step as they were measured (experiments/assistant).
 MEASURED = "fbb9814c770ce70abbc4ad4bbb4f17fa675227bd204ad8c5cbe4bb077766ebcc"
+
+# A page script that ends in an arrow function is called by Playwright: those that
+# only put one somewhere end in 0.
 
 # What is wrong with entries of the action table: nothing, for the real one.
 FAULTS = """async (made) => {
@@ -44,14 +48,21 @@ FAULTS = """async (made) => {
 FIELDS = """async () => {
   const { options } = await import("/js/core/options.js");
   const faults = [], seen = [];
-  const fields = document.querySelectorAll("dialog.settings .body :is(input, select, textarea):not(.shortcut-search)");
+  const fields = document.querySelectorAll("dialog.settings .body :is(input, select, textarea, button[id]):not(.shortcut-search)");
+  // "context-*" is one for each model.
+  const has = (o, id) => o.fields.some((f) => (f.endsWith("*") ? id.startsWith(f.slice(0, -1)) : f === id));
   for (const el of fields) {
     seen.push(el.id);
-    const mine = options.filter((o) => o.fields.includes(el.id));
+    const mine = options.filter((o) => has(o, el.id));
     if (mine.length !== 1) { faults.push(`${el.id || el.outerHTML}: in ${mine.length} settings`); continue; }
     const [option] = mine;
     if (el.localName !== "select" || option.ai || option.lookup) continue;
-    const labels = (await option.values(app)).map(([, label]) => label);
+    const values = await option.values(app), labels = values.map(([, label]) => label);
+    // Each with what it costs beside it.
+    if (option.id === "context") {
+      if ([...el.options].map((o) => o.value).join() !== values.map(([v]) => v).join()) faults.push(`${el.id}: other sizes`);
+      continue;
+    }
     // A service on the internet is never offered to the assistant.
     const shown = [...el.options].filter((o) => !o.disabled && o.value !== "cloud" && o.value !== "").map((o) => o.textContent.replace(/ pt$/, ""));
     for (const label of shown) if (!labels.includes(label)) faults.push(`${el.id}: ${label} is not in the table`);
@@ -105,24 +116,36 @@ def test_table(open_page):
 
 
 def test_settings(open_page):
-    p = start(open_page)
+    p = open_page()
+    p.fake.assistant = [run.assistant_model("qwen3.5-9b", "Small helper", 56, context=4096)]
+    p.fake.recommended = "qwen3.5-9b"
+    p.reload()
+    p.ready()
+    p.new_doc("One is here.", title="Story")
     p.js("app.show('settings')")
     p.wait_for_selector("dialog.settings nav button")
     sections, seen = p.js("[...document.querySelectorAll('dialog.settings nav button[data-section]')].map(b => b.dataset.section)"), []
-    check("there are sections", len(sections) >= 6, sections)
+    equal("all sections are walked through", sections, ["models", "voice", "editing", "network", "look", "document", "shortcuts"])
     for section in sections:
         p.click(f"dialog.settings nav button[data-section={section}]")
+        if section == "editing":
+            p.wait("document.querySelectorAll('dialog.settings .rulesets li').length >= 6")
+        check(f"settings, {section}: something is there", p.js("document.querySelector('dialog.settings .body').children.length > 1"))
         found = p.js(FIELDS)
         seen += found["seen"]
         equal(f"settings, {section}: every field is in the table", found["faults"], [])
-    check("the walk saw them", {"theme", "rate", "network-switch", "assistant-key", "docfont", "wordkeys"} <= set(seen), seen)
+    check("the walk saw them", {"theme", "rate", "network-switch", "assistant-key", "docfont", "wordkeys", "context-qwen3.5-9b", "measure-qwen3.5-9b"} <= set(seen), seen)
     p.js("document.querySelector('dialog.settings .body').append(Object.assign(document.createElement('input'), { id: 'made-up' }))")
     equal("a new field is found", p.js(FIELDS)["faults"], ["made-up: in 0 settings"])
     p.click("dialog.settings .close")
+    # The size is the computer's to say, which is not here: the setting is stored for the model in use.
+    p.js("""import('/js/core/options.js').then(async ({ optionOf, valueFor }) => {
+        const o = optionOf("context"); await o.set(app, await valueFor(app, o, "more")); })""")
+    equal("how much the model in use reads at once", p.js("app.settings.context"), {"qwen3.5-9b": 8192})
     equal("what is set can be read again, for every value of every setting", p.js("""async () => {
         const { options, valueFor } = await import("/js/core/options.js");
         const wrong = [];
-        for (const o of options.filter((o) => !o.ai && !o.lookup && (!o.when || o.when(app)))) {
+        for (const o of options.filter((o) => !o.ai && !o.lookup && o.id !== "context" && (!o.when || o.when(app)))) {
           if (!o.title || !["view", "text", "document"].includes(o.effect)) wrong.push(o.id + ": title or effect");
           const was = o.get(app);
           for (const v of o.kind === "text" ? ["Ada, Bo"] : o.kind === "number" ? ["500", "0"] : (await o.values(app)).map(([v]) => v)) {
@@ -149,11 +172,11 @@ def test_second_step(open_page):
     press(p, "Undo")
     equal("Undo on the card", p.js(theme), "light")
 
-    say(p, "Show me earlier versions.", other("show earlier versions of this text"), [call("versions")])
+    say(p, "What did this look like yesterday?", other("show how this text was before"), [call("versions")])
     finished(p)
     asked = p.fake.ai.asked[-1]
     equal("the second question", [asked["other"], asked["what"], "delete" in [t["name"] for t in asked["tools"]]],
-          [True, "show earlier versions of this text", False])
+          [True, "show how this text was before", False])
     check("with what is open and chosen", '"Story"' in asked["state"] and "theme=light" in asked["state"] and "Two is here" not in asked["state"], asked["state"])
     p.wait_for_selector("dialog.versions")
     p.click("dialog.versions button:text('Close')")
@@ -164,12 +187,12 @@ def test_second_step(open_page):
     press(p, "Undo")
     equal("and as before", p.js("document.querySelector('#mount').style.zoom"), "1")
 
-    p.js("app.docs.saveAs = async (id, format) => ((window.saved = format), true)")
+    p.js("app.docs.saveAs = async (id, format) => ((window.savedAs = format), true); 0")
     say(p, "Save this as a Word file.", other("save as a Word file"), [call("save_as", format="docx")])
     p.wait_for_selector("dialog.question")
-    equal("nothing leaves before the answer", p.js("window.saved"), None)
+    equal("nothing leaves before the answer", p.js("window.savedAs"), None)
     p.click("dialog.question button.primary")
-    check("saved as Word", "Saved" in finished(p) and p.js("saved") == "docx", p.js("told"))
+    check("saved as Word", "Saved" in finished(p) and p.js("savedAs") == "docx", p.js("told"))
 
     for _ in range(2):
         say(p, "Turn on focus mode.", other("turn on focus mode"))
@@ -179,7 +202,7 @@ def test_second_step(open_page):
     finished(p)
     equal("with the key held a title needs no model", [p.js("document.body.classList.contains('focus')"), p.fake.ai.asked], [False, []])
 
-    p.js("window.quits = 0; app.docs.quit = async () => void quits++")
+    p.js("window.quits = 0; app.docs.quit = async () => void quits++; 0")
     say(p, "Quit the app.", other("quit"))
     p.wait_for_selector("dialog.question")
     equal("quitting asks first", [p.inner_text("dialog.question h2"), p.js("quits")], ["Quit VocalInk?", 0])
@@ -252,6 +275,100 @@ def test_taken_back(open_page):
     p.context.close()
 
 
+def heard(p, calls, answer=None):
+    """A wish that the second step takes for these calls."""
+    say(p, "Change it, would you.", other("a wish"), calls)
+    if answer:
+        p.click(f"dialog.question button:text('{answer}')")
+    return finished(p)
+
+
+def undone(p):
+    press(p, "Undo")
+    p.wait("[...document.querySelectorAll('.toast span')].at(-1).textContent.includes('Undone')")
+
+
+def test_suggestions(open_page):
+    p = open_page()
+    server = editing.Server()
+    p.context.route("**/api/docs/*/editing**", server.handle)
+    text = "The dor was red. Nobody answerd it."
+    p.new_doc(text, title="Story")
+    server.next = [editing.change(text, "dor", "door"), editing.change(text, "answerd", "answered")]
+    words = lambda: p.texts()[0]
+
+    told = heard(p, [call("edit_with_ai", ruleset="Fiction", target={"unit": "paragraph", "which": "current"})])
+    check("asking for suggestions is not taken for a change that failed", "Not done" not in told, told)
+    p.wait_for_selector("dialog.editing[open]")
+    equal("with the rules and the piece that were named", p.js("""[document.querySelector('#editing-ruleset').selectedOptions[0].textContent,
+        document.querySelector('dialog.editing input[name=scope]:checked').value]"""), ["Fiction", "selection"])
+    equal("nothing starts by itself", server.started, [])
+    p.click("dialog.editing button.primary")
+    p.wait("app.editing.open === 2")
+
+    heard(p, [call("next_change")])
+    check("the second step is told of them", "suggested changes to decide on: 2" in p.fake.ai.asked[-1]["state"], p.fake.ai.asked[-1]["state"])
+    check("rejecting says so", "Rejected the suggestion" in heard(p, [call("reject_change")]), p.js("told"))
+    equal("one is left", [p.js("app.editing.open"), words()], [1, text])
+    undone(p)
+    equal("Undo brings it back", [p.js("app.editing.open"), words()], [2, text])
+    say(p, "Accept all suggestions.", other("accept all suggestions"))
+    check("accepting all needs no second question", "Accepted 2 suggestions" in finished(p) and len(p.fake.ai.asked) == 1, p.js("told"))
+    equal("and changes the text", words(), "The door was red. Nobody answered it.")
+    undone(p)
+    equal("one Undo for all", [p.js("app.editing.open"), words()], [2, text])
+    check("rejecting all", "Rejected 2 suggestions" in heard(p, [call("reject_all_changes")]), p.js("told"))
+    undone(p)
+    equal("too", p.js("app.editing.open"), 2)
+    check("a No keeps them", "stay" in heard(p, [call("stop_editing")], "Keep them") and p.js("app.editing.open") == 2, p.js("told"))
+    check("stopping asks, then removes them", "Stopped" in heard(p, [call("stop_editing")], "Stop and remove") and not p.js("app.editing.active"), p.js("told"))
+    check("then there is nothing to accept", "not possible right now" in heard(p, [call("accept_change")]), p.js("told"))
+    p.context.close()
+
+
+def test_rulesets(open_page):
+    p = start(open_page)
+    look = lambda: p.js("app.api('/api/editing').then(a => a.rulesets.map(({ name, text, level, changed }) => [name, text, level, changed]))")
+    before = look()
+    fiction = next(r for r in before if r[0] == "Fiction")
+    for call_, seen in ((call("make_rules", name="Letters to Ada", rules="Keep it warm.", level="mistakes"), ["Letters to Ada", "Keep it warm.", "mistakes", False]),
+                        (call("copy_rules", name="fiction"), ["Fiction (copy)", *fiction[1:]]),
+                        (call("copy_rules", name="Fiction", new_name="My novel"), ["My novel", *fiction[1:]]),
+                        (call("change_rules", name="Fiction", new_name="Novels"), ["Novels", *fiction[1:3], True]),
+                        (call("change_rules", name="Fiction", rules="Leave dialogue alone."), ["Fiction", "Leave dialogue alone.", fiction[2], True])):
+        told = heard(p, [call_])
+        check(f"{call_['tool']}: done", seen in look(), [told, look()])
+        undone(p)
+        equal(f"{call_['tool']}: Undo", look(), before)
+    heard(p, [call("make_rules", name="Letters to Ada", rules="Keep it warm.")])
+    mine = look()
+    check("a name is there once", "already" in heard(p, [call("make_rules", name="letters to ada", rules="x")]), p.js("told"))
+    heard(p, [call("delete_rules", name="Letters to Ada")])
+    equal("deleted", look(), before)
+    undone(p)
+    equal("and back", look(), mine)
+    heard(p, [call("change_rules", name="Fiction", level="free")])
+    changed = look()
+    heard(p, [call("delete_rules", name="Fiction")])
+    equal("a shipped one is put back", look(), mine)
+    undone(p)
+    equal("and as it was changed", look(), changed)
+    heard(p, [call("delete_rules", name="Fiction")])
+    check("one that came with the app stays", "came with VocalInk" in heard(p, [call("delete_rules", name="Fiction")]), p.js("told"))
+    check("one nobody has", "Say which rules" in heard(p, [call("copy_rules", name="Poems")]), p.js("told"))
+    heard(p, [call("delete_rules", name="Letters to Ada")])
+    p.context.close()
+
+
+def test_measuring(open_page):
+    p = start(open_page)
+    p.context.route("**/api/models/*/measure*", lambda r: r.fulfill(json={"read": 80.4, "write": 9.52}))
+    heard(p, [call("measure_model")])
+    p.wait("document.querySelector('#toasts').textContent.includes('reads 80 and writes 9.5 words a second')")
+    check("the assistant in use was measured", True)
+    p.context.close()
+
+
 def test_no_way_to_the_network(open_page):
     p = start(open_page)
     kept = lambda: p.context.request.get(p.base + "/api/settings").json()
@@ -260,7 +377,7 @@ def test_no_way_to_the_network(open_page):
     p.pg.on("request", lambda r: r.method == "PATCH" and r.url.endswith("/api/settings") and sent.append(r.post_data_json))
     # What would leave the page is only noted.
     p.js("""app.docs.quit = async () => {}; app.docs.saveAs = async () => true; app.docs.export = async () => true; window.print = () => {};
-        app.docs.remove = async () => {}; app.docs.openFile = async () => true; app.ask = async () => true; window.opened = []; window.open = (u) => opened.push(u)""")
+        app.docs.remove = async () => {}; app.docs.openFile = async () => true; app.ask = async () => true; window.opened = []; window.open = (u) => opened.push(u); 0""")
     refused = p.js("""async () => {
         const { perform, understood } = await import("/js/actions.js");
         const voice = { words: "x", ticket: 0 }, through = [];
@@ -324,6 +441,10 @@ def test_titles(open_page):
         equal(f"by its title: {said}", find(said), wanted)
     for said in ("document", "delete text", "paragraph", "make it nice", "turn off print", "", "please", "the"):
         equal(f"not clear enough: {said!r}", find(said), None)
+    for said in ("Delete text.", "Delete text, please.", "Rewrite text."):
+        say(p, said, held=True, first=other(said), second=[call("delete")])
+        finished(p)
+        equal(f"without saying what, nothing is deleted: {said}", p.texts(), ["One is here. Two is here."])
     p.context.close()
 
 

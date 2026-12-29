@@ -31,6 +31,48 @@ recommended model. Sentences that sound exactly like an order still get through 
 and then; a card says so at once, with "Undo" and "Write it instead". The same
 sentence said after "VocalInk," or with the instruction key held is always done.
 
+## The second step: everything else the app can do
+
+The 28 tools are told with every passage. What else there is (79 functions, settings
+and refusals, `others.json`) is told only after the first step chose the 29th tool,
+`other_command`. Does that tool make a model carry out more of a story?
+`final2.tsv` again, before and after, each with the margins it has now:
+
+| Model | `other_command` in the first question | Wholly right | Ordinary story carried out, offered | Story like an order carried out, offered | Instructions done right | offered right | done wrong | not noticed |
+|---|---|---|---|---|---|---|---|---|
+| Gemma 4 E4B, before | - | 151/223 = 68 % | 0, 5 of 65 | 4, 27 of 66 | 56/92 | 17 | 7 | 4 |
+| Gemma 4 E4B, after | yes | 151/223 = 68 % | 0, 5 of 65 | 3, 28 of 66 | 56/92 | 15 | 7 | 5 |
+| Qwen4 35B, before | - | 188/223 = 84 % | 0, 0 of 65 | 2, 12 of 66 | 71/92 | 14 | 4 | 0 |
+| Qwen4 35B, after | no | 187/223 = 84 % | 0, 0 of 65 | 2, 12 of 66 | 70/92 | 18 | 4 | 0 |
+
+Not one story passage more, so E4B is told of the tool in the first question. For
+Qwen4 it stays out (it hears of the tool only after the sentence was scored). So it
+does for E2B and the Qwen 3.5 models, which nobody measured with it. The flag is in
+`llm/src/decide.rs`. Differences of one or two cases are noise: 20 cases asked again
+of E4B moved by 0.2 on average, one by 1.1.
+
+The second step by itself, on `others_new.tsv` (never tuned on; the cases for AI
+Editing were added later, also before any result). Counted are the wishes the first
+step passed on:
+
+| Model | Cases | Passed on | The right function and arguments | Reading the list, once | Then |
+|---|---|---|---|---|---|
+| Gemma 4 E4B | all: 41 instructions, 18 stories | 34 | 33 | 25 s | 2.5 s |
+| Qwen4 35B | 17 of the instructions | 15 | 15 | 37 s | 2.9 s |
+
+As a whole E4B did 18 of the 41 by itself, offered 15 rightly, did 1 and offered 6
+wrongly, and missed 1; of the 18 stories it carried out none and offered 4. The one
+wrong choice of the second step was "Replace my API key with a new one": it took it
+for replacing text. That opens the search, and no key can be reached.
+
+What the first step gets wrong is the weak point: "Suggest some changes to the
+selection" became `rewrite` with both models (shown first, nothing is replaced
+unasked), and "reject that suggestion" became `delete` with E4B, as an offer.
+
+Not known: how Qwen 3.5 and E2B do in the second step; Qwen4 on stories of
+`others_new.tsv` and on the other half of its instructions; services on the internet;
+real users' words. Turkish and German have 21 of the 59 cases, other languages none.
+
 ## How it works
 
 1. The model reads all sentences of a passage once, with the tools. For each it is

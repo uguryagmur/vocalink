@@ -1,7 +1,7 @@
 // Panels, looks, settings and the program itself.
 
 import { nextCard } from "../core/dialogs.js";
-import { optionOf, valueFor } from "../core/options.js";
+import { inUse, optionOf, valueFor } from "../core/options.js";
 import { object, oneOf, quoted, reopen, subject, text } from "./base.js";
 
 const { list, action } = subject();
@@ -80,6 +80,22 @@ action({
     const others = (app.settings.phrases || []).filter((p) => p.say.toLocaleLowerCase() !== say.toLocaleLowerCase());
     await app.changeSettings({ phrases: [...others, { say, write }] });
     return `When you say ${quoted(say)}, ${quoted(write)} is written`;
+  },
+});
+
+action({
+  id: "measure_model", title: "Measure the assistant's speed", effect: "view",
+  ai: { does: "Measure how fast the assistant model is on this computer." },
+  run: (app) => {
+    const model = inUse(app);
+    if (!model) throw new Error("No assistant model on this computer is in use.");
+    // Not waited for: it takes a quarter of a minute, and what is said meanwhile goes first.
+    app.api(`/api/models/${encodeURIComponent(model.id)}/measure?lang=${app.lang}`, { method: "POST" }).then(async ({ read, write }) => {
+      const words = (n) => (n == null ? "?" : n < 10 ? n.toFixed(1) : Math.round(n));
+      app.message(`${model.name} reads ${words(read)} and writes ${words(write)} words a second here.`, { kind: "done" });
+      await app.refreshEngines();
+    }).catch((e) => e.code === "cancelled" || app.report(e));
+    return "Measuring, about 15 seconds";
   },
 });
 

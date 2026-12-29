@@ -1356,7 +1356,6 @@ def test_settings_models(open_page):
     check("the rest is folded away", "Licence: MIT" not in text and "Quick" not in text, text)
     p.click('.model[data-id="speech-light"] summary')
     check("and unfolds", "Licence: MIT" in p.dialog() and "Quick" in p.dialog(), p.dialog())
-    check("no section for editing without it", "AI Editing" not in p.dialog())
     p.shot("settings")
     row = lambda id: f'.model[data-id="{id}"]'
     p.click(row("speech-light") + " >> button:text-is('Download')")
@@ -1494,6 +1493,12 @@ def test_model_page(open_page):
     p.js("app.show('settings/editing')")
     p.wait("document.querySelector('dialog.settings').textContent.includes('Rulesets here')")
     check("the editing section shows what that package gives", "AI Editing" in p.dialog(), p.dialog())
+    p.click(".settings .close")
+    p.wait("!document.querySelector('dialog.settings')")
+    p.js("app.editing = undefined")
+    p.js("app.show('settings')")
+    p.wait("Boolean(document.querySelector('dialog.settings nav button'))")
+    check("no section for editing without it", "AI Editing" not in p.dialog(), p.dialog())
     p.close()
 
 

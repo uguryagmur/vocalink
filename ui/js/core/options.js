@@ -1,7 +1,8 @@
 // Every setting, in one list: what the settings page shows and what the
 // assistant may change with `set_option`. An entry has
 //   id, title           `title` is also what a spoken instruction may call it
-//   section, fields     where the settings page has it, and the ids of its fields
+//   section, fields     where the settings page has it, and the ids of its fields;
+//                       "context-*": one for each model
 //   values(app)         [[value, words]], or [LEAST, MOST] with `kind` "number",
 //                       or nothing for `kind` "text"
 //   get(app), set(app, value)   always one of the values, as text
@@ -14,15 +15,22 @@
 //   ai: { as }          an action that does the same
 // A new setting needs an entry here: tests/ui/voice/reach.py looks for its field.
 
+import { assistantInUse } from "./engines.js";
+
 export const THEMES = [["auto", "Match the computer"], ["light", "Light"], ["dark", "Dark"], ["sepia", "Sepia"]];
 export const FONTS = ["Times New Roman", "Georgia", "Garamond", "Palatino", "Calibri", "Arial", "Helvetica", "Verdana", "Courier New"];
 export const SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36];
 export const PAPERS = [["a4", "A4"], ["letter", "US Letter"], ["a5", "A5"], ["b5", "B5"], ["6x9", "6 × 9 in"]];
 export const RECORDINGS = [["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["0", "Always"]];
+const percent = (z) => [z, Math.round(z * 100) + " %"];
+export const LARGER = ["1", "1.25", "1.5", "1.75", "2"].map(percent);
+export const ZOOMS = ["0.85", "1", "1.15", "1.3", "1.5"].map(percent);
 const SWITCH = [["on", "On"], ["off", "Off"]];
-const percent = (...sizes) => sizes.map((z) => [z, Math.round(z * 100) + " %"]);
 const plain = (list) => list.map((v) => [String(v), String(v)]);
-const plus = (list, own) => plain([...new Set([...list, own])]);
+// With the one in use, which a file can bring along.
+const plus = (list, own) => [...new Set([...list, own])];
+export const fontsWith = (own) => plus(FONTS, own || FONTS[0]);
+export const sizesWith = (own) => plus(SIZES, own || 12).sort((a, b) => a - b);
 
 // The network, its services, keys and addresses belong to the user alone.
 const NETWORK = "I cannot change network settings or keys. You find them under Settings, “Network & cloud”.";
@@ -56,6 +64,8 @@ const ofDocument = (id, title, field, key, values, more = {}) => ({
 const isRich = (app) => app.docs.current?.mode === "rich";
 const settingOf = (app, key) => app.docs.current?.settings[key];
 
+// The assistant model on this computer that answers, if one does.
+export const inUse = (app) => (app.engines?.assistant || []).find((m) => m.downloaded && m.id === assistantInUse(app));
 const named = (list) => (list || []).filter((m) => m.downloaded).map((m) => [m.id, m.name || m.id]);
 
 export const options = [
@@ -73,6 +83,15 @@ export const options = [
   { id: "assistant_model", title: "Assistant model", section: "models", fields: ["assistant-other"], effect: "view", about: "the model that understands instructions",
     values: (app) => [...named(app.engines?.assistant), ["off", "No assistant"]],
     get: (app) => app.prefs.get("assistant") || "", set: (app, value) => pref(app, "assistant", value || null) },
+  { id: "context", title: "How much the assistant reads at once", section: "models", fields: ["context-*"], effect: "view",
+    about: "in tokens; more needs memory and time", steps: ["less", "more"], when: (app) => Boolean(inUse(app)?.contexts?.length),
+    values: (app) => (inUse(app)?.contexts || []).map((c) => [String(c.tokens), `${c.tokens.toLocaleString("en-US")} tokens`]),
+    get: (app) => String(inUse(app)?.context ?? ""),
+    set: async (app, value) => {
+      await app.changeSettings({ context: { [inUse(app).id]: +value } });
+      await app.refreshEngines();
+    } },
+  { id: "measure", title: "Speed of the assistant here", section: "models", fields: ["measure-*"], effect: "view", ai: { as: "measure_model" } },
 
   // ---------------------------------------------------------------- voice
   toggle("punctuation", "Spoken punctuation", "voice", "commands", "commands", "1"),
@@ -100,9 +119,9 @@ export const options = [
 
   // ---------------------------------------------------------------- look
   choice("theme", "Theme", "look", ["theme"], "theme", "auto", THEMES),
-  choice("interface_size", "Interface size", "look", ["size"], "size", "1", percent("1", "1.25", "1.5", "1.75", "2"),
+  choice("interface_size", "Interface size", "look", ["size"], "size", "1", LARGER,
     { steps: ["smaller", "larger"], about: "buttons and menus" }),
-  choice("zoom", "Page zoom", "look", ["zoom"], "zoom", "1", percent("0.85", "1", "1.15", "1.3", "1.5"),
+  choice("zoom", "Page zoom", "look", ["zoom"], "zoom", "1", ZOOMS,
     { steps: ["smaller", "larger"], about: "how big the page and its text look on the screen" }),
   { ...toggle("spelling", "Check spelling", "look", "spelling", "spelling", "0"),
     // Some browsers send what is written to their maker for it.
@@ -116,8 +135,8 @@ export const options = [
     get: (app) => app.prefs.get("goal") || "0", set: (app, value) => pref(app, "goal", +value || null) },
 
   // ---------------------------------------------------------------- the document
-  ofDocument("font", "Font of the document", "docfont", "font", (app) => plus(FONTS, settingOf(app, "font") || FONTS[0]), { when: isRich }),
-  ofDocument("text_size", "Size of normal text", "docsize", "size", (app) => plus(SIZES, settingOf(app, "size") || 12),
+  ofDocument("font", "Font of the document", "docfont", "font", (app) => plain(fontsWith(settingOf(app, "font"))), { when: isRich }),
+  ofDocument("text_size", "Size of normal text", "docsize", "size", (app) => plain(sizesWith(settingOf(app, "size"))),
     { when: isRich, about: "in points, for the whole document", set: (app, value) => app.docs.change({ size: +value }) }),
   ofDocument("paper", "Paper", "page-size", "page", () => PAPERS),
   ofDocument("orientation", "Direction of the paper", "orientation", "landscape", () => [["p", "Portrait"], ["l", "Landscape"]], {

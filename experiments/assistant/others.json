@@ -444,6 +444,251 @@
   }
  },
  {
+  "name": "measure_model",
+  "description": "Measure how fast the assistant model is on this computer.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "edit_with_ai",
+  "description": "Proofread or edit: suggest changes one by one, which the user accepts or rejects.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "ruleset": {
+     "enum": [
+      "Proofreading",
+      "Article",
+      "Fiction",
+      "Non-fiction",
+      "Letters and e-mail",
+      "Plain language"
+     ]
+    },
+    "strategy": {
+     "enum": [
+      "quick",
+      "careful",
+      "thorough"
+     ]
+    },
+    "target": {
+     "type": "object",
+     "description": "Which part of the text. unit: the kind of piece. which: current (\"this\", \"that\"), last (counted back from the cursor, \"the last three\"), next, first, final (counted from the end of the document), all, or a number (\"the second paragraph\" is 2). \"Everything\" is unit document, which all. \"Scratch that\" or \"what I just said\" is unit dictated, which last.",
+     "properties": {
+      "unit": {
+       "enum": [
+        "word",
+        "sentence",
+        "paragraph",
+        "line",
+        "section",
+        "document",
+        "selection",
+        "dictated"
+       ]
+      },
+      "which": {
+       "anyOf": [
+        {
+         "enum": [
+          "current",
+          "last",
+          "next",
+          "first",
+          "final",
+          "all"
+         ]
+        },
+        {
+         "type": "integer",
+         "minimum": 1
+        }
+       ]
+      },
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "containing": {
+       "type": "string",
+       "description": "a word the piece mentions: \"the word never\" is unit word, containing never"
+      }
+     },
+     "required": [
+      "unit",
+      "which"
+     ]
+    }
+   },
+   "required": []
+  }
+ },
+ {
+  "name": "next_change",
+  "description": "Go to the next suggested change.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "previous_change",
+  "description": "Go to the previous suggested change.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "accept_change",
+  "description": "Accept the chosen suggested change.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "reject_change",
+  "description": "Reject the chosen suggested change.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "accept_all_changes",
+  "description": "Accept every suggested change.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "reject_all_changes",
+  "description": "Reject every suggested change.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "stop_editing",
+  "description": "Stop the suggestions and remove those not decided.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "rulesets",
+  "description": "Show the rules for suggested changes, to look at or change them.",
+  "parameters": {
+   "type": "object",
+   "properties": {},
+   "required": []
+  }
+ },
+ {
+  "name": "make_rules",
+  "description": "Make new rules for suggested changes: a name and what to change.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "rules": {
+     "type": "string"
+    },
+    "level": {
+     "enum": [
+      "mistakes",
+      "light",
+      "free"
+     ],
+     "description": "how far changes may go"
+    }
+   },
+   "required": [
+    "name",
+    "rules"
+   ]
+  }
+ },
+ {
+  "name": "copy_rules",
+  "description": "Copy the rules for suggested changes with this name.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "new_name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ]
+  }
+ },
+ {
+  "name": "change_rules",
+  "description": "Rename the rules for suggested changes with this name, or change what they say.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "new_name": {
+     "type": "string"
+    },
+    "rules": {
+     "type": "string"
+    },
+    "level": {
+     "enum": [
+      "mistakes",
+      "light",
+      "free"
+     ],
+     "description": "how far changes may go"
+    }
+   },
+   "required": [
+    "name"
+   ]
+  }
+ },
+ {
+  "name": "delete_rules",
+  "description": "Delete the rules for suggested changes with this name, or put shipped ones back.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ]
+  }
+ },
+ {
   "name": "set_engine",
   "description": "Speech recognition.",
   "parameters": {
@@ -488,6 +733,21 @@
       "helper",
       "off"
      ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_context",
+  "description": "How much the assistant reads at once: in tokens; more needs memory and time.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "type": "string"
     }
    },
    "required": [

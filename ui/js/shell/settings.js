@@ -4,13 +4,11 @@ import { openLink } from "../actions.js";
 import { dialog } from "../core/dialogs.js";
 import { h, size } from "../core/dom.js";
 import { assistantInUse } from "../core/engines.js";
-import { THEMES } from "./view.js";
-import { FONTS, SIZES } from "./toolbar.js";
+import { LARGER, PAPERS, RECORDINGS, THEMES, ZOOMS, fontsWith, sizesWith } from "../core/options.js";
 import * as models from "./models.js";
 
 const SECTIONS = [["models", "Language & models"], ["voice", "Voice"], ["editing", "AI Editing"], ["network", "Network & cloud"], ["look", "Look"], ["document", "Document"], ["shortcuts", "Shortcuts"]];
 const RELEASES = "https://github.com/uguryagmur/vocalink/releases";
-const PAGES = [["a4", "A4"], ["letter", "US Letter"], ["a5", "A5"], ["b5", "B5"], ["6x9", "6 × 9 in"]];
 
 const row = (label, control, note) => h("label", { class: "row" }, h("span", {}, label), control, note && h("small", {}, note));
 const select = (id, options, value, change) => {
@@ -240,7 +238,7 @@ export function createSettings(app) {
         check("instructions", "Instructions by voice", app.prefs.get("instructions") !== "0", (on) => pref("instructions", on ? "1" : "0"), "“delete the last sentence”, “make this a heading”."),
         check("review", "Show changes before using them", app.prefs.get("review") !== "0", (on) => pref("review", on ? "1" : "0"),
           "After “make this friendlier” you see old and new, and choose."),
-        row("Keep recordings", select("recordings", [...[1, 7, 30].map((n) => [String(n), after(n)]), ["0", "Always"]], String(days),
+        row("Keep recordings", select("recordings", RECORDINGS, String(days),
           (v) => app.changeSettings({ recordings: +v }).catch(app.report)),
           days ? `Recordings are deleted after ${after(days)}. One that could not be written down is kept for 30 days.` : "Recordings are never deleted."),
         ...ownCommands(),
@@ -295,9 +293,9 @@ export function createSettings(app) {
       const zoom = app.prefs.get("zoom") || "1";
       return [
         row("Theme", select("theme", THEMES, app.prefs.get("theme") || "auto", (v) => app.view.set("theme", v))),
-        row("Interface size", select("size", ["1", "1.25", "1.5", "1.75", "2"].map((z) => [z, Math.round(z * 100) + " %"]), app.prefs.get("size") || "1", (v) => app.view.set("size", v)),
+        row("Interface size", select("size", LARGER, app.prefs.get("size") || "1", (v) => app.view.set("size", v)),
           "Makes everything larger: buttons, menus and the page."),
-        row("Page zoom", select("zoom", ["0.85", "1", "1.15", "1.3", "1.5"].map((z) => [z, Math.round(z * 100) + " %"]), zoom, (v) => app.view.set("zoom", v))),
+        row("Page zoom", select("zoom", ZOOMS, zoom, (v) => app.view.set("zoom", v))),
         app.settings.window === false && check("spelling", "Check spelling", app.prefs.get("spelling") === "1", (on) => pref("spelling", on ? "1" : "0"),
           "Some browsers send what you write to their maker to check it."),
         check("selection-bar", "Bar at selected text", app.prefs.get("selbar") !== "0", (on) => pref("selbar", on ? "1" : "0"), "Bold, italic, read aloud and more, beside what you select. Alt+F10 goes to it."),
@@ -313,11 +311,10 @@ export function createSettings(app) {
       const s = doc.settings;
       const set = (key) => (v) => app.docs.change({ [key]: v });
       const rich = doc.mode === "rich";
-      const fonts = FONTS.includes(s.font) ? FONTS : [...FONTS, s.font];
       return [
-        rich && row("Font", select("docfont", fonts.map((f) => [f, f]), s.font, set("font"))),
-        rich && row("Size of normal text", select("docsize", [...new Set([...SIZES, s.size])].sort((a, b) => a - b).map((n) => [String(n), n + " pt"]), String(s.size), (v) => set("size")(+v))),
-        row("Paper", select("page-size", PAGES, s.page, set("page"))),
+        rich && row("Font", select("docfont", fontsWith(s.font).map((f) => [f, f]), s.font, set("font"))),
+        rich && row("Size of normal text", select("docsize", sizesWith(s.size).map((n) => [String(n), n + " pt"]), String(s.size), (v) => set("size")(+v))),
+        row("Paper", select("page-size", PAPERS, s.page, set("page"))),
         row("Direction", select("orientation", [["p", "Portrait"], ["l", "Landscape"]], s.landscape ? "l" : "p", (v) => set("landscape")(v === "l"))),
         row("Language", select("doclang", app.languages.map((l) => [l.code, l.native]), s.lang, (v) => (set("lang")(v), app.refreshEngines().catch(app.report)))),
         row("Names to spell right", h("input", { id: "names", type: "text", value: s.names || "", placeholder: "Comma separated", onchange: (e) => set("names")(e.target.value) }),
