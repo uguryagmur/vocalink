@@ -5,7 +5,7 @@ import json, time
 from urllib.parse import parse_qs, urlparse
 
 from editor import block
-from run import check
+from run import check, grant
 from sound import wav
 
 # The smallest app of the contract: what voice/* and actions.js use.
@@ -34,7 +34,10 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
     },
     languages: [{ code: "en", name: "English" }, { code: "tr", name: "Turkish" }],
     get lang() { return app.docs.current?.settings.lang || "en"; },
-    on: (event, fn) => (listeners[event] ||= []).push(fn),
+    on(event, fn) {
+      (listeners[event] ||= []).push(fn);
+      return () => listeners[event].splice(listeners[event].indexOf(fn), 1);
+    },
     emit(event, detail) { log.events.push([event, detail]); for (const fn of listeners[event] || []) fn(detail); },
     async api(path, { method = "GET", json, body } = {}) {
       const headers = { "x-vocalink": sessionStorage.getItem("vocalink.secret"), ...(json === undefined ? {} : { "content-type": "application/json" }) };
@@ -46,7 +49,7 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
     message(text, { kind = "info", actions = [] } = {}) {
       const entry = { text, kind, actions, closed: false };
       log.messages.push(entry);
-      return { close: () => (entry.closed = true) };
+      return { close: () => (entry.closed = true), say: (now) => (entry.text = now) };
     },
     async ask(question) {
       log.asked.push(question.title);
@@ -136,7 +139,7 @@ class Fake:
         self.new_text = []
         self.hold, self.held = set(), []
         self.cancelled = []
-        self.stored = 0
+        self.stored = []  # the document of each passage
 
     def attach(self, context):
         context.route("**/api/docs/*/recordings", self.store)
@@ -149,8 +152,8 @@ class Fake:
 
     def store(self, route):
         self.audio = route.request.post_data_buffer
-        self.stored += 1
-        route.fulfill(json={"n": self.stored, "stored": True})
+        self.stored.append(route.request.url.split("/")[-2])
+        route.fulfill(json={"n": len(self.stored), "stored": True})
 
     def transcribe(self, route):
         self.queries.append({k: v[0] for k, v in parse_qs(urlparse(route.request.url).query, keep_blank_values=True).items()})
@@ -196,7 +199,7 @@ class Page:
     def __init__(self, browser, url):
         self.fake = Fake()
         self.context = browser.new_context(viewport={"width": 1100, "height": 900})
-        self.context.grant_permissions(["microphone"])
+        grant(self.context, "microphone")
         self.context.route("**/voice-test.html", lambda r: r.fulfill(body=PAGE, content_type="text/html"))
         self.fake.attach(self.context)
         self.errors = []

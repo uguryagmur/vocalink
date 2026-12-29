@@ -100,7 +100,7 @@ export function createSetup(app) {
           h("p", { class: "computer" }, "Your computer: " + computer.summary),
           group("speech", "Writes down what you say", engines.speech),
           engines.assistant.length > 0 && group("assistant", "Understands instructions, like “delete the last sentence”", engines.assistant, "Without it"),
-          missing.length > 0 && h("p", { class: "note" }, "Downloading contacts huggingface.co, which will see your IP address. Nothing else is sent, and afterwards everything works offline."),
+          missing.length > 0 && h("p", { class: "note" }, `Downloading contacts ${models.HOST}, which will see your IP address. Nothing else is sent, and afterwards everything works offline.`),
           h("div", { class: "buttons" },
             h("button", { class: "link", onclick: () => ((step = 1), render()) }, "Back"), skip(),
             engines.apple.available && h("button", { onclick: () => (app.prefs.set("engine", "apple"), finish(true).catch(app.report)) }, "Use Apple dictation"),

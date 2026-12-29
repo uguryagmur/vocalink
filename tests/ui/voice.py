@@ -17,11 +17,12 @@ from playwright.sync_api import sync_playwright
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path[:0] = [str(HERE), str(HERE / "voice")]
-from run import BINARY, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
+from run import BINARY, address, can_run, check, chromium_only, equal, failed, launch, reset_prefs, start_server  # noqa: E402
 from editor import block  # noqa: E402
 from harness import Page  # noqa: E402
 from sound import speech_like, wav  # noqa: E402
 
+NO_MICROPHONE = "it cannot be given a sound file as its microphone"
 TOOLS = ROOT / "experiments" / "assistant" / "tools.json"
 OTHERS_FILE = TOOLS.with_name("others.json")
 
@@ -269,6 +270,7 @@ def test_document_actions(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_listening_actions(open_page):
     p = open_page()
     p.open(*STORY)
@@ -992,6 +994,7 @@ def test_offers_that_must_not_lose(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_cards_wait_their_turn(open_page):
     p = open_page()
     p.open("One.")
@@ -1068,6 +1071,7 @@ def test_offer_after_a_new_document(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_passages_are_sent_as_cut(open_page):
     p = open_page()
     p.open()
@@ -1142,6 +1146,7 @@ def states(p):
     return p.js("log.events.filter(e => e[0] === 'dictation').map(e => e[1])")
 
 
+@chromium_only(NO_MICROPHONE)
 def test_dictation(open_page):
     p = open_page()
     p.open()
@@ -1181,6 +1186,7 @@ def speak_until(p, held):
     p.wait(lambda: len(p.fake.held) >= held, timeout=30)
 
 
+@chromium_only(NO_MICROPHONE)
 def test_order_and_switching(open_page):
     p = open_page()
     b = p.open(title="B")
@@ -1189,8 +1195,8 @@ def test_order_and_switching(open_page):
     p.fake.replies = ["Delete the last thing", "Second passage.", "Third."]
     p.js("app.dictation.start()")
     p.wait(lambda: p.fake.held, timeout=30)
-    p.wait_for_timeout(4000)  # more passages are spoken while the model thinks
-    equal("later passages are not written while the model thinks", [len(p.fake.queries) > 1, p.texts()], [True, [""]])
+    p.wait(lambda: len(p.fake.queries) > 1, timeout=30)  # another is spoken while the model thinks
+    equal("later passages are not written while the model thinks", p.texts(), [""])
     p.js("app.dictation.stop()")
     p.fake.hold.clear()
     p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
@@ -1236,6 +1242,7 @@ def test_order_and_switching(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_instruction_key(open_page):
     p = open_page()
     p.open(*STORY)
@@ -1256,6 +1263,7 @@ def test_instruction_key(open_page):
 
 # ------------------------------------------------------------------ reading
 
+@chromium_only(NO_MICROPHONE)
 def test_reading(open_page):
     p = open_page()
     p.open(*STORY)
@@ -1333,16 +1341,14 @@ def main():
     try:
         (tmp / "mic.wav").write_bytes(speech_like())
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(args=[
-                "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-                f"--use-file-for-fake-audio-capture={tmp / 'mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
+            browser = launch(pw, microphone=tmp / "mic.wav")
             if write:
                 page = Page(browser, f"{address(port)}/?k={key}")
                 TOOLS.write_text(json.dumps(page.js("actions.tools(app)"), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
                 OTHERS_FILE.write_text(json.dumps(page.js("actions.others(app)"), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
                 print("wrote", TOOLS, OTHERS_FILE)
                 tests = []
-            for test in tests:
+            for test in can_run(tests):
                 print("--", test.__name__[5:], flush=True)
                 opened = []
 

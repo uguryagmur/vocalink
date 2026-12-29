@@ -15,7 +15,7 @@ import run  # noqa: E402
 import editing  # noqa: E402
 import joined  # noqa: E402,F401  (the page with the real voice)
 from joined import call, press  # noqa: E402
-from run import BINARY, WRITE, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
+from run import BINARY, WRITE, address, can_run, check, equal, failed, launch, reset_prefs, start_server  # noqa: E402
 
 # The 28 tools of the first step as they were measured (experiments/assistant).
 MEASURED = "fbb9814c770ce70abbc4ad4bbb4f17fa675227bd204ad8c5cbe4bb077766ebcc"
@@ -555,8 +555,8 @@ def main():
     key = (tmp / "data" / "session").read_text()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            for test in tests:
+            browser = launch(pw)
+            for test in can_run(tests):
                 print("--", test.__name__[5:], flush=True)
                 opened = []
 

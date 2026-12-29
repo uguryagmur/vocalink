@@ -73,7 +73,7 @@ ul.models { margin: 0; padding: 0; list-style: none; }
 .model small.why { margin-top: 2px; color: var(--accent); }
 .model.best { padding-inline: 10px; border: 1px solid var(--accent); border-radius: 10px; }
 .model details { flex-basis: 100%; min-width: 0; }
-.model summary, .too-big summary { width: fit-content; min-height: 24px; color: var(--accent); cursor: pointer; }
+.model summary, .too-big summary, .service summary { width: fit-content; min-height: 24px; color: var(--accent); cursor: pointer; }
 .model details > small, .model .measure, .model label.context { margin-top: 8px; }
 .model label.context { display: block; font-size: 13px; }
 .model select { max-width: 100%; }

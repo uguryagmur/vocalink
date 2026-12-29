@@ -167,12 +167,17 @@ export async function working(app, send, said = "Working…") {
       },
     }],
   });
+  // Said only when something waits behind it.
+  const tell = () => card.say(app.dictation?.behind ? `${said} What you dictate meanwhile is kept, and written afterwards.` : said);
+  const quiet = app.on("dictation", tell);
+  tell();
   try {
     return await Promise.race([send(job), stopped]);
   } catch (e) {
     if (e.code === "too_long") e.message = TOO_LONG;
     throw e;
   } finally {
+    quiet();
     card.close();
   }
 }

@@ -172,8 +172,21 @@ export function createEditing(app) {
     });
   }
 
+  // Whether the job shown is still the server's. One that was stopped or begun
+  // anew in another window is shown instead: a button pressed for the one that is
+  // gone must not reach the next.
+  async function current(id) {
+    const entry = jobs.get(id);
+    await ask(id);
+    if (entry && jobs.get(id) === entry) return true;
+    follow();
+    app.message("These suggestions were stopped or started anew in another window.");
+    return false;
+  }
+
   async function steer(what) {
     const id = docId();
+    if (!(await current(id))) return;
     await app.api(`/api/docs/${id}/editing/${what}`, { method: "POST" });
     await ask(id);
     follow();
@@ -189,6 +202,7 @@ export function createEditing(app) {
       buttons: [{ label: "Keep them", value: false, kind: "primary" }, { label: "Stop and remove", value: true, kind: "danger-text" }],
     }))) return "";
     await telling;
+    if (!(await current(id))) return "";
     await app.api(`/api/docs/${id}/editing`, { method: "DELETE" });
     forget(id);
     app.editor.focus();

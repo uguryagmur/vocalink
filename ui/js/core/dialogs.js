@@ -63,7 +63,8 @@ export function message(text, { kind = "info", actions = [], sticky = false, dis
   const box = document.querySelector("#toasts");
   // Saying the same thing again replaces it.
   for (const old of [...box.children]) if (old.dataset.text === text) remove(old);
-  const toast = h("div", { class: "toast " + kind, "data-text": text, role: kind === "error" ? "alert" : "status", onkeydown: escapes }, h("span", {}, text));
+  const words = h("span", {}, text);
+  const toast = h("div", { class: "toast " + kind, "data-text": text, role: kind === "error" ? "alert" : "status", onkeydown: escapes }, words);
   const close = () => remove(toast);
   // `keep`: the message stays; what it runs closes it once it has worked.
   for (const { label, run, keep } of actions) {
@@ -98,7 +99,8 @@ export function message(text, { kind = "info", actions = [], sticky = false, dis
   place();
   // Longer texts, and those with something to press, stay longer.
   if (!sticky && kind !== "error") expire(toast, close, Math.max(actions.length ? 9000 : 4000, text.length * 70));
-  return { close };
+  // `say`: other words on the same card, whose buttons may have the keyboard.
+  return { close, say: (now) => void (words.textContent === now || (words.textContent = now)) };
 }
 
 // The time stops while the pointer or the keyboard is on the card.
@@ -190,8 +192,9 @@ export function ask({ title, text, buttons = [{ label: "OK", value: true, kind: 
 // A fault of the program that nothing caught: said once, in plain words.
 let faulted = false;
 function fault(error) {
-  // Refusals of the server have said what to do; they are not faults here.
-  if (faulted || !error || error.code !== undefined) return;
+  // Refusals of the server have said what to do; they are not faults here. Theirs
+  // is a word or null, the browser's own errors have a number.
+  if (faulted || !error || (error.code !== undefined && typeof error.code !== "number")) return;
   faulted = true;
   console.error("VocalInk fault:", error);
   message("Something went wrong inside VocalInk. If something does not work, quit VocalInk and start it again.", { kind: "error", sticky: true });
@@ -204,7 +207,7 @@ export function makeNetwork(app) {
     if (app.settings.network) return "always";
     const choice = await ask({
       title: "Use the internet?",
-      text: `${why} This contacts ${host}. That service will see your IP address. The network is otherwise off.`,
+      text: `${why} This contacts ${host}, which will see your IP address. The network is otherwise off.`,
       buttons: [
         { label: "Not now", value: null },
         { label: "Always", value: "always" },

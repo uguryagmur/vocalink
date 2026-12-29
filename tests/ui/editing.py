@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run  # noqa: E402
-from run import address, check, equal, failed, reset_prefs, start_server  # noqa: E402
+from run import address, can_run, check, equal, failed, launch, reset_prefs, start_server  # noqa: E402
 
 IDS = "edit_with_ai next_change previous_change accept_change reject_change accept_all_changes reject_all_changes stop_editing rulesets"
 
@@ -238,9 +238,9 @@ def test_not_in_the_document(open_page):
     out = p.context.request.post(f"{p.base}/api/docs/{p.doc()['id']}/export?format=text", headers=run.WRITE).json()
     equal("exported", Path(out["path"]).read_text().strip(), TEXT)
     p.js("app.editor.select({from: 1, to: 20})")
-    p.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    run.grant(p.context, "clipboard-read", "clipboard-write")
     p.key("Control+c")
-    equal("copied", p.js("navigator.clipboard.readText()"), TEXT[:19])
+    equal("copied", run.copied(p), TEXT[:19])
     p.close()
 
 
@@ -416,6 +416,21 @@ def test_two_jobs(open_page):
             equal("a late decision decides nothing in another job", p.server.states(doc), ["open", "open"])
             equal("the old suggestions go, those of the new job come", p.shown()["old"], ["door", "red"])
             equal("quietly", p.toasts(), "")
+            # Nor does a button pressed for the first reach the second.
+            p.server.gone.clear()
+            for button in ("Resume", "Stop"):
+                p.server.job(doc, [change(after, "door", "gate")], state="paused")
+                p.reload()
+                p.js("(id) => app.docs.open(id)", doc)
+                p.count(1)
+                p.server.job(doc, [change(after, "door", "gate"), change(after, "red", "blue")], state="paused")
+                p.panel(button)
+                if button == "Stop":
+                    p.wait_for_selector("dialog[open]")
+                    p.button("Stop and remove")
+                p.count(2)
+                equal(f"{button} does not reach a newer job", [p.server.jobs[doc]["state"], p.server.gone], ["paused", []])
+                equal(f"{button}: said", "in another window" in p.toasts(), True)
         p.close()
 
 
@@ -897,8 +912,8 @@ def main():
     key = (tmp / "data" / "session").read_text()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            for test in tests:
+            browser = launch(pw)
+            for test in can_run(tests):
                 print("--", test.__name__[5:], flush=True)
                 opened = []
 

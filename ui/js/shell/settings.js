@@ -25,6 +25,8 @@ export function createSettings(app) {
   // The unfolded model rows, and the model being measured.
   const unfolded = new Set();
   let measuring = null;
+  // The forms of services with something typed and not saved, until the settings close.
+  const unsaved = new Map();
   let redraw = () => {};
   // Another package adds it; without it there is no section for it.
   const sectionsShown = () => SECTIONS.filter(([id]) => id !== "editing" || app.editing);
@@ -48,8 +50,8 @@ export function createSettings(app) {
   function ownCommands() {
     const list = app.settings.phrases || [];
     const save = (next) => app.changeSettings({ phrases: next }).catch((e) => (app.report(e), Promise.reject(e)));
-    const say = h("input", { id: "phrase-say", type: "text", maxlength: "100", placeholder: "my sign off" });
-    const write = h("textarea", { id: "phrase-write", rows: "3", maxlength: "5000", placeholder: "Kind regards, …" });
+    const say = h("input", { id: "phrase-say", type: "text", dir: "auto", maxlength: "100", placeholder: "my sign off" });
+    const write = h("textarea", { id: "phrase-write", dir: "auto", rows: "3", maxlength: "5000", placeholder: "Kind regards, …" });
     // The one being changed, if any.
     let old = null;
     const change = (p) => {
@@ -66,7 +68,7 @@ export function createSettings(app) {
       h("h3", {}, "When I say … write …"),
       h("p", { class: "muted" }, "Said on its own, or as a sentence of its own: a signature, an address, a clause. No model is needed."),
       h("ul", { class: "phrases" }, list.map((p) => h("li", {},
-        h("b", {}, p.say), h("span", { class: "muted" }, p.write.split("\n")[0]),
+        h("b", { dir: "auto" }, p.say), h("span", { class: "muted", dir: "auto" }, p.write.split("\n")[0]),
         h("button", { type: "button", onclick: () => change(p) }, "Change"),
         h("button", { type: "button", class: "danger-text", onclick: () => void remove(p).catch(() => {}) }, "Delete")))),
       h("form", { class: "phrase", onsubmit: (e) => {
@@ -215,7 +217,7 @@ export function createSettings(app) {
           ["cloud", "off"].includes(assistant) ? assistant : "", (v) => pref("assistant", v || null))),
         tooBig(others),
         unknown > 0 && h("p", { class: "muted" }, `${unknown} more models are not listed: they do not know this language.`),
-        h("p", { class: "muted" }, "Free, downloaded once, then used offline. Downloading contacts huggingface.co, which sees your IP address."),
+        h("p", { class: "muted" }, `Free, downloaded once, then used offline. Downloading contacts ${models.HOST}, which will see your IP address.`),
       ];
     },
 
@@ -252,12 +254,15 @@ export function createSettings(app) {
     network() {
       const { network, cloud, services = [] } = app.settings;
       const service = (which, title, kinds, what) => {
+        if (unsaved.has(which)) return unsaved.get(which);
         const value = cloud[which];
         const kind = select(`${which}-kind`, [["", "Not used"], ...kinds], value.kind, () => {});
         const url = h("input", { id: `${which}-url`, type: "url", value: value.url, spellcheck: "false" });
         const model = h("input", { id: `${which}-model`, type: "text", value: value.model, spellcheck: "false" });
-        const key = h("input", { id: `${which}-key`, type: "password", autocomplete: "off", placeholder: value.has_key ? "A key is saved. Type to replace it." : "Your own key" });
-        const fill = select(`${which}-service`, [["", "Choose a service…"], ...services.filter((s) => s[which + "_model"] || which === "assistant").map((s) => [s.id, s.name])], "", (id) => {
+        const key = h("input", { id: `${which}-key`, type: "password", autocomplete: "off", placeholder: value.has_key ? "A key is saved. Type to replace it." : "" });
+        const listed = services.filter((s) => s[which + "_model"] || which === "assistant");
+        const used = value.kind ? listed.find((s) => s.url === value.url) : null;
+        const fill = select(`${which}-service`, [["", "Choose a service…"], ...listed.map((s) => [s.id, s.name])], used?.id || "", (id) => {
           const s = services.find((x) => x.id === id);
           if (!s) return;
           kind.value = s.kind;
@@ -267,18 +272,28 @@ export function createSettings(app) {
         });
         const help = h("small", { class: "muted" });
         const patch = async (part) => {
-          await app.changeSettings({ cloud: { [which]: part } });
+          unsaved.delete(which);
+          try {
+            await app.changeSettings({ cloud: { [which]: part } });
+          } catch (e) {
+            unsaved.set(which, form);
+            throw e;
+          }
           app.message("Saved.", { kind: "done" });
         };
-        return h("form", { class: "service", onsubmit: (e) => {
+        // For a service from the list these are filled in; one of the user's own needs them.
+        const technical = h("details", { open: Boolean(value.kind && !used) }, h("summary", {}, "Details"),
+          row("Kind", kind), row("Address", url), row("Model", model));
+        const form = h("form", { class: "service", oninput: () => unsaved.set(which, form), onsubmit: (e) => {
           e.preventDefault();
           patch({ kind: kind.value, url: url.value, model: model.value, ...(key.value ? { key: key.value } : {}) }).catch(app.report);
         } },
           h("h3", {}, title), h("p", { class: "muted" }, what),
-          row("Service", fill), row("Kind", kind), row("Address", url), row("Model", model), row("Key", key), help,
+          row("Service", fill), row("Your access key", key), help, technical,
           h("div", { class: "buttons" },
             value.has_key && h("button", { type: "button", class: "danger-text", onclick: () => patch({ key: "" }).catch(app.report) }, "Forget the key"),
             h("button", { type: "submit" }, "Save")));
+        return form;
       };
       return [
         check("network-switch", "Allow the internet", network, (on) => app.changeSettings({ network: on }).catch(app.report),
@@ -382,6 +397,7 @@ export function createSettings(app) {
       render();
     }).then(() => {
       offs.forEach((off) => off());
+      unsaved.clear();
       open = null;
     });
     app.refreshEngines().catch(app.report);

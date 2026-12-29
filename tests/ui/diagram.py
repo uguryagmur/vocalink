@@ -17,7 +17,7 @@ import session  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from run import BINARY, SCREENS, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
+from run import BINARY, ENGINE, SCREENS, address, can_run, check, chromium_only, equal, failed, grant, launch, reset_prefs, start_server  # noqa: E402
 
 BLOCK = 'flowchart LR\n  a["Ayşe<br>the pilot"] -->|"mother of"| b["Deniz"]'
 DOC = f"# Family\n\n```mermaid\n{BLOCK}\n```\n\nThe end."
@@ -37,7 +37,7 @@ class Page:
     def __init__(self, browser, url):
         self.context = browser.new_context(viewport={"width": 1100, "height": 900}, accept_downloads=True)
         session.sign_in(self.context, url)
-        self.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        grant(self.context, "clipboard-read", "clipboard-write")
         self.errors, self.requests, self.asked = [], [], []
         self.answers = []
         self.context.route("**/api/assistant/diagram", self.diagram)
@@ -169,6 +169,7 @@ def test_pictures(open_page):
     p.close()
 
 
+@chromium_only("only its debugger can count what is kept")
 def test_old_pictures_are_let_go(open_page):
     p = open_page()
     p.open(f"```mermaid\n{BLOCK}\n```\n")
@@ -248,7 +249,10 @@ def test_buttons(open_page):
     p.pg.hover(".vi-diagram")
     p.pg.click("text=Copy picture")
     p.wait("[...document.querySelectorAll('.toast span')].some(e => e.textContent === 'Copied the picture.')")
-    equal("a PNG is on the clipboard", p.js("navigator.clipboard.read().then(i => i[0].types)"), ["image/png"])
+    if ENGINE == "chromium":
+        equal("a PNG is on the clipboard", p.js("navigator.clipboard.read().then(i => i[0].types)"), ["image/png"])
+    else:
+        print(f"SKIPPED the picture on the clipboard in {ENGINE}: only Chromium lets a test read it")
     for kind, start in (("SVG", b"<svg"), ("PNG", b"\x89PNG")):
         p.pg.hover(".vi-diagram")
         p.pg.click(f"text=Save as {kind}")
@@ -357,8 +361,8 @@ def main():
     key = (tmp / "data" / "session").read_text()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            for test in tests:
+            browser = launch(pw)
+            for test in can_run(tests):
                 print("--", test.__name__[5:], flush=True)
                 opened = []
 
