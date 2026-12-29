@@ -17,10 +17,7 @@ mod watch;
 
 use common::*;
 use flow::App;
-use std::{
-    path::Path,
-    process::{Command, Output},
-};
+use std::{path::Path, process::Command};
 
 /// Set for the copy of this test that runs without any network.
 #[cfg(target_os = "linux")]
@@ -34,19 +31,23 @@ fn succeeds(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Runs `program` where only loopback exists, if the system allows that: a
+/// `program`, to run where only loopback exists, if the system allows that: a
 /// broken network cut then still sends nothing anywhere.
-fn contained(program: &Path, args: &[&str]) -> Output {
+#[cfg(target_os = "linux")]
+fn contained(program: &Path, args: &[&str]) -> std::process::Output {
+    command(program, args).output().unwrap()
+}
+
+fn command(program: &Path, args: &[&str]) -> Command {
     #[cfg(target_os = "linux")]
     if succeeds("unshare", &["-rn", "true"]) {
-        return Command::new("unshare")
-            .arg("-rn")
-            .arg(program)
-            .args(args)
-            .output()
-            .unwrap();
+        let mut command = Command::new("unshare");
+        command.arg("-rn").arg(program).args(args);
+        return command;
     }
-    Command::new(program).args(args).output().unwrap()
+    let mut command = Command::new(program);
+    command.args(args);
+    command
 }
 
 /// Tests that load models take turns: side by side on a few cores, none of them
@@ -58,7 +59,7 @@ fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
-fn both_ai_helpers_cannot_open_internet_sockets() {
+fn both_ai_helpers_are_shut_in() {
     let judge = Path::new(BIN).with_file_name("vocalink-assistant");
     let speech: (&Path, &[&str]) = (Path::new(BIN), &["stt-worker", "--probe"]);
     let mut helpers = vec![speech];
@@ -72,16 +73,98 @@ fn both_ai_helpers_cannot_open_internet_sockets() {
     if std::net::ToSocketAddrs::to_socket_addrs(&("example.com", 443)).is_err() {
         eprintln!("SKIPPED not proven that no name is looked up: this computer cannot look one up");
     }
+    // A stand-in home folder with a data folder, for the probes to be refused.
+    let home = Temp::new();
+    let text = home.0.join("VocalInk/text.json");
+    std::fs::create_dir_all(text.parent().unwrap()).unwrap();
+    std::fs::write(&text, "The secret chapter.").unwrap();
     for (program, args) in helpers {
-        let out = contained(program, args);
+        let out = command(program, args)
+            .env("HOME", &home.0)
+            .env("USERPROFILE", &home.0)
+            .env("VOCALINK_PROBE", &text)
+            .output()
+            .unwrap();
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "blocked",
-            "{} can reach the network: {}{}",
+            "{} is not shut in: {}{}",
             program.display(),
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// The converter reads whatever file the user was sent: shut in, it has no
+/// network, finds no texts and writes only in its scratch folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_converter_stays_in_its_scratch_folder() {
+    use vocalink::worker::offline_command_in;
+    if vocalink::sandbox::linux::version() == 0 {
+        eprintln!("SKIPPED the shut-in converter: this Linux has no Landlock");
+        return;
+    }
+    let dir = Temp::new();
+    let (scratch, data) = (dir.0.join("scratch"), dir.0.join("data"));
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("text.json"), "secret").unwrap();
+    let sh = |script: &str| {
+        let out = offline_command_in("sh", &scratch)
+            .args(["-c", script, "sh"])
+            .args([&scratch, &dir.0])
+            .output()
+            .unwrap();
+        out.status.success()
+    };
+    assert!(sh(
+        r#"echo x > "$1/in" && echo x > "$HOME/a" && echo x > "$TMPDIR/b""#
+    ));
+    assert!(sh(
+        r#"case "$HOME,$TMPDIR" in "$1"/*,"$1"/*) ;; *) false ;; esac"#
+    ));
+    assert!(!sh(r#"echo x > "$2/beside""#));
+    assert!(!sh(r#"cat "$2/data/text.json""#));
+    assert!(!dir.0.join("beside").exists());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let connect = format!("exec 3<>/dev/tcp/127.0.0.1/{port}");
+    let bash = offline_command_in("bash", &scratch)
+        .args(["-c", &connect])
+        .output()
+        .unwrap();
+    assert!(!bash.status.success());
+
+    // A real conversion, shut in.
+    let Some(soffice) =
+        vocalink::worker::program("soffice").or_else(|| vocalink::worker::program("libreoffice"))
+    else {
+        eprintln!("SKIPPED a shut-in conversion: LibreOffice is missing");
+        return;
+    };
+    std::fs::write(scratch.join("in.html"), "<p>The secret chapter.</p>").unwrap();
+    let convert = |from: &str, to: &str| {
+        let mut profile = std::ffi::OsString::from("-env:UserInstallation=file://");
+        profile.push(scratch.join("profile"));
+        let status = offline_command_in(&soffice, &scratch)
+            .arg(profile)
+            .args(["--headless", "--norestore", "--convert-to", to, "--outdir"])
+            .arg(&scratch)
+            .arg(scratch.join(from))
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+    };
+    convert("in.html", "odt:writer8");
+    convert("in.odt", "docx:MS Word 2007 XML");
+    let made = std::fs::read(scratch.join("in.docx")).unwrap();
+    assert!(made.starts_with(b"PK"));
+    // It ran shut in, not with the limits it would fall back to.
+    let inside = offline_command_in(&soffice, &scratch);
+    assert!(inside
+        .get_envs()
+        .any(|(name, value)| name == "HOME" && value.is_some_and(|v| !v.is_empty())));
 }
 
 #[test]

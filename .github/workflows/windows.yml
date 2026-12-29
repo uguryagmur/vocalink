@@ -79,6 +79,10 @@ jobs:
           powershell -c "Resolve-DnsName example.com -DnsOnly | Out-Null; if (-not \$?) { exit 1 }" ||
             { echo "not proven: this machine cannot look up example.com"; exit 1; }
           powershell -c "Clear-DnsClientCache"
+          # Nor may they read or write in the data folder, or start a program.
+          mkdir -p "$(cygpath "$USERPROFILE")/VocalInk"
+          echo "The secret chapter." > "$(cygpath "$USERPROFILE")/VocalInk/probe.txt"
+          export VOCALINK_PROBE="$USERPROFILE\\VocalInk\\probe.txt"
           for firewall in True False True; do
             powershell -c "Set-NetFirewallProfile -All -Enabled $firewall"
             for probe in "dist/VocalInk/vocalink.exe stt-worker --probe" "dist/VocalInk/vocalink-assistant.exe --probe"; do
@@ -223,8 +227,26 @@ jobs:
           title=$(powershell -c '(Get-Process vocalink).MainWindowTitle' | tr -d '\r')
           echo "window: $title"
           powershell -c 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap($b.Width, $b.Height); [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\screen.png")' || true
+          # The web view is Microsoft's: whatever it wants to fetch is sent to a
+          # proxy that is not there.
+          cat > views.ps1 <<'END'
+          $views = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" |
+            Where-Object { $_.CommandLine -like '*vocalink*' })
+          # The process without a type is the one that makes its connections.
+          $main = @($views | Where-Object { $_.CommandLine -notlike '*--type=*' })
+          if (-not $main) { throw 'no web view found' }
+          $bare = $main | Where-Object { $_.CommandLine -notlike '*--proxy-server=http://127.0.0.1:9*' }
+          if ($bare) { $bare | Format-List CommandLine; throw 'a web view without our proxy switch' }
+          $ids = $views.ProcessId
+          $out = Get-NetTCPConnection | Where-Object { $ids -contains $_.OwningProcess -and $_.RemoteAddress -notin '127.0.0.1', '::1', '0.0.0.0', '::' }
+          if ($out) { $out | Format-Table; throw 'the web view is connected to the outside' }
+          "web view processes checked: $($views.Count)"
+          END
+          views=0
+          pwsh -File views.ps1 || views=$?
           cat "$log" || true
           test "$page" = 0
+          test "$views" = 0
           echo "$title" | grep -q VocalInk
           powershell -c "Stop-Process -Force -Name vocalink"
 

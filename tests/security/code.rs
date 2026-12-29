@@ -105,7 +105,8 @@ fn the_only_outside_addresses_are_reviewed_ones() {
             // The page of Rust's installer, printed as advice to the builder.
             let advice = name == "mac/build-app.sh" && url.starts_with("https://rustup.rs");
             // LibreOffice wants its private profile folder as a file address.
-            let file = name == "src/formats/convert.rs" && url == "file://";
+            let file = ["src/formats/convert.rs", "src/worker.rs"].contains(&name.as_str())
+                && url == "file://";
             if !local && !file && !format && !advice {
                 downloads.push(format!("{name}: {url}"));
             }
@@ -176,7 +177,7 @@ fn no_named_sandbox_profile_is_used() {
         }
     }
     let sandbox = &files.iter().find(|(n, _)| n == "src/sandbox.rs").unwrap().1;
-    assert!(sandbox.contains("sandbox_init(NO_NETWORK.as_ptr(), 0,"));
+    assert!(sandbox.contains("sandbox_init(profile.as_ptr(), 0,"));
 }
 
 #[test]
