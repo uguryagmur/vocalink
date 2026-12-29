@@ -97,8 +97,8 @@ asks the running one.
 | `POST /api/docs/{id}/keep` | `{home}`; a draft becomes a library document |
 | `GET /api/docs/{id}/versions`, `POST /api/docs/{id}/versions/{v}` | timestamps, newest first; restore one |
 | `GET /api/formats` | `[{id, name, extensions, mode, available, reason}]` |
-| `POST /api/files/open` | shows the computer's dialog: `{docs, notes}`, `{cancelled: true}` or `{dialog: false}` when there is none |
-| `GET /api/files/pending` | `{docs: [id], notes}`: what was opened from outside the page, each told once |
+| `POST /api/files/open` | shows the computer's dialog: `{docs, notes, about: {id: [note]}}` (`notes`: files that did not open; `about`: what a document could not keep), `{cancelled: true}` or `{dialog: false}` when there is none |
+| `GET /api/files/pending` | `{docs: [id], notes, about?}`: what was opened from outside the page, each told once |
 | `POST /api/files/upload?name=x.md` file | `{docs: [doc], notes}`; a draft, because the page cannot know the path |
 | `POST /api/import?title=` .docx | `{doc, kept}` |
 | `POST /api/docs/{id}/save` `{force?}` | `{home, notes}`; writes the document's file. `no_file` without one; `changed_on_disk` when another program changed it and `file_gone` when it is not there any more, unless `force`. Refused, saying to use Save As, when the file cannot be built on without losing parts of it |
@@ -124,7 +124,8 @@ version.
 | `POST /api/models/{id}?once=1` | `{}`, starts the download. 403 `offline` when the network is off and `once` is not 1 |
 | `DELETE /api/models/{id}` | `{}`, cancels or deletes |
 
-`model` = `{id, name, bytes, memory, licence, names, note, error_rate, fit, downloaded, progress, error}`.
+`model` = `{id, name, bytes, memory, licence, names, note, error_rate, fit, downloaded, partial, progress, error}`.
+`partial`: the bytes on disk of a model that is not complete.
 `fit` is `good`, `tight` (fits only without a recommended partner) or `too_big`; the
 list holds only `good` and `tight` ones that know the language, best first, plus
 anything downloaded so that it can be deleted. `hidden` counts the rest.
