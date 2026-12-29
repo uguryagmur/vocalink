@@ -32,7 +32,7 @@ fn with_more(original: &[u8]) -> Vec<u8> {
             "word/document.xml" => Some(("<w:sectPr", MORE)),
             "word/_rels/document.xml.rels" => Some((
                 "</Relationships>",
-                r#"<Relationship Id="rIdMore" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/" TargetMode="External"/>"#,
+                r#"<Relationship Id="rIdMore" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="http://www.w3.org/" TargetMode="External"/>"#,
             )),
             _ => None,
         };
