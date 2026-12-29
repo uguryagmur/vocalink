@@ -186,7 +186,7 @@ mod tests {
         let mut to = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..from.len() {
             let mut part = from.by_index(i).unwrap();
-            let name = part.name().to_string();
+            let name = part.name().unwrap().to_string();
             let mut xml = String::new();
             part.read_to_string(&mut xml).unwrap();
             if name == "word/styles.xml" {

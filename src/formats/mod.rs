@@ -66,7 +66,10 @@ pub const FORMATS: &[Format] = &[
 pub fn upgrade(doc: &mut Doc, format: &Format, original: &[u8]) -> Result<()> {
     if doc.mode == Mode::Rich {
         let file = (format.open)(original, &doc.title)?.doc;
-        upgrade::carry(&mut doc.blocks, &file.blocks);
+        anyhow::ensure!(
+            upgrade::carry(&mut doc.blocks, &file.blocks),
+            "comparing with the file took too long"
+        );
     }
     doc.fields = FIELDS;
     Ok(())
