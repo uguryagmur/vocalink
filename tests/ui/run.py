@@ -2237,15 +2237,13 @@ def test_reading_keeps_little_sound(open_page):
     spoken.clear()
     # The last is held back, so that the first can be gone back to.
     last = []
-    p.context.route("**/api/speak", lambda r: last.append(r) if r.request.post_data_json["text"] == "Six." else r.fallback())
+    p.context.route("**/api/speak", lambda r: last.append(r) if r.request.post_data_json["text"] == "Six." and not last else r.fallback())
     p.js(f"() => {{ {start} }}")
     until(p, lambda: last, "the last sentence is asked for")
     p.wait_for_timeout(200)
     spoken.clear()
     p.js("app.reading.skip(-10)")
     last[0].fulfill(body=silence, content_type="audio/wav")
-    p.context.unroute("**/api/speak")
-    p.context.route("**/api/speak", lambda r: (spoken.append(r.request.post_data_json["text"]), r.fulfill(body=silence, content_type="audio/wav")))
     p.wait("!app.reading.on")
     check("sound that was played is let go: it is made again", "One." in spoken, spoken)
     p.close()
