@@ -57,10 +57,9 @@ fn info(doc: Doc, modified: SystemTime) -> DocInfo {
     }
 }
 
-/// Whether a save takes out a large part of the text: what is between the
-/// unchanged beginning and end. Such a state is worth a version of its own,
-/// however new the last one is.
-fn removes_much(old: &Doc, new: &Doc) -> bool {
+/// How many letters a save takes out, and of how many: what is between the
+/// unchanged beginning and end.
+fn taken_out(old: &Doc, new: &Doc) -> (usize, usize) {
     let text = |doc: &Doc| -> Vec<char> {
         let blocks = doc.blocks.iter();
         blocks
@@ -71,7 +70,7 @@ fn removes_much(old: &Doc, new: &Doc) -> bool {
     let same = |a: &mut dyn Iterator<Item = (&char, &char)>| a.take_while(|(a, b)| a == b).count();
     let start = same(&mut old.iter().zip(&new));
     let end = same(&mut old[start..].iter().rev().zip(new[start..].iter().rev()));
-    much(old.len() - start - end, old.len())
+    (old.len() - start - end, old.len())
 }
 
 /// Whether losing `removed` of `all` characters is a large loss.
@@ -158,12 +157,14 @@ impl Store {
     pub fn load(&self, id: &str) -> Result<Doc> {
         let path = self.path(id)?;
         let doc = read(&path)?;
-        if doc.fields >= FIELDS {
+        if doc.fields >= FIELDS || lock(&self.not_upgraded).contains(id) {
             return Ok(doc);
         }
         // A converter may take minutes: nothing else waits for it, and what it
         // made counts only if the document is still the one it was given.
         let Some(upgraded) = self.upgraded(doc.clone())? else {
+            // Nor does every look at it wait for a converter that fails.
+            lock(&self.not_upgraded).insert(id.into());
             return Ok(doc);
         };
         let _guard = lock(&self.lock);
@@ -240,7 +241,16 @@ impl Store {
             return Err(Fault::new(CONFLICT, message).into());
         }
         let old = self.current(&doc.id)?;
-        let kept = self.keep_version(&doc.id, &path, removes_much(&old, &doc))?;
+        // A state from which much was removed is worth a version of its own,
+        // however new the last one is. Small losses add up: what was written
+        // since that version and deleted in portions is nowhere else.
+        let (gone, all) = taken_out(&old, &doc);
+        let before = lock(&self.removed).get(&doc.id).copied().unwrap_or(0);
+        let force = much(before + gone, before + all);
+        let kept = self.keep_version(&doc.id, &path, force)?;
+        if !kept {
+            lock(&self.removed).insert(doc.id.clone(), before + gone);
+        }
         let mut doc = doc;
         doc.rev += 1;
         // Where it belongs is the server's to say; the page may be behind.

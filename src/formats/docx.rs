@@ -91,8 +91,9 @@ const DEEPEST: usize = 256;
 /// Links, content controls and the like around one another.
 const MOST_WRAPS: usize = 16;
 
-/// Characters and kept elements together.
-const MOST_ATOMS: usize = 5_000_000;
+/// Characters and kept elements together. Saving takes some 270 bytes for each:
+/// 800 MB for this many. 300,000 words are 2 million.
+const MOST_ATOMS: usize = 3_000_000;
 
 const MOST_KEPT: usize = 50_000;
 

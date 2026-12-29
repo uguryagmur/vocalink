@@ -392,6 +392,28 @@ fn a_draft_finds_its_place() {
     assert_eq!(listed(&server, &other)["unsaved"], false);
 }
 
+/// README: "Saving says when something is left out."
+#[test]
+fn an_export_says_what_it_leaves_out() {
+    let server = start();
+    let word = include_bytes!("samples/footnotes.docx");
+    let reply = ok(server.request("POST", "/api/files/upload?name=a.docx", word));
+    let export = |doc: &Value, format: &str| {
+        let path = format!("/api/docs/{}/export?format={format}", id(doc));
+        ok(post(&server, &path, json!({})))["notes"].to_string()
+    };
+    for format in ["markdown", "text"] {
+        let notes = export(&reply["docs"][0], format);
+        assert!(notes.contains("holds more than the page shows"), "{notes}");
+    }
+    // A Word file is built on the original, and has it all.
+    let notes = export(&reply["docs"][0], "docx");
+    assert!(!notes.contains("holds more"), "{notes}");
+    // Nothing is left out of a text that never had more.
+    let reply = ok(server.request("POST", "/api/files/upload?name=a.txt", b"one"));
+    assert_eq!(export(&reply["docs"][0], "markdown"), "[]");
+}
+
 #[test]
 fn uploaded_files_are_drafts_and_binary_ones_are_refused() {
     let server = start();

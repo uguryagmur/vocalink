@@ -39,6 +39,11 @@ pub struct Store {
     /// Versions that thinning found it has to keep, each with the newer one it
     /// was compared with.
     held: Mutex<HashSet<(String, u128, u128)>>,
+    /// Letters removed from a document by small saves since its newest version.
+    removed: Mutex<HashMap<String, usize>>,
+    /// Documents whose original could not be read again for new formatting; not
+    /// tried again before the next start.
+    not_upgraded: Mutex<HashSet<String>>,
 }
 
 /// What was opened from outside the page and it has not been told yet.
@@ -128,6 +133,8 @@ impl Store {
             listed: Mutex::new(HashMap::new()),
             pending: Mutex::default(),
             held: Mutex::default(),
+            removed: Mutex::default(),
+            not_upgraded: Mutex::default(),
         })
     }
 

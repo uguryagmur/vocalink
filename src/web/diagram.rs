@@ -2,7 +2,7 @@
 //! `crate::diagram` writes the picture's text from it. Also saves a finished
 //! picture to Downloads.
 
-use super::{speech::ask_service, App, Reply, Shared};
+use super::{files::blocking, speech::ask_service, App, Reply, Shared};
 use crate::{
     assistant::CANCELLED,
     diagram::{self, Form, Kind},
@@ -133,7 +133,7 @@ fn make(app: &App, wish: &Wish) -> Result<Value> {
 }
 
 async fn draw(State(app): Shared, Json(wish): Json<Wish>) -> Reply<Json<Value>> {
-    let made = tokio::task::spawn_blocking(move || make(&app, &wish)).await??;
+    let made = blocking(app, move |app| make(app, &wish)).await?;
     Ok(Json(made))
 }
 
@@ -172,7 +172,7 @@ fn new_file(dir: &Path, name: &str, extension: &str, data: &[u8]) -> Result<Path
 }
 
 async fn save(State(app): Shared, Query(q): Query<Picture>, body: Bytes) -> Reply<Json<Value>> {
-    let path = tokio::task::spawn_blocking(move || {
+    let path = blocking(app, move |app| {
         let is_picture = match q.kind.as_str() {
             "svg" => body.starts_with(b"<svg"),
             "png" => body.starts_with(b"\x89PNG"),
@@ -181,6 +181,6 @@ async fn save(State(app): Shared, Query(q): Query<Picture>, body: Bytes) -> Repl
         ensure!(is_picture, "this is not a picture");
         new_file(&app.exports, &q.name, &q.kind, &body)
     })
-    .await??;
+    .await?;
     Ok(Json(json!({ "path": path })))
 }

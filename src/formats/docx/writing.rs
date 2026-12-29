@@ -4,6 +4,9 @@ use super::*;
 
 const BOUND_NOTE: &str = "A box in this file was filled from data kept elsewhere in it. That link was removed so that your text stays.";
 
+/// What makes a content control show other words than those in it.
+const LINKED: [&str; 3] = ["w:showingPlcHdr", "w:dataBinding", "w15:dataBinding"];
+
 pub(super) struct OutPara {
     /// The original paragraph it replaces or follows; `None` goes into the body
     /// before the element at `before`.
@@ -292,6 +295,8 @@ impl Builder<'_> {
             Piece::Opaque { xml, .. } => Side::of(&parsed.body_xml[xml.clone()]),
             Piece::Char(_) => Side::Behind,
         });
+        // Where the visible words of each open field begin, once they do.
+        let mut fields: Vec<Option<usize>> = Vec::new();
         for (p, at_mark) in marks.iter().enumerate() {
             let gone = |i: usize| i < deleted.len() && deleted[i];
             let visible = ["footnoteReference", "endnoteReference", "drawing", "pict"];
@@ -309,10 +314,39 @@ impl Builder<'_> {
                     "A footnote or picture stayed although the text around it was removed.",
                 );
             }
-            if alone && holds(&["instrText"]) {
-                self.notes.insert(
-                    "An automatic field stayed although its text was removed. Word may bring the text back; delete the field there.",
-                );
+            for &m in at_mark {
+                let Piece::Opaque { xml, .. } = &mark_atoms[m].piece else {
+                    continue;
+                };
+                let words = match attr(&parsed.body_xml[xml.clone()], "w:fldCharType") {
+                    Some("begin") => {
+                        fields.push(None);
+                        continue;
+                    }
+                    Some("separate") => {
+                        if let Some(open) = fields.last_mut() {
+                            *open = Some(p);
+                        }
+                        continue;
+                    }
+                    Some("end") => match fields.pop() {
+                        Some(open) => open.unwrap_or(p)..p,
+                        // It began before what was changed.
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                let mut words = words.filter(|&i| old[i] != Token::End).peekable();
+                // One that shows nothing goes by the text around it.
+                let removed = match words.peek() {
+                    Some(_) => words.all(gone),
+                    None => alone,
+                };
+                if removed {
+                    self.notes.insert(
+                        "An automatic field stayed although its text was removed. Word may bring the text back; delete the field there.",
+                    );
+                }
             }
         }
 
@@ -615,8 +649,7 @@ pub(super) fn rebuild(
                 let mut wraps = Wraps::clone(&piece.wraps);
                 for (tag, _, place) in &mut wraps {
                     if b.filled.contains(place) {
-                        let names = ["w:showingPlcHdr", "w:dataBinding", "w15:dataBinding"];
-                        *tag = without(tag, &names).into();
+                        *tag = without(tag, &LINKED).into();
                     }
                 }
                 piece.wraps = Rc::new(wraps);
@@ -714,6 +747,44 @@ pub(super) fn rebuild(
                 .push_str(&text);
         }
         let range = parsed.tops[t].xml.clone();
+        // A content control around whole paragraphs, filled from data: with
+        // the link left, the old words would come back.
+        let mut same: HashMap<usize, bool> = HashMap::new();
+        for p in &b.out[i..end] {
+            let home = p.home.expect("in a table");
+            let alone = !same.contains_key(&home);
+            same.insert(home, alone && p.verbatim);
+        }
+        let paras = parsed.paras.iter().enumerate();
+        let edited: Vec<usize> = paras
+            .filter(|(n, para)| para.top == t && same.get(n) != Some(&true))
+            .map(|(_, para)| para.xml.start)
+            .collect();
+        let changed = |xml: &Range<usize>| {
+            let first = edited.partition_point(|&at| at < xml.start);
+            edited.get(first).is_some_and(|at| xml.contains(at))
+        };
+        let filled: Vec<&Boxed> = parsed
+            .boxes
+            .iter()
+            .filter(|b| range.start <= b.xml.start && b.xml.end <= range.end)
+            .filter(|b| changed(&b.xml))
+            .collect();
+        let between = |gap: Range<usize>| {
+            let mut text = String::new();
+            let mut at = gap.start;
+            for b in filled.iter().filter(|b| gap.contains(&b.head.start)) {
+                text.push_str(&xml[at..b.head.start]);
+                text.push_str(&without(&xml[b.head.clone()], &LINKED));
+                at = b.head.end;
+            }
+            text.push_str(&xml[at..gap.end]);
+            text
+        };
+        let bound = |b: &&Boxed| xml[b.head.clone()].contains("dataBinding");
+        if filled.iter().any(bound) {
+            b.notes.insert(BOUND_NOTE);
+        }
         let mut at = range.start;
         let mut table = String::new();
         let mut cells_done = BTreeSet::new();
@@ -722,7 +793,7 @@ pub(super) fn rebuild(
             if para.top != t || para.xml.start < at {
                 continue;
             }
-            table.push_str(&xml[at..para.xml.start]);
+            table.push_str(&between(at..para.xml.start));
             match replace.get(&n) {
                 Some(new) => table.push_str(new),
                 None => {
@@ -740,19 +811,7 @@ pub(super) fn rebuild(
             }
             at = para.xml.end;
         }
-        table.push_str(&xml[at..range.end]);
-        // A content control around whole paragraphs, filled from data: with
-        // the link left, the old words would come back.
-        let new_text = b.out[i..end].iter().any(|p| !p.verbatim);
-        if new_text && table.starts_with("<w:sdt>") {
-            let head = table.find("</w:sdtPr>").unwrap_or(0);
-            let names = ["w:showingPlcHdr", "w:dataBinding", "w15:dataBinding"];
-            let plain = without(&table[..head], &names);
-            if table[..head].contains("dataBinding") {
-                b.notes.insert(BOUND_NOTE);
-            }
-            table.replace_range(..head, &plain);
-        }
+        table.push_str(&between(at..range.end));
         // Word insists that a cell ends with a paragraph.
         out.push_str(&table.replace("</w:tbl></w:tc>", "</w:tbl><w:p/></w:tc>"));
         i = end;

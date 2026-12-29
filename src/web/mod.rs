@@ -155,6 +155,7 @@ impl IntoResponse for Error {
 }
 /// `stored`: the recording this was about is safe, and the page may say so.
 fn refusal(error: anyhow::Error, stored: bool) -> Response {
+    let error = files::plain(error);
     let fault = error.downcast_ref::<Fault>();
     let status = fault
         .and_then(|f| StatusCode::from_u16(f.status()).ok())
@@ -307,6 +308,26 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out.split(' ').nth(1).unwrap_or_default().to_string()
+    }
+
+    /// Whatever way an error took, this is the last place before the page.
+    #[test]
+    fn no_answer_holds_what_a_panic_or_the_system_said() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let work = || panic!("the text: {}", "Dear diary");
+        let panicked = runtime.block_on(async { tokio::task::spawn_blocking(work).await });
+        let panicked: Error = panicked.unwrap_err().into();
+        let refused: Error = std::io::Error::from_raw_os_error(13).into();
+        for (error, status) in [(panicked, 500), (refused, 400)] {
+            let answer = error.into_response();
+            assert_eq!(answer.status(), status);
+            let body = axum::body::to_bytes(answer.into_body(), 10_000);
+            let said = String::from_utf8(runtime.block_on(body).unwrap().to_vec()).unwrap();
+            assert!(
+                !said.contains("Dear diary") && !said.contains("os error"),
+                "{said}"
+            );
+        }
     }
 
     #[test]

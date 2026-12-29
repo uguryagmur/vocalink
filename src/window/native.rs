@@ -159,6 +159,26 @@ pub fn save_before_shutdown(window: &tao::window::Window, proxy: EventLoopProxy<
     unsafe { SetWindowSubclass(window.hwnd() as HWND, Some(asked), 1, data) };
 }
 
+/// Logging out, or Quit in the Dock: a Mac says so only when it ends the
+/// program, and does not wait for an answer. Holding it up for this long lets the
+/// page store its last words: it sends them to the server, whose threads go on
+/// meanwhile, and the end of the server is the sign that it is done. Events are
+/// not handled in here: `tao` would take a lock again that it holds.
+#[cfg(target_os = "macos")]
+const LAST_MOMENT: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[cfg(target_os = "macos")]
+pub fn save_before_the_end(ask: impl FnOnce(), ended: &mpsc::Receiver<()>) {
+    // Ended already, or gone.
+    if !matches!(ended.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        return;
+    }
+    ask();
+    if let Err(mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(LAST_MOMENT) {
+        eprintln!("the page did not finish saving in time");
+    }
+}
+
 /// The panel is a sheet on the window; its answer arrives later, so the event
 /// loop is not held up.
 fn show(request: Request, window: &tao::window::Window, runtime: &tokio::runtime::Runtime) {
@@ -243,11 +263,15 @@ impl Window {
         _quit: impl FnOnce() + Send + 'static,
         open: Arc<dyn Fn(Vec<PathBuf>) + Send + Sync>,
     ) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        let (end, ended) = mpsc::channel();
         let proxy = self.proxy();
         runtime.spawn(async move {
             if let Err(e) = server.await {
                 eprintln!("server stopped: {e}");
             }
+            #[cfg(target_os = "macos")]
+            let _ = end.send(());
             let _ = proxy.send_event(Signal::Exit);
         });
         let proxy = self.proxy();
@@ -261,7 +285,14 @@ impl Window {
         let _ = self.proxy().send_event(Signal::Load(url));
         let runtime = Arc::new(runtime);
         let opening = runtime.clone();
-        self.show_until_closed(
+        #[cfg(target_os = "macos")]
+        let window = Window {
+            ended: Some(ended),
+            ..self
+        };
+        #[cfg(not(target_os = "macos"))]
+        let window = self;
+        window.show_until_closed(
             move |request, window| show(request, window, &runtime),
             move |files| {
                 let open = open.clone();

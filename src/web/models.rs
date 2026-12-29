@@ -1,6 +1,6 @@
 //! The computer, the languages, and the AI models: what suits them, downloads.
 
-use super::{App, Reply, Shared};
+use super::{files::blocking, App, Reply, Shared};
 use crate::{
     hardware::{self, Hardware},
     languages::LANGUAGES,
@@ -216,9 +216,11 @@ async fn delete_model(State(app): Shared, Path(id): Path<String>) -> Reply<Json<
     if let Err(e) = app.stt.unload(path.clone()).await {
         eprintln!("unloading {id}: {e:#}");
     }
-    let helper = app.clone();
-    tokio::task::spawn_blocking(move || helper.assistant.unload(&path)).await?;
-    app.models.delete(spec)?;
+    blocking(app, move |app| {
+        app.assistant.unload(&path);
+        app.models.delete(spec)
+    })
+    .await?;
     Ok(Json(json!({})))
 }
 
@@ -249,10 +251,10 @@ async fn measure(
     }
     let path = app.models.path(spec);
     let lang = language(&app, q.lang);
-    let found = tokio::task::spawn_blocking(move || {
+    let found = blocking(app, move |app| {
         app.assistant.measure(&path, &app.assistant.job(MEASURE))
     })
-    .await??;
+    .await?;
     let (read, write) = (found["read"].as_f64(), found["write"].as_f64());
     speeds::note(spec.id, read, write);
     let words = |tokens: Option<f64>| tokens.map(|n| speeds::in_words(n, lang));

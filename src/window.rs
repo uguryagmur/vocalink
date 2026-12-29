@@ -163,6 +163,9 @@ pub struct Window {
     folder: Option<PathBuf>,
     #[cfg(target_os = "macos")]
     menu: (Menu, MenuItem),
+    /// Says when the server has stopped.
+    #[cfg(target_os = "macos")]
+    ended: Option<std::sync::mpsc::Receiver<()>>,
     // Owned so that it lives as long as the web view.
     _context: WebContext,
 }
@@ -259,6 +262,8 @@ impl Window {
             folder: folder.map(Path::to_path_buf),
             #[cfg(target_os = "macos")]
             menu,
+            #[cfg(target_os = "macos")]
+            ended: None,
             _context: context,
         })
     }
@@ -281,8 +286,13 @@ impl Window {
             folder,
             #[cfg(target_os = "macos")]
             menu,
+            #[cfg(target_os = "macos")]
+            ended,
             _context,
         } = self;
+        // Whether the program ends because the page is done.
+        #[cfg(target_os = "macos")]
+        let mut leaving = false;
         let ask_to_quit = |webview: &wry::WebView| {
             if let Err(e) = webview.evaluate_script(QUIT) {
                 eprintln!("cannot reach the page: {e}");
@@ -317,6 +327,10 @@ impl Window {
                     }
                 }
                 Event::LoopDestroyed => {
+                    #[cfg(target_os = "macos")]
+                    if let Some(ended) = ended.as_ref().filter(|_| !leaving) {
+                        native::save_before_the_end(|| ask_to_quit(&webview), ended);
+                    }
                     let stored = folder.as_ref().zip(serde_json::to_vec(&size).ok());
                     if let Some((folder, bytes)) = stored {
                         let _ = std::fs::write(folder.join(SIZE), bytes);
@@ -357,6 +371,10 @@ impl Window {
                 }
                 Event::UserEvent(Signal::Exit) => *control_flow = ControlFlow::Exit,
                 _ => {}
+            }
+            #[cfg(target_os = "macos")]
+            {
+                leaving |= *control_flow == ControlFlow::Exit;
             }
             // Only a Mac is told of files this way.
             let _ = &opened;
