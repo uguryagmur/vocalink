@@ -12,7 +12,8 @@ npm init -y >/dev/null
 npm install --silent --ignore-scripts=false --save-exact \
     prosemirror-commands@1.7.3 prosemirror-history@1.5.3 prosemirror-keymap@1.2.3 \
     prosemirror-model@1.26.0 prosemirror-state@1.4.4 prosemirror-transform@1.14.0 \
-    prosemirror-view@1.46.0 esbuild@0.28.2
+    prosemirror-view@1.46.0 esbuild@0.28.2 \
+    orderedmap@2.1.1 rope-sequence@1.3.4 w3c-keyname@2.2.8
 for part in commands history keymap model state transform view; do
     echo "export * from \"prosemirror-$part\";"
 done >entry.js

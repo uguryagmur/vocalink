@@ -215,11 +215,11 @@
       <dt>AI models on your computer</dt>
       <dd>Each runs in its own process that is cut off from the network by the operating system before it loads anything (on Windows, in an app container). If that fails, it does not start.</dd>
       <dt>The only downloads</dt>
-      <dd>The models, when you ask for them, from huggingface.co and, if you use Apple dictation on a Mac, Apple’s language data from Apple. The app says who will see your IP address before the first connection. No telemetry, no update check.</dd>
+      <dd>The models, when you ask for them, from huggingface.co and its download servers (hf.co), and, if you use Apple dictation on a Mac, Apple’s language data from Apple. The app says who will see your IP address before the first connection. No telemetry, no update check.</dd>
       <dt>Online AI, only if you want it</dt>
       <dd>You can use a service such as OpenAI, or Anthropic (instructions only), with your own key. Then your speech or your text is sent to that service, it sees your IP address, and it may charge you. It is off unless you set it up.</dd>
       <dt>What the app cannot promise</dt>
-      <dd>Apple’s dictation and voices are Apple’s: macOS may do that work in its own system services. Where VocalInk cannot open its own window (Linux without WebKitGTK, Windows without WebView2), it opens in your web browser, whose extensions can read the page.</dd>
+      <dd>Apple’s dictation and voices are Apple’s: macOS may do that work in its own system services. Where VocalInk cannot open its own window (Linux without WebKitGTK, Windows without WebView2), it opens in your web browser, whose extensions can read the page. Some browsers send what you write to their maker to check the spelling; in a browser, VocalInk leaves spell checking off until you switch it on.</dd>
     </dl>
   </div>
 </section>
@@ -272,7 +272,7 @@
   <div class="body">
     <p class="big">The downloads are not signed with a paid certificate, so your computer asks you whether you trust them. A Mac may ask again after an update.</p>
     <p class="small">Signing costs money every year, and VocalInk is free. The warning does not mean that something was found. Only go on with a file you downloaded from this page or from the project’s releases.</p>
-    <h3 id="install-mac">On a Mac (Apple Silicon, macOS 26 or later)</h3>
+    <h3 id="install-mac">On a Mac (Apple Silicon, M1 or later; macOS 26 or later)</h3>
     <ol>
       <li><a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-macos-arm64.zip">Download the zip file</a> and open it.</li>
       <li>Drag <b>VocalInk</b> into your Applications folder and open it.</li>
@@ -281,10 +281,10 @@
       <li>Next to the line about VocalInk, click <b>Open Anyway</b>, then confirm with your password or Touch ID.</li>
       <li>Allow the microphone when asked, then download the models inside the app. If you refused it, allow it in <b>System Settings → Privacy &amp; Security → Microphone</b>.</li>
     </ol>
-    <h3 id="install-windows">On Windows (10 or 11, 64-bit)</h3>
+    <h3 id="install-windows">On Windows (10 or 11, 64-bit Intel or AMD)</h3>
     <ol>
       <li><a href="https://github.com/uguryagmur/vocalink/releases/latest/download/VocalInk-windows-x64-setup.exe">Download the installer</a> and run it. Your browser may first ask whether to keep the file.</li>
-      <li>A blue window may say <b>Windows protected your PC</b>. Click <b>More info</b>, then <b>Run anyway</b>.</li>
+      <li>A blue window may say <b>Windows protected your PC</b>. Click <b>More info</b>, then <b>Run anyway</b>. On Windows 11 with Smart App Control on, Windows may block VocalInk without offering this; VocalInk cannot run there then.</li>
       <li>Follow the installer; no administrator password is needed.</li>
       <li>Open VocalInk from the Start menu and download the models inside the app.</li>
       <li>If the microphone is refused, allow desktop apps to use it in Windows Settings, under Privacy (&amp; security) → Microphone.</li>
@@ -316,7 +316,7 @@ cd VocalInk-linux-x86_64
     <details><summary>How do I remove it?</summary>
       <p><b>The folder VocalInk in your home folder (on Windows, your user folder) is your writing.</b> Keep it, or copy what you need, before you delete it. Quit VocalInk first. Files you saved elsewhere stay.</p>
       <p><b>Mac:</b> move VocalInk to the Trash. Then delete <code>~/Library/Application Support/VocalInk</code>, <code>~/Library/Logs/VocalInk.log</code> and, for your writing, <code>~/VocalInk</code>. In Finder, <b>Go → Go to Folder</b> takes you there. Files you saved elsewhere and the microphone permission stay; macOS may also keep small folders for the window.</p>
-      <p><b>Windows:</b> uninstall VocalInk in Settings → Apps (for the zip file, delete its folder). Then delete <code>%LOCALAPPDATA%\VocalInk</code> and, for your writing, <code>VocalInk</code> in your user folder.</p>
+      <p><b>Windows:</b> uninstall VocalInk in Settings → Apps (for the zip file, delete its folder). Then delete <code>%LOCALAPPDATA%\VocalInk</code> and, for your writing, <code>VocalInk</code> in your user folder. A small empty folder of the AI helpers stays, <code>%LOCALAPPDATA%\Packages\VocalInk.helpers</code>; you may delete it.</p>
       <p><b>Linux:</b> <code>sudo apt remove vocalink</code>, <code>sudo dnf remove vocalink</code> or <code>~/.local/share/vocalink/uninstall.sh</code>. Then delete <code>~/.local/share/vocalink</code> and, for your writing, <code>~/VocalInk</code>.</p>
     </details>
     <details><summary>Is there a phone or tablet version?</summary><p>No. VocalInk runs on Macs, Windows and Linux computers.</p></details>

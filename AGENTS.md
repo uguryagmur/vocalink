@@ -84,6 +84,7 @@ Words and files:
   says "kept" only when the server said it stored it.
 - After the last `await` before something is closed or replaced, check again that
   nothing is unsaved.
+- What the page reads from a file has a size limit: tabs reopen at every start.
 - A comparison cut short by its time limit refuses; it never saves a rough result.
   Words the user typed never carry another author's name. What a file holds that
   the page does not show is told in a full sentence on opening.
@@ -102,7 +103,7 @@ Privacy and safety:
 
 Models and child processes:
 - Every job of a helper can be cancelled; a refusal never unloads the model.
-  Every child process has a time limit and ends when its pipe closes.
+  A child process has a time limit and ends with its pipe; Quit never waits for it.
 - Limits on text for a model are counted in tokens, before it starts.
 - Memory is what a model holds (`own`) and file pages (`cached`); a peak that
   includes the mapped file is not a need.
@@ -159,7 +160,7 @@ A text in `src/editing/words/` and a line in `SHIPPED` (`editing/rules.rs`):
 id (never changes), name, one-line `about`, `level`. Write it like a brief for a
 human editor: what to change, what to leave alone, when in doubt leave it, at most
 4,000 characters. Measure needless changes on clean text with `experiments/editing`
-before you say what it does; so far Proofreading and Article were measured.
+before you say what it does.
 
 ## Adding a formatting field
 
@@ -195,16 +196,17 @@ of our story passages; bytes and checksums come from the source, never from memo
   `main`; new behaviour comes with a test that fails without it. "No failures"
   counts only if no browser suite was skipped (`VOCALINK_PYTHON`).
 - One subject per commit; the message says why. `main` always works.
+- Work goes to `next`; `main` is what the next release is made from; `release`
+  publishes. A test for one system only says in a comment what covers the others.
 - What loads a model runs under `flock /tmp/vocalink-heavy.lock`. Timing checks run
   alone. Several agents at once: one git worktree and own files each, contract first.
 - Moving or renaming a source file: `git grep` its old name, also in
   `experiments/` and `docs/`.
 - Releases (`docs/releasing.md`): notes go under `## Next` in `CHANGELOG.md`.
-  Nothing is published unless the shared page tests pass. Rust is pinned in
-  `rust-toolchain.toml`, builds use `--locked`, CI gets models with
-  `tools/get-models.sh`. Vendored code comes from a script in `tools/`; what is
-  built in is checked weekly (`tools/audit.py`). Sign the Mac bundle inside out,
-  never `--deep`; Windows links the C++ runtime statically.
+  Rust is pinned in `rust-toolchain.toml`, builds use `--locked`, CI gets models
+  with `tools/get-models.sh`. Vendored code comes from a script in `tools/`, and
+  what is built in is checked weekly (`tools/audit.py`). Sign the Mac bundle inside
+  out, never `--deep`; Windows links the C++ runtime statically.
 
 ## Traps
 
@@ -213,7 +215,6 @@ of our story passages; bytes and checksums come from the source, never from memo
 - This is a SHA-256 git repository: `actions/checkout` cannot read it. The
   workflows fetch it with `git` themselves.
 - ggml's Metal backend can crash at exit; workers free the model, then `_exit`.
-- A release is "latest" only with every system the one before had.
 - On Windows only one byte of `data/running` is locked, so that others can read it.
 - macOS menus take ⌘Z before the page sees it: undo is wired in `window.rs`.
 - Open `http://127.0.0.1:PORT`, never `localhost`: `::1` comes first, and anyone
@@ -237,8 +238,7 @@ of our story passages; bytes and checksums come from the source, never from memo
   `linux/package.sh` switches that off, else packages crash elsewhere.
 - Every download carries the licences of what is built in: `tools/third-party.py`
   fails for a new dependency without one. Add vendored code to `OURS`.
-- GitHub's Macs can take a day to get; releases do not wait for them.
-  `tests/mac-types.sh` and `windows-types.sh` check that their code compiles.
+- `tests/mac-types.sh` and `windows-types.sh` check that Mac and Windows code compiles.
 - GitHub's test machine is slow: a browser test waits for what it needs
   (`p.wait`), never for a time. Try it with `taskset -c 0-1`.
 

@@ -136,6 +136,9 @@ def files(browser, url):
     for name in ("README.md", "CHANGELOG.md"):
         check(f"{name}: no longer says there is no Windows version", "no Windows" not in (ROOT / name).read_text())
     text = page.content()
+    update = page.locator("#questions details", has_text="How do I get a new version?")
+    check("answers how to update", update.count() == 1 and "install the new one over the old" in update.text_content()
+          and update.locator('a[href$="/releases"]').count() == 1)
     check("the old slogan is gone", "AI for Authors" not in text)
     check("says it loads nothing from others", "This page loads nothing from anyone else" in text)
     size = sum(f.stat().st_size for f in SITE.rglob("*") if f.is_file() and not f.name.startswith("app-"))
@@ -336,7 +339,8 @@ def shortcut_table(browser):
     lines = ["# Keyboard shortcuts", "",
              "In the app, `Ctrl+/` (`⌘/` on a Mac) shows this list, and you can search it. **Use Word’s keys**",
              "(in that list and in Settings) gives keys that differ Word’s meaning; they are noted below.",
-             "A browser may keep a few of these for itself; they all work in the VocalInk window.", "",
+             "A browser may keep a few of these for itself; they all work in the VocalInk window.",
+             "On a Mac, `⌘Space` works only where Spotlight does not take it.", "",
              "<!-- Made from ui/js/actions/ by: python tests/site/run.py --write-shortcuts -->"]
     for group in groups:
         lines += ["", f"## {group}", "", "| What it does | Windows and Linux | Mac |", "|---|---|---|"]

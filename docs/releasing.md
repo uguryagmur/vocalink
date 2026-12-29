@@ -28,9 +28,7 @@ fail without stopping a release; look at it once after the first one.
 The website links to `releases/latest/download/NAME`. So that these links never
 break, a release is marked "latest" only once it has files for every system the
 latest one has. Until then it is on the releases page, and the website still
-gives the one before (the notes say so). The first release has nothing before it:
-it is latest even without the Mac file, and the website's Mac link leads nowhere
-until that file is added.
+gives the one before (the notes say so).
 
 ## Settings of the repository
 
@@ -133,8 +131,7 @@ workflow; "dry run" only shows what it would propose).
   fix in the code, or in a workflow that needs a new file, needs a new version; a
   failure of GitHub's machines only needs "Re-run failed jobs".
 - The Mac job never got a machine: Windows and Linux are published without it.
-  In the first release the website's Mac link then leads nowhere; in a later one
-  the website keeps giving the release before. GitHub gives up on a waiting job
+  The website keeps giving the release before. GitHub gives up on a waiting job
   after a day, and until the run has ended a later one waits. Then "Re-run failed
   jobs", or "Run workflow" on `release` with "dry run" unticked: only the missing
   files are built and added.
