@@ -9,7 +9,7 @@ import {
 const { list, action, editing } = subject();
 
 action({
-  id: "delete",
+  id: "delete", effect: "text",
   would: ({ target }) => `Remove ${named(target)}`, title: "Delete text", when: open,
   voice: { description: "Delete part of the text.", parameters: onTarget() },
   confirm: asks("Delete"),
@@ -17,7 +17,7 @@ action({
 });
 
 action({
-  id: "replace",
+  id: "replace", effect: "text",
   would: (args) => `Replace ${quoted(args.find || "")} with ${quoted(args.with || "")}`, title: "Replace a word", when: open,
   voice: { description: "Change a word or name into another, everywhere.", parameters: object({ find: text, with: text }, ["find", "with"]) },
   confirm: (app, args) => large(app, "Replace words in", app.editor.find(args.find), false),
@@ -28,7 +28,7 @@ action({
 const reviews = (app) => app.prefs.get("review") !== "0" && Boolean(app.assistant.review);
 
 action({
-  id: "rewrite",
+  id: "rewrite", effect: "text",
   would: ({ target }) => `Rewrite ${named(target)}`, title: "Rewrite text", when: open,
   voice: { description: "Change existing text as told: rephrase, shorten, translate, correct.", parameters: onTarget({ instruction: text }) },
   // Shown first, so there is nothing to ask before; then only the offer goes.
@@ -60,7 +60,7 @@ action({
 });
 
 action({
-  id: "compose",
+  id: "compose", effect: "text",
   would: () => "Write new text", title: "Write new text", when: open,
   voice: { description: "Write new text at the cursor because the user asks for it, e.g. \"write a short poem about rain\".", parameters: object({ instruction: text }, ["instruction"]) },
   run: async (app, { instruction }) => {
@@ -74,7 +74,7 @@ action({
 });
 
 action({
-  id: "diagram",
+  id: "diagram", effect: "text",
   would: () => "Draw a diagram", title: "Insert a diagram", when: open, palette: true,
   voice: {
     description: "Draw a diagram from the text: the characters and how they relate, the course of the story, a timeline, or a mind map.",
@@ -87,7 +87,7 @@ action({
 });
 
 action({
-  id: "move",
+  id: "move", effect: "text",
   would: ({ target, to }) => `Move ${named(target)} ${{ start: "to the start", end: "to the end", up: "up", down: "down" }[to] || ""}`, title: "Move text", when: open,
   voice: { description: "Move text to the start or end of the document, or one place up or down.", parameters: onTarget({ to: oneOf("start", "end", "up", "down") }) },
   confirm: asks("Move"),
@@ -95,7 +95,7 @@ action({
 });
 
 action({
-  id: "select",
+  id: "select", effect: "view",
   would: ({ target }) => `Select ${named(target)}`, title: "Select text", when: open,
   voice: { description: "Select text.", parameters: onTarget() },
   on: "text",
@@ -104,7 +104,7 @@ action({
 });
 
 action({
-  id: "go_to",
+  id: "go_to", effect: "view",
   would: ({ target, edge = "after" }) => `Put the cursor ${edge} ${named(target)}`, title: "Go to a place", when: open,
   voice: { description: "Put the cursor before or after part of the text. The end of the document: after it.", parameters: object({ target: TARGET, edge: oneOf("before", "after") }, ["target"]) },
   on: "text",
@@ -118,7 +118,7 @@ action({
 });
 
 action({
-  id: "insert_text",
+  id: "insert_text", effect: "text",
   would: (args) => `Write ${quoted(args.text || "")}`, title: "Type words", when: open,
   voice: { description: "Type exactly these words, when the user says \"write the word ...\" or \"type ...\".", parameters: object({ text }, ["text"]) },
   run: (app, args) => {
@@ -131,7 +131,7 @@ action({
 const steps = { count: { ...whole, maximum: 100 } };
 
 action({
-  id: "undo",
+  id: "undo", effect: "text",
   would: () => "Undo the last change", title: "Undo", keys: ["mod+Z"], palette: true, when: open, edits: true,
   voice: { description: "Undo the last changes.", parameters: object(steps) },
   history: true,
@@ -147,7 +147,7 @@ action({
 });
 
 action({
-  id: "redo",
+  id: "redo", effect: "text",
   would: () => "Redo", title: "Redo", keys: ["mod+shift+Z", "mod+Y"], palette: true, when: open, edits: true,
   voice: { description: "Redo what was undone.", parameters: object(steps) },
   history: true,
@@ -162,7 +162,7 @@ action({
 });
 
 action({
-  id: "find",
+  id: "find", effect: "view",
   would: (args) => `Find ${quoted(args.text || "")}`, title: "Find and replace", keys: ["mod+F"], palette: true, when: open,
   voice: { description: "Search the text for a word and show where it is.", parameters: object({ text }, ["text"]) },
   on: "text",
@@ -186,7 +186,7 @@ action({
 });
 
 action({
-  id: "count_words",
+  id: "count_words", effect: "view",
   would: () => "Count the words", title: "Count words", keys: ["mod+shift+G"], palette: true, when: open,
   voice: { description: "Say how many words there are.", parameters: object({ target: TARGET }) },
   run: (app, { target }) => {
@@ -199,7 +199,8 @@ action({
 });
 
 action({
-  id: "undo_dictated", title: "Remove the last dictated words", palette: true, when: open,
+  id: "undo_dictated", title: "Remove the last dictated words", palette: true, when: open, effect: "text",
+  ai: { as: "delete", args: { target: { unit: "dictated", which: "last" } } },
   run: (app) => {
     const why = app.editor.undoDictated();
     if (why) throw new Error(why);
@@ -216,12 +217,14 @@ editing("paste_plain", "Paste without formatting", ["mod+alt+shift+V"], async (a
   }
   app.editor.pasteText(copied);
   return "";
-});
+}, { ai: { does: "Paste what was copied, as plain text without its look." } });
 
-editing("repeat", "Repeat the last formatting", ["F4"], (app) => void app.editor.repeat() || "");
+editing("repeat", "Repeat the last formatting", ["F4"], (app) => void app.editor.repeat() || "",
+  { ai: { does: "Give the selected text the last formatting once more." } });
 
 action({
-  id: "replace_text", title: "Replace…", keys: ["mod+H"], mac: ["ctrl+H", "mod+shift+H"], palette: true, when: open,
+  id: "replace_text", title: "Replace…", keys: ["mod+H"], mac: ["ctrl+H", "mod+shift+H"], palette: true, when: open, effect: "view",
+  ai: { does: "Open the bar for finding and replacing words." },
   run: (app) => {
     app.show("find");
     const query = document.querySelector("#find-text");
@@ -231,7 +234,8 @@ action({
 });
 
 action({
-  id: "find_next", title: "Find next", keys: ["F3", "shift+F4"], mac: ["mod+G", "F3"], palette: true, when: open,
+  id: "find_next", title: "Find next", keys: ["F3", "shift+F4"], mac: ["mod+G", "F3"], palette: true, when: open, effect: "view",
+  ai: { does: "Go to the next place where the word searched for is found." }, on: "text", revert: keepSelection,
   run: (app) => {
     const bar = document.querySelector("#findbar");
     if (bar && !bar.hidden) return void document.querySelector("#find-next").click() || "";
@@ -245,13 +249,17 @@ action({
 });
 
 action({
-  id: "go_to_place", title: "Go to a heading or paragraph…", keys: ["mod+G", "F5"], mac: ["mod+alt+G", "F5"], palette: true, when: open,
-  run: async (app) => {
-    const answer = await app.ask({
-      title: "Go to", input: "", text: "The words of a heading, or the number of a paragraph.",
-      buttons: [{ label: "Cancel", value: null }, { label: "Go", value: "go", kind: "primary" }],
-    });
-    const place = answer?.value === "go" && answer.input.trim();
+  id: "go_to_place", title: "Go to a heading or paragraph…", keys: ["mod+G", "F5"], mac: ["mod+alt+G", "F5"], palette: true, when: open, effect: "view",
+  ai: { does: "Go to a chapter or heading by its words.", parameters: object({ place: text }, ["place"]) }, on: "text", revert: keepSelection,
+  run: async (app, args) => {
+    let place = args.place?.trim();
+    if (!place) {
+      const answer = await app.ask({
+        title: "Go to", input: "", text: "The words of a heading, or the number of a paragraph.",
+        buttons: [{ label: "Cancel", value: null }, { label: "Go", value: "go", kind: "primary" }],
+      });
+      place = answer?.value === "go" && answer.input.trim();
+    }
     if (!place) return "";
     const heading = app.editor.outline().find((o) => o.text.toLocaleLowerCase(app.lang).includes(place.toLocaleLowerCase(app.lang)));
     const from = /^\d+$/.test(place) ? app.editor.resolve({ unit: "paragraph", which: +place })[0].from
@@ -264,19 +272,19 @@ action({
 
 const moved = (to) => (app) => void app.editor.moveTarget({ unit: "paragraph" }, to) || "";
 
-editing("move_up", "Move the paragraph up", ["alt+shift+ArrowUp"], moved("up"), { mac: ["ctrl+shift+ArrowUp"] });
+editing("move_up", "Move the paragraph up", ["alt+shift+ArrowUp"], moved("up"), { mac: ["ctrl+shift+ArrowUp"], ai: { as: "move", args: { to: "up" } } });
 
-editing("move_down", "Move the paragraph down", ["alt+shift+ArrowDown"], moved("down"), { mac: ["ctrl+shift+ArrowDown"] });
+editing("move_down", "Move the paragraph down", ["alt+shift+ArrowDown"], moved("down"), { mac: ["ctrl+shift+ArrowDown"], ai: { as: "move", args: { to: "down" } } });
 
 const type = (app, characters) => void app.editor.edit((tr) => void tr.insertText(characters).scrollIntoView()) || "";
 
 // A Mac types a non-breaking space itself, with ⌥Space.
 
-editing("nbsp", "Non-breaking space", [], (app) => type(app, "\u00a0"), { word: ["mod+shift+Space"], wordMac: [] });
+editing("nbsp", "Non-breaking space", [], (app) => type(app, "\u00a0"), { word: ["mod+shift+Space"], wordMac: [], ai: { as: "insert_text", args: { text: "\u00a0" } } });
 
-editing("nbhyphen", "Non-breaking hyphen", ["mod+shift+Minus"], (app) => type(app, "\u2011"));
+editing("nbhyphen", "Non-breaking hyphen", ["mod+shift+Minus"], (app) => type(app, "\u2011"), { ai: { as: "insert_text", args: { text: "\u2011" } } });
 
 editing("insert_date", "Insert today's date", ["alt+shift+D"],
-  (app) => type(app, new Date().toLocaleDateString(app.lang, { day: "numeric", month: "long", year: "numeric" })), { mac: ["ctrl+shift+D"] });
+  (app) => type(app, new Date().toLocaleDateString(app.lang, { day: "numeric", month: "long", year: "numeric" })), { mac: ["ctrl+shift+D"], ai: { does: "Write today's date at the cursor." } });
 
 export default list;

@@ -33,36 +33,40 @@ const fn limits(first: f32, maybe: f32, sure: f32) -> Margins {
 }
 
 /// Models differ in how sure they are of themselves: architecture, up to how
-/// many billion parameters, margins. Chosen on the tuning cases, see
+/// many billion parameters, margins, and whether it is told of `other_command`
+/// among the tools. That makes it surer of the instructions which need it, but may
+/// also move the scores of stories: only for a model measured so. The others hear
+/// of it after they were scored, so that nothing more of a story is carried out.
+/// Chosen on the tuning cases, see
 /// experiments/assistant/RESULTS.md.
-const MARGINS: &[(&str, f64, Margins)] = &[
+const MARGINS: &[(&str, f64, Margins, bool)] = &[
     // Stories that sound like orders got up to 5.8, as much as many instructions:
     // it does little by itself and offers the rest.
-    ("gemma4", 5.0, limits(-3.0, 0.0, 6.0)),
+    ("gemma4", 5.0, limits(-3.0, 0.0, 6.0), false),
     // Such stories got up to 7.2 ("Rule three for young writers: Cut every
     // adverb"), three of four instructions more.
-    ("gemma4", 9.0, limits(-3.0, 1.0, 8.0)),
+    ("gemma4", 9.0, limits(-3.0, 1.0, 8.0), true),
     // The same, with more room: stories up to 2.9, instructions from 7.5.
-    ("gemma4", 30.0, limits(-3.0, 1.0, 5.0)),
+    ("gemma4", 30.0, limits(-3.0, 1.0, 5.0), false),
     // Mixes both up between -0.5 and 0.5.
-    ("qwen35", 3.0, limits(-4.0, 0.5, 1.0)),
+    ("qwen35", 3.0, limits(-4.0, 0.5, 1.0), false),
     // Careful: hardly an instruction gets less than -1, but stories got up to 2.9.
-    ("qwen35", 6.0, limits(-3.0, -1.0, 3.0)),
+    ("qwen35", 6.0, limits(-3.0, -1.0, 3.0), false),
     // One story of the tuning cases got more than 3, all others less than 0.5.
-    ("qwen35", 10.0, limits(-3.0, -1.0, 2.0)),
+    ("qwen35", 10.0, limits(-3.0, -1.0, 2.0), false),
     // Very sure of itself, also when wrong: stories up to 6.9, most instructions more.
-    ("qwen4exp", f64::MAX, limits(-3.0, 0.0, 7.0)),
+    ("qwen4exp", f64::MAX, limits(-3.0, 0.0, 7.0), false),
 ];
 
 /// For a model nobody measured: it offers much and carries out little.
 const UNKNOWN: Margins = limits(-3.0, 0.0, 8.0);
 
-fn margins(architecture: &str, parameters: u64) -> Margins {
+fn margins(architecture: &str, parameters: u64) -> (Margins, bool) {
     let billions = parameters as f64 / 1e9;
     MARGINS
         .iter()
-        .find(|(name, most, _)| *name == architecture && billions <= *most)
-        .map_or(UNKNOWN, |(.., margins)| *margins)
+        .find(|(name, most, ..)| *name == architecture && billions <= *most)
+        .map_or((UNKNOWN, false), |(.., margins, told)| (*margins, *told))
 }
 
 /// How much the second question counts beside the first.
@@ -86,6 +90,14 @@ pub struct Question {
     /// The user made clear that this is an instruction.
     #[serde(default)]
     sure: bool,
+    /// The second step: `tools` are the other functions, one of which is meant.
+    #[serde(default)]
+    other: bool,
+    /// What the first step took for the wish, and what is open and chosen now.
+    #[serde(default)]
+    what: String,
+    #[serde(default)]
+    state: String,
     /// For measuring with others than the table's.
     margins: Option<Margins>,
 }
@@ -97,34 +109,52 @@ pub struct Decide {
     /// The answers to the second question.
     app: Vec<LlamaToken>,
     book: Vec<LlamaToken>,
-    /// The grammar for the tools it was last made from.
-    grammar: Option<(Value, String)>,
+    /// The grammars for the tools they were last made from: of the first step and
+    /// of the second.
+    grammars: [Option<(Value, String)>; 2],
     margins: Margins,
+    /// `other_command` is among the tools of the opening.
+    told: bool,
 }
 
 impl Decide {
     pub fn new(engine: &Engine) -> Result<Decide> {
+        let (margins, told) = margins(
+            &engine.model.meta_val_str("general.architecture")?,
+            engine.model.n_params(),
+        );
         Ok(Decide {
             none: engine.single(&["[]", "[]\n"])?,
             some: engine.single(&["[{", "[{\"", "["])?,
             app: engine.single(&["app", "App"])?,
             book: engine.single(&["book", "Book"])?,
-            grammar: None,
-            margins: margins(
-                &engine.model.meta_val_str("general.architecture")?,
-                engine.model.n_params(),
-            ),
+            grammars: [None, None],
+            margins,
+            told,
         })
     }
 
-    fn grammar(&mut self, tools: &Value) -> Result<String> {
-        if self.grammar.as_ref().is_none_or(|(t, _)| t != tools) {
+    fn grammar(&mut self, tools: &Value, other: bool) -> Result<String> {
+        let kept = &mut self.grammars[usize::from(other)];
+        if kept.as_ref().is_none_or(|(t, _)| t != tools) {
             let grammar = json_schema_to_grammar(&prompts::calls_schema(tools))
                 .map_err(|_| Refusal::Other("the tools cannot be made into a grammar"))?;
-            self.grammar = Some((tools.clone(), grammar));
+            *kept = Some((tools.clone(), grammar));
         }
-        let (_, grammar) = self.grammar.as_ref().ok_or_else(|| anyhow!("no grammar"))?;
+        let (_, grammar) = kept.as_ref().ok_or_else(|| anyhow!("no grammar"))?;
         Ok(grammar.clone())
+    }
+
+    /// The fixed start of the first question.
+    fn opening(&self, engine: &Engine, tools: &Value) -> String {
+        let shown = if self.told {
+            tools.clone()
+        } else {
+            prompts::without_other(tools)
+        };
+        engine
+            .template
+            .opening(&prompts::decide_system(&shown), &prompts::examples(&shown))
     }
 
     /// Writes at least one call.
@@ -146,9 +176,9 @@ impl Decide {
     /// Reads the fixed starts of both questions, so that the first passage does
     /// not have to wait for it.
     pub fn prepare(&mut self, engine: &mut Engine, tools: &Value) -> Result<()> {
-        self.grammar(tools)?;
+        self.grammar(tools, false)?;
         engine.open(&second_opening(engine))?;
-        engine.open(&decide_opening(engine, tools))?;
+        engine.open(&self.opening(engine, tools))?;
         Ok(())
     }
 
@@ -207,7 +237,6 @@ impl Decide {
         before: &str,
         q: &Question,
     ) -> Result<Value> {
-        let grammar = self.grammar(&q.tools)?;
         let mut context = q.context.clone();
         if !before.is_empty() {
             let text = context["before"].as_str().unwrap_or_default();
@@ -221,7 +250,22 @@ impl Decide {
         if q.sure {
             user.push_str(prompts::SURE);
         }
-        let tokens = engine.tokens(&engine.template.question(&user), false);
+        if !self.told {
+            user.push_str(&prompts::also(&q.tools));
+        }
+        self.write(engine, opening, &user, q)
+    }
+
+    /// The calls written in answer to `user`.
+    fn write(
+        &mut self,
+        engine: &mut Engine,
+        opening: &str,
+        user: &str,
+        q: &Question,
+    ) -> Result<Value> {
+        let grammar = self.grammar(&q.tools, q.other)?;
+        let tokens = engine.tokens(&engine.template.question(user), false);
         let mut at = engine.open(opening)?;
         let batch = engine.read(&tokens, at)?;
         at += tokens.len();
@@ -236,9 +280,19 @@ impl Decide {
     /// `{"parts": [...]}` as the page gets them, each instruction with `score`,
     /// how sure the model was.
     pub fn answer(&mut self, engine: &mut Engine, q: &Question) -> Result<Value> {
+        if q.other {
+            let words = q.utterance.trim();
+            let system = prompts::other_system(&q.tools);
+            let opening = engine
+                .template
+                .opening(&system, &prompts::other_examples(&q.tools));
+            let user = prompts::other_user(&q.lang, words, &q.what, &q.state);
+            let calls = self.write(engine, &opening, &user, q)?;
+            return Ok(json!({ "parts": [{ "heard": words, "calls": calls }] }));
+        }
         // Made first: a grammar that cannot be built must not cost a long read.
-        self.grammar(&q.tools)?;
-        let opening = decide_opening(engine, &q.tools);
+        self.grammar(&q.tools, false)?;
+        let opening = self.opening(engine, &q.tools);
         if q.sure {
             let words = q.utterance.trim();
             let calls = self.calls(engine, &opening, words, "", q)?;
@@ -318,13 +372,7 @@ fn runs(scores: &[f32], limits: Margins) -> Vec<(usize, usize, Option<f32>)> {
     runs
 }
 
-/// The fixed starts of the two questions.
-fn decide_opening(engine: &Engine, tools: &Value) -> String {
-    engine
-        .template
-        .opening(&prompts::decide_system(tools), &prompts::examples(tools))
-}
-
+/// The fixed start of the second question.
 fn second_opening(engine: &Engine) -> String {
     engine
         .template
@@ -390,14 +438,14 @@ mod tests {
 
     #[test]
     fn each_model_has_its_margins() {
-        for (_, _, m) in MARGINS {
+        for (_, _, m, _) in MARGINS {
             assert!(m.first <= m.maybe && m.maybe <= m.sure, "{m:?}");
         }
         assert_ne!(
             margins("gemma4", 4_600_000_000),
             margins("gemma4", 7_500_000_000)
         );
-        assert_eq!(margins("gemma4", 90_000_000_000), UNKNOWN);
-        assert_eq!(margins("other", 1), UNKNOWN);
+        assert_eq!(margins("gemma4", 90_000_000_000), (UNKNOWN, false));
+        assert_eq!(margins("other", 1), (UNKNOWN, false));
     }
 }

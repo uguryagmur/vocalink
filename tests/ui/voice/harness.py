@@ -56,10 +56,14 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
       log.network.push([host, why]);
       return fn(true);
     },
+    async changeSettings(part) {
+      app.settings = await app.api("/api/settings", { method: "PATCH", json: part });
+      app.emit("settings");
+    },
     show: (panel) => log.shown.push(panel),
     async run(id, args = {}) {
       try {
-        const said = await actions.byId(id).run(app, args);
+        const { said } = await actions.perform(app, id, args);
         if (said) app.message(said);
       } catch (e) {
         app.message(e.message, { kind: "error" });
@@ -101,8 +105,13 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
     },
     openFile: async () => log.docs.push("openFile"),
     save: async (id) => log.docs.push("save"),
-    saveAs: async () => log.docs.push("saveAs"),
-    export: async () => log.docs.push("export"),
+    saveAs: async (id, format) => log.docs.push(["saveAs", format]),
+    export: async (id, format) => log.docs.push(["export", format]),
+    quit: async () => log.docs.push("quit"),
+    move(id, to) {
+      const at = tabs.findIndex((d) => d.id === id);
+      tabs.splice(to, 0, ...tabs.splice(at, 1));
+    },
     flush: async () => {},
     dealtWith: async (id, recordings) => void log.done.push(...recordings),
     setTitle: async (id, title) => (tabs.find((d) => d.id === id).title = title),

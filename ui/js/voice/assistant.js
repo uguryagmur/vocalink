@@ -1,8 +1,8 @@
 // Decides what a spoken passage is: words to write, or an instruction to carry
 // out. Instructions run as one unit that can be undone.
 
-import { byId, reopen, stateOf, tools } from "../actions.js";
-import { working } from "../actions/base.js";
+import { byId, OTHER, others, perform as act, reopen, situation, stateOf, titled, tools, understood, wantsTarget } from "../actions.js";
+import { quoted, working } from "../actions/base.js";
 import { assistantInUse } from "../core/engines.js";
 import * as intent from "./intent.js";
 import { learnNames } from "./names.js";
@@ -14,7 +14,7 @@ import { createReview } from "./review.js";
 const HINT = "To give instructions in your own words, download an assistant model.";
 const sentence = (s) => (/[.!?…]$/.test(s) ? s : s + ".");
 // What a list of calls would do, in words.
-const would = (calls) => calls.map(({ tool, args = {} }) => byId(tool)?.would?.(args) || byId(tool)?.title || tool).join(", then ");
+const would = (calls) => calls.map(({ tool, args = {} }) => tool === OTHER.name ? quoted(args.what || "") : byId(tool)?.would?.(args) || byId(tool)?.title || tool).join(", then ");
 // After these, what follows belongs to the document they show.
 const MOVES = ["new_document", "open_document", "switch_document"];
 
@@ -96,37 +96,68 @@ export function createAssistant(app) {
     }
   }
 
+  // The second step: which of the other functions and settings was meant. Only a
+  // title said plainly needs no model.
+  async function other(what, heard, lang) {
+    let calls = await titled(app, what) || await titled(app, heard);
+    if (!calls) {
+      if (!model()) throw new Error("I did not understand that. " + HINT);
+      app.emit("dictation", { state: "thinking" });
+      // The names of the other documents are nobody else's business.
+      const state = model() === "cloud" ? "" : situation(app);
+      const reply = await ask(false, { utterance: heard, what, lang, other: true, tools: await others(app), state });
+      if (!reply) throw new Error("Nothing was sent to the assistant");
+      if (reply.warning) throw new Error(reply.warning);
+      calls = reply.calls;
+    }
+    if (!calls?.length) throw new Error("I do not know how to do that");
+    return understood(calls).map(({ tool, args = {} }) => ({ tool, args: wantsTarget(tool) && !args.target ? { target: that(), ...args } : args }));
+  }
+
+  // The calls with those of the second step in place of each `other_command`.
+  async function resolved(calls, { words = "", heard = words, passage }) {
+    const list = [];
+    const before = app.docs.current && stateOf(app).doc;
+    for (const call of calls) {
+      if (call.tool === OTHER.name) list.push(...await other(call.args?.what || "", heard, passage?.lang || app.lang));
+      else list.push(call);
+    }
+    // The page may have been written on while the model was thinking.
+    const now = app.docs.current && stateOf(app).doc;
+    if (calls.some((c) => c.tool === OTHER.name) && now && !(before && now.eq(before)) && list.some((c) => byId(c.tool)?.effect === "text")) {
+      throw new Error("The text changed meanwhile");
+    }
+    return list;
+  }
+
   // Runs the calls in order. Returns what was said, how to take it all back and
   // why it stopped.
-  async function carryOut(calls, voice) {
+  async function carryOut(asked, voice) {
     const done = [], reverts = [], changes = [];
-    let failed = "";
+    let failed = "", calls = [];
+    try {
+      calls = await resolved(asked, voice);
+    } catch (e) {
+      failed = e.message;
+    }
     // Several changes are one Undo step, unless one of the calls goes through
     // the history itself.
     const gathered = calls.length > 1 && !calls.some((c) => byId(c.tool)?.history) && app.editor.gather();
     for (const { tool, args = {} } of calls) {
       try {
-        const entry = byId(tool);
-        if (!entry) throw new Error("I cannot do that.");
-        if (entry.when && !entry.when(app)) throw new Error(`“${entry.title}” is not possible right now.`);
-        const question = entry.confirm?.(app, args);
-        if (question && !await app.ask({
-          title: question, text: "You asked for this by voice.",
-          buttons: [{ label: "Cancel", value: false }, { label: "Yes", value: true, kind: "primary" }],
-        })) {
-          failed = "Cancelled";
-          break;
-        }
         const id = app.docs.current?.id;
         const was = id && stateOf(app);
         const before = was?.doc;
         const at = was && { from: was.from, to: was.to };
-        const revert = entry.revert?.(app, args);
-        const said = await entry.run(app, args, voice);
+        const { said, revert, cancelled } = await act(app, tool, args, voice);
+        if (cancelled) {
+          failed = "Cancelled";
+          break;
+        }
         if (said) done.push(said);
         const same = id && app.docs.current?.id === id;
         const after = same ? stateOf(app).doc : before;
-        if (revert) reverts.push({ on: entry.on, id, before, after, at, run: revert, args, told: said });
+        if (revert) reverts.push({ on: byId(tool).on, id, before, after, at, run: revert, args, told: said });
         else if (same && !after.eq(before)) {
           const change = {
             on: "text", id, before, after, at,
@@ -323,7 +354,7 @@ export function createAssistant(app) {
           job.failed = result.failed;
           const first = job.log.length;
           for (const revert of result.undo?.reverts || []) job.log.push({ ...revert, call: first + 1 });
-          if (step.calls.some((c) => MOVES.includes(c.tool))) job.target = app.docs.current?.id || job.target;
+          if (step.calls.some((c) => MOVES.includes(c.tool) || c.tool === OTHER.name)) job.target = app.docs.current?.id || job.target;
         }
         // "Do it instead" that did nothing: the words it took are written again.
         if (job.failed && step.instead !== undefined && !result?.undo) {
@@ -466,6 +497,8 @@ export function createAssistant(app) {
       return show(passage, words, "Not done, because you changed documents.");
     }
     if (plain) return run(passage, words, plain);
+    // Surely an instruction, and one that names what it wants: at once.
+    if (forced && await titled(app, words)) return run(passage, words, [{ tool: OTHER.name, args: { what: words } }]);
     if (!model()) {
       if (forced) return show(passage, words, "I did not understand that. " + HINT);
       if (!hinted) {

@@ -1,0 +1,42 @@
+# OTHERS, TUNE. For the second step: what the 28 tools cannot do. Written before any
+# result was seen. Descriptions and prompt are chosen on these.
+# language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
+# `cannot_network` is the right answer to whatever wants the internet, a service, a key.
+# @instruction
+en	Switch to the dark theme.	set_theme value=dark
+en	Could you make the page a bit bigger?	set_zoom value=larger || set_zoom value=1.15
+en	Turn on focus mode, please.	set_focus value=on
+en	Show me the earlier versions of this.	versions
+en	Save this as a Word file.	save_as format=docx
+en	Print this for me.	print
+en	Okay, quit the app.	quit
+en	Turn on the internet.	cannot_network
+en	Put in a page break here.	page_break
+en	Let me have double line spacing.	line_spacing line=2
+en	Add today's date.	insert_date
+en	Rename this document to Winter Garden.	rename_document title="Winter Garden"
+en	The voice reads too fast, slow it down.	set_rate value=slower
+en	Hide the sidebar.	set_sidebar value=off
+en	Use Georgia for the whole document.	set_font value=Georgia
+tr	Koyu temaya geç.	set_theme value=dark
+tr	Odak modunu aç.	set_focus value=on
+tr	Bunu Word dosyası olarak kaydet.	save_as format=docx
+tr	Belgeyi yazdır.	print
+tr	Uygulamadan çık.	quit
+tr	Buraya bugünün tarihini ekle.	insert_date
+tr	İnternete izin ver.	cannot_network
+de	Schalte auf das dunkle Design um.	set_theme value=dark
+de	Zeig mir die früheren Versionen.	versions
+# @story
+en	Switch on the dark lamp, she said, the one with the red shade.	-	The room smelled of paraffin.
+en	Show me your earlier versions of yourself, and I will show you mine.	-	They lay on the roof counting satellites.
+en	Quit while you are ahead.	-	Uncle Theo tapped the cards on the table.
+en	Turn up the volume and hide the evidence.	-	My brother heard the car in the drive.
+en	Print your name in block capitals and sign below the line.	-	Application form, notes for guidance.
+en	Let the light in. Make the room bigger, somehow.	-	Rules for a small flat:
+en	Change the voice you use with your father.	-	Dear Judith, may I give you one piece of advice?
+tr	Karanlığa geç, dedi yaşlı adam, orada seni kimse göremez.	-	Koridorun sonunda durdular.
+tr	Çık buradan, bir daha da gelme!	-	Kapıyı yüzüme çarptı.
+tr	Tarihi yaz, altına da imzanı at.	-	Memur kâğıdı bana doğru itti.
+de	Mach das Licht aus und schließ die Bibliothek ab.	-	Der alte Direktor reichte ihm den Schlüssel.
+de	Zeig mir, was du früher geschrieben hast, bat sie.	-	Er öffnete die Schublade.

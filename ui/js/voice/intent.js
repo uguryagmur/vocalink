@@ -11,6 +11,15 @@ import * as tr from "./phrases/tr.js";
 
 const PHRASES = { de, en, es, fr, tr };
 
+// Starts of words for what the assistant finds in its second step (the functions
+// and settings that are not among its tools): printing, looks, the program.
+const MORE = {
+  en: "quit|exit|print|export|allow|enable|disable|hide|zoom|theme|set|insert|indent|focus|pause|setting|shortcut|renam|landscape|portrait|version|slow|use|online|internet",
+  tr: "tema|odak|yazdır|çık|internet|büyüt|küçült|gizle|göster|ayar|sürüm|yavaş|hızlı|izin|kenar|tarih|girinti",
+  de: "schalt|zeig|druck|exportier|version|seite|design|einstellung|beend|größer|kleiner|langsam|schneller|internet|datum|fokus|benenn",
+};
+const stemsOf = (lang) => PHRASES[lang]?.stems && [...PHRASES[lang].stems, ...(MORE[lang]?.split("|") || [])];
+
 // Nobody gives a longer instruction.
 const LONG = 25;
 
@@ -21,7 +30,7 @@ const words = (lang, heard) => heard.toLocaleLowerCase(lang).split(/\s+/)
 export function could(lang, heard) {
   const said = words(lang, heard);
   if (!said.length || said.length > LONG) return false;
-  const stems = PHRASES[lang]?.stems;
+  const stems = stemsOf(lang);
   const joined = " " + said.join(" ");
   return !stems || stems.some((stem) => joined.includes(" " + stem));
 }

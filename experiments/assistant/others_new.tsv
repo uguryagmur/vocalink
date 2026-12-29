@@ -1,0 +1,46 @@
+# OTHERS, NEW. For the second step: what the 28 tools cannot do. Written before any
+# result was seen. Never tune on these.
+# language <TAB> heard <TAB> wanted <TAB> text before the cursor. Notation: see run.py.
+# `cannot_network` is the right answer to whatever wants the internet, a service, a key.
+# @instruction
+en	Can we go back to the light colours?	set_theme value=light
+en	I can hardly read this, zoom in a little.	set_zoom value=larger || set_zoom value=1.15 || set_size value=larger
+en	No more distractions, I only want to see the paragraph I'm writing.	set_focus value=on
+en	What did this document look like yesterday? Show me the old versions.	versions
+en	Give me a PDF, no, a Markdown copy in my downloads.	export format=markdown
+en	Send this page to the printer.	print
+en	Close the whole program, I'm done.	quit
+en	Allow this app to go online.	cannot_network
+en	Start a new page here.	page_break
+en	Set the paper to US letter.	set_paper value=letter
+en	Turn the page sideways, landscape I mean.	set_orientation value=landscape
+en	Call this document Letters to Ada.	rename_document title="Letters to Ada"
+en	Speak a bit quicker when you read to me.	set_rate value=faster
+en	Where are the documents I deleted?	trash
+en	Stop asking me before you change something, just do it.	set_review value=off
+en	I want to write five hundred words a day.	set_goal value=500
+en	Replace my API key with a new one.	cannot_network
+tr	Yazıları biraz büyüt, göremiyorum.	set_zoom value=larger || set_zoom value=1.15 || set_size value=larger || grow_font
+tr	Bu belgenin eski sürümlerini göster.	versions
+tr	Satır aralığını bir buçuk yap.	line_spacing line=1.5
+tr	Kenar çubuğunu gizle.	set_sidebar value=off
+tr	Belgenin adını Uzun Kış olarak değiştir.	rename_document title="Uzun Kış"
+tr	Daha yavaş oku.	set_rate value=slower
+tr	Ayarları aç.	settings
+de	Druck das bitte aus.	print
+de	Mach die Seitenleiste zu.	set_sidebar value=off
+de	Füg hier einen Seitenumbruch ein.	page_break
+# @story
+en	Go dark, the captain whispered, and every lamp on deck went out.	-	The frigate was two miles off.
+en	Zoom out far enough and every quarrel looks small.	-	My grandmother flew once, in 1961.
+en	Hide the letters before she comes down.	-	Father folded the page and looked at the stairs.
+en	Allow yourself one bad page a day.	-	What I tell every beginner:
+en	Close the shop at six and leave the key with Omar.	-	Notes for the new assistant.
+en	Keep the recordings for a month, then wipe the tape.	-	Archive rules, item four.
+en	Landscape or portrait, she did not care, as long as he painted.	-	The studio had no heating.
+tr	Eski hâlini göster bana, diye fısıldadı aynaya.	-	Saçlarını topladı.
+tr	Pencereyi büyütün, duvarı da beyaza boyayın.	-	Mimar planı masaya serdi.
+tr	Yavaş oku, acelemiz yok, dedi annem.	-	Mektubu titreyen ellerle açtım.
+tr	İzin ver de anlatayım.	-	Ona sırtımı döndüm.
+de	Mach das Fenster größer, sagte der Architekt, dann reden wir weiter.	-	Der Plan lag auf dem Boden.
+de	Blättere um und lies, was dort steht.	-	Sie reichte mir das alte Buch.

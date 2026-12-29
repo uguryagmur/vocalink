@@ -23,6 +23,7 @@ from harness import Page  # noqa: E402
 from sound import speech_like, wav  # noqa: E402
 
 TOOLS = ROOT / "experiments" / "assistant" / "tools.json"
+OTHERS_FILE = TOOLS.with_name("others.json")
 
 
 def load_cases():
@@ -54,14 +55,16 @@ OTHERS = ("save_as export print rename_document next_tab previous_tab toggle_dic
           "underline strikethrough subscript superscript grow_font shrink_font grow_font_point shrink_font_point clear_format "
           "copy_format paste_format paste_plain indent_more indent_less line_spacing page_break link repeat replace_text find_next "
           "go_to_place move_up move_down nbsp nbhyphen insert_date pause_reading read_next read_previous read_faster read_slower palette library sidebar versions "
-          "settings models shortcuts setup theme focus_mode quit write_down go_to_card").split()
+          "settings models shortcuts setup theme focus_mode quit write_down go_to_card "
+          "delete_document trash recordings move_tab letters set_option own_command").split()
 
 
 def test_the_list(open_page):
     p = open_page()
     ids = p.js("actions.actions.map(a => a.id)")
     equal("exactly the ids of the contract, once each", sorted(ids), sorted(KEYED + OTHERS))
-    equal("those for the voice", p.js("actions.tools(app).map(t => t.name)"), KEYED)
+    equal("those for the voice", p.js("actions.tools(app).map(t => t.name)"), [*KEYED, "other_command"])
+    equal("others.json too", p.js("actions.others(app)"), json.loads(OTHERS_FILE.read_text(encoding="utf-8")))
     equal("tools.json is made from actions.js (--write-tools)", p.js("actions.tools(app)"), json.loads(TOOLS.read_text(encoding="utf-8")))
     p.js("app.languages = [{code: 'en'}, {code: 'de'}]")
     equal("the languages come from the app", p.js("actions.tools(app).find(t => t.name === 'set_language').parameters.properties.language.enum"), ["en", "de"])
@@ -293,7 +296,7 @@ def test_flow(open_page):
     equal("asked, and taken as dictation", [len(p.fake.asked), p.texts()[0].endswith("She told him to delete it.")], [1, True])
     sent = p.fake.asked[-1]
     equal("what the model gets", [sent["utterance"], sent["model"], sent["lang"], len(sent["tools"]), sorted(sent["context"])],
-          ["She told him to delete it.", "helper", "en", len(KEYED), ["after", "before", "mode", "selection", "title"]])
+          ["She told him to delete it.", "helper", "en", len(KEYED) + 1, ["after", "before", "mode", "selection", "title"]])
     p.hear("Delete the house, comma.", text="Delete the house,", raw="Delete the house comma")
     equal("decided with what was heard, written with the punctuation", [p.fake.asked[-1]["utterance"], p.texts()[0].endswith("Delete the house,")],
           ["Delete the house comma", True])
@@ -1146,7 +1149,7 @@ def test_dictation(open_page):
     told = states(p)
     check("level, state and what was heard are told", any(s.get("level", 0) > 0 for s in told)
           and any(s.get("state") == "listening" for s in told) and any(s.get("heard") == "From the microphone." for s in told), told[:3])
-    equal("the assistant is got ready", [p.fake.prepared[0]["model"], len(p.fake.prepared[0]["tools"])], ["helper", len(KEYED)])
+    equal("the assistant is got ready", [p.fake.prepared[0]["model"], len(p.fake.prepared[0]["tools"])], ["helper", len(KEYED) + 1])
     p.js("app.dictation.stop()")
     check("stopping leaves nothing behind", p.js("app.dictation.finished()") and not p.js("app.dictation.busy"))
     p.js("app.prefs.set('engine', 'cloud')")
@@ -1327,7 +1330,8 @@ def main():
             if write:
                 page = Page(browser, f"{address(port)}/?k={key}")
                 TOOLS.write_text(json.dumps(page.js("actions.tools(app)"), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-                print("wrote", TOOLS)
+                OTHERS_FILE.write_text(json.dumps(page.js("actions.others(app)"), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                print("wrote", TOOLS, OTHERS_FILE)
                 tests = []
             for test in tests:
                 print("--", test.__name__[5:], flush=True)

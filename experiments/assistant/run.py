@@ -17,6 +17,9 @@ checked against these cases by `tests/ui/voice.py filter`.
 
 A case is: language, what was heard, what is wanted, optionally the text before
 the cursor. " | " separates story and instructions said in one breath, in both.
+A wish that is none of the tools is answered in two steps, as in the app: the first
+chooses `other_command`, the second one of others.json (others_*.tsv has such cases).
+
 "-" is story. Otherwise calls separated by ";", each a tool name with `key=value`
 arguments, "||" between answers that are equally right. A target is
 unit:which[:count[:containing]], "/" separates allowed values, "*" is anything not
@@ -333,8 +336,35 @@ class Helper:
         self.child.wait()
 
 
+# What the page says is open and chosen, for the second step.
+STATE = "documents open: \"The house\", \"Notes\"; this one is rich text; text selected: no; theme=auto; zoom=1; focus=off; sidebar=on; rate=1"
+
+
+def second_step(helper, rows):
+    """Asks which of the other functions was meant, wherever the first step chose `other_command`. Returns how long each took."""
+    tools, took = json.loads((HERE / "others.json").read_text(encoding="utf-8")), []
+    for row in rows:
+        for part in row["parts"]:
+            key = "calls" if "calls" in part else "maybe"
+            calls = part.get(key) or []
+            if not any(c["tool"] == "other_command" for c in calls):
+                continue
+            found = []
+            for call in calls:
+                if call["tool"] == "other_command":
+                    reply, seconds = helper.ask({"op": "decide", "other": True, "lang": row["lang"], "utterance": part.get("heard") or part["text"],
+                                                 "what": call["args"]["what"], "state": STATE, "tools": tools})
+                    assert "error" not in reply, (row, reply)
+                    took.append(seconds)
+                    found += reply["parts"][0]["calls"]
+                else:
+                    found.append(call)
+            part.update({"first": calls, key: found})
+    return took
+
+
 def decide(args):
-    tools = json.loads((HERE / "tools.json").read_text(encoding="utf-8"))
+    tools = json.loads(pathlib.Path(args.tools).read_text(encoding="utf-8"))
     helper = Helper(args.model, args.kv, args.helper)
     _, first = helper.ask({"op": "prepare", "tools": tools})
     helper.forget()
@@ -353,7 +383,7 @@ def decide(args):
             print(f"stopped after {len(rows)} of {len(chosen)} cases; the same command goes on")
             break
         request = {"op": "decide", "lang": case["lang"], "utterance": case["heard"].replace(" | ", " "),
-                   "tools": tools, "context": {"before": case["before"]}}
+                   "tools": tools, "context": {"before": case["before"]}, "sure": args.sure}
         if args.margins:
             request["margins"] = dict(zip(("first", "maybe", "sure"), args.margins))
         reply, took = helper.ask(request)
@@ -363,12 +393,19 @@ def decide(args):
             words, lead = request["utterance"], reply["lead"]
             part = {"heard": words, "calls": reply["calls"], "score": lead} if reply["calls"] else {"text": words}
             reply = {"parts": [part], "leads": [lead], "scores": [lead]}
+        if args.sure:
+            reply.update(leads=[], scores=[])
         rows.append({**case, "parts": reply["parts"], "leads": reply["leads"], "scores": reply["scores"], "seconds": round(took, 2)})
         if out:
             out.write(json.dumps(rows[-1], ensure_ascii=False) + "\n")
             out.flush()
+    asked = second_step(helper, rows)
+    if out and asked:
+        pathlib.Path(args.save).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     peak = helper.peak()
     helper.close()
+    if asked:
+        print(f"second step {len(asked)} times: the first {asked[0]:.1f} s (it reads the list), then {statistics.median(asked[1:] or asked):.1f} s median")
     report(rows, show=args.show, by=args.by)
     seconds = [r["seconds"] for r in rows]
     print(f"start {helper.start:.1f} s, reading the tools {first:.1f} s, then {statistics.median(seconds):.2f} s median, "
@@ -400,6 +437,7 @@ def main():
     parser.add_argument("what", choices=["decide", "show", "sweep", "compare", "table", "write"])
     parser.add_argument("files", nargs="+", help="for decide and write the model comes first")
     parser.add_argument("--helper", default=str(HELPER))
+    parser.add_argument("--tools", default=str(HERE / "tools.json"))
     parser.add_argument("--kv", default="f16", choices=["f16", "q8"])
     parser.add_argument("--margins", type=numbers)
     parser.add_argument("--every", type=int, default=1, help="only every so many-th case")
@@ -407,6 +445,7 @@ def main():
     parser.add_argument("--seconds", type=int, help="stop after so long")
     parser.add_argument("--save", help="keep the answers here, and go on with what is there")
     parser.add_argument("--show", action="store_true")
+    parser.add_argument("--sure", action="store_true", help="as if said with the instruction key held")
     parser.add_argument("--by", choices=["kind", "lang"])
     args = parser.parse_args()
     if args.what in ("decide", "write"):
