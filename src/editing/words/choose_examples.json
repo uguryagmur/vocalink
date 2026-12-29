@@ -1,0 +1,9 @@
+[
+  ["A: The dog wagged it's tail and lay down.\n\nB: The dog wagged its tail and lay down.\n\nThe difference: A has “wagged it's tail”, B has “wagged its tail”.", "B"],
+  ["A: He was tired, and cold, and a long way from home.\n\nB: He was tired and cold and a long way from home.\n\nThe difference: A has “was tired, and cold, and a long”, B has “was tired and cold and a long”.", "C"],
+  ["A: Nobody has seen her since Friday.\n\nB: Nobody have seen her since Friday.\n\nThe difference: A has “Nobody has seen”, B has “Nobody have seen”.", "A"],
+  ["A: \"I ain't going,\" said Bill.\n\nB: \"I am not going,\" said Bill.\n\nThe difference: A has “\"I ain't going,\"”, B has “\"I am not going,\"”.", "C"],
+  ["A: Sie wußte, das er lügt.\n\nB: Sie wußte, dass er lügt.\n\nThe difference: A has “wußte, das er”, B has “wußte, dass er”.", "B"],
+  ["A: The report was started in May.\n\nB: The report was begun in May.\n\nThe difference: A has “was started in”, B has “was begun in”.", "C"],
+  ["A: We bought bread, milk and a newspaper.\n\nB: We bought bread, milk and and a newspaper.\n\nThe difference: A has “milk and a”, B has “milk and and a”.", "A"]
+]

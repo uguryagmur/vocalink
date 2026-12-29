@@ -52,6 +52,16 @@ fn name(path: &Path) -> &str {
 }
 
 impl Store {
+    /// Where AI Editing keeps its jobs, each in a folder named by the document.
+    pub fn editing(&self) -> PathBuf {
+        self.root.join("editing")
+    }
+
+    /// Whether the document is in the library, not in the trash.
+    pub fn has(&self, id: &str) -> bool {
+        self.path(id).is_ok_and(|p| p.is_file())
+    }
+
     fn trashed_path(&self, id: &str) -> Result<PathBuf> {
         check_id(id)?;
         Ok(self.root.join("trash").join(format!("{id}.json")))
@@ -108,8 +118,8 @@ impl Store {
         Ok(out)
     }
 
-    /// Delete for good: the document, its versions, the copies of its files and
-    /// its recordings. The document leaves the trash last, so that what failed
+    /// Delete for good: the document, its versions, the copies of its files, its
+    /// recordings and what the assistant suggested for it. The document leaves the trash last, so that what failed
     /// can be tried again.
     pub fn forget(&self, id: &str) -> Result<()> {
         // Nobody is writing a copy of its file meanwhile.
@@ -137,6 +147,7 @@ impl Store {
         remove(&versions)?;
         // Nobody dictates into a document in the trash.
         remove(&self.root.join("audio").join(id))?;
+        remove(&self.editing().join(id))?;
         remove(&self.root.join("docs").join(format!("{id}.tmp")))?;
         remove(&trashed)?;
         sync_folder(&trashed);

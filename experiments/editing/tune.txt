@@ -1,0 +1,254 @@
+# Passages for choosing how the editor works. Everything may be looked at.
+#
+# "## id language source" starts a passage; paragraphs are separated by an empty line.
+# {wrong=>right} is a mistake put in, with its right form; "|" separates forms that
+# are equally right. The clean text has the right form, the other one the wrong form.
+
+## austen en published
+It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.
+
+However little known the feelings or views of such a man may be on his first entering a {neighborhod=>neighbourhood}, this truth is so well fixed in the minds of the surrounding families, that he is considered as the rightful property of some one or other of their daughters.
+
+"My dear Mr. Bennet," said his lady to him one day, "have you heard that Netherfield Park is let at last?"
+
+Mr. Bennet replied that he had not.
+
+"But it is," returned she; "for Mrs. Long has just been here, and she told me all about it."
+
+Mr. Bennet made no answer.
+
+"Do not you want to know who {have=>has} taken it?" cried his wife, impatiently.
+
+"You want to tell me, and I have no objection to hearing it."
+
+This was invitation enough.
+
+"Why, my dear, you must know, Mrs. Long says that Netherfield is taken by a young man of large fortune from the north of England; that he came down on Monday in a chaise and four to see the place, and was so much delighted with it that he agreed with Mr. Morris {immediatly=>immediately}; that he is to take possession before Michaelmas, and some of his servants are to be in {the the=>the} house by the end of next week."
+
+## doyle en published
+To Sherlock Holmes she is always the woman. I have seldom heard him mention her under any other name. In his eyes she eclipses and predominates the whole of her sex. It was not that he felt any emotion akin to love for Irene Adler. All emotions, and that one particularly, were abhorrent to his cold, precise but admirably balanced mind. He was, I take it, the most perfect reasoning and observing machine that the world has seen, but as a lover he would have placed himself in a false position. He never spoke of the softer passions, save with a gibe and a sneer. They were admirable things for the {observor=>observer}, excellent for drawing the veil from men's motives and actions. But for the trained reasoner to admit such intrusions into his own delicate and finely adjusted temperament was to introduce a distracting factor which might throw a doubt upon all his mental results. Grit in a sensitive instrument, or a crack in one of his own high-power lenses, would not be more disturbing {then=>than} a strong emotion in a nature such as his. And yet there was but one woman to him, and that woman was the late Irene Adler, of dubious and questionable memory.
+
+I had seen little of Holmes lately. My marriage had drifted us away from each other. My own complete happiness, and the home-centred interests which rise up around the man who first finds himself master of his own establishment, {was=>were} sufficient to absorb all my attention, while Holmes, who loathed every form of society with his whole Bohemian soul, remained in our lodgings in Baker Street, buried among his old books.
+
+## melville en published
+Call me Ishmael. Some years ago, never mind how long precisely, having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul; whenever I find myself {involuntarilly=>involuntarily} pausing before coffin warehouses, and bringing up the rear of every funeral I meet; and especially whenever my hypos get such an upper hand of me, that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking {peoples=>people's} hats off, then, I account it high time to get to sea as soon as I can. This is my substitute for pistol and ball. With a philosophical flourish Cato throws himself upon his sword; I quietly take to the ship. There is nothing surprising in this. If they but knew it, almost all men in their degree, some time or other, {cherishes=>cherish} very nearly the same feelings towards the ocean with me.
+
+## dickens en published
+Marley was dead: to begin with. There is no doubt whatever about that. The register of his burial was signed by the clergyman, the clerk, the undertaker, and the chief mourner. Scrooge signed it: and Scrooge's name was good upon 'Change, for anything he chose to put his hand to. Old Marley was as dead as a door-nail.
+
+Mind! I don't mean to say that I know, of my own {knowlege=>knowledge}, what there is particularly dead about a door-nail. I might have been inclined, myself, to regard a coffin-nail as the deadest piece of ironmongery in the trade. But the wisdom of our ancestors is in the simile; and my unhallowed hands shall not disturb it, or the Country's done for. You will therefore permit me to repeat, emphatically, that Marley was as dead as a door-nail.
+
+Scrooge knew he was dead? Of course he did. How could it be otherwise? Scrooge and he were partners for I don't know how many years. Scrooge was his sole executor, his sole administrator, his sole assign, his sole residuary legatee, his sole friend, and sole mourner. And even Scrooge was not so dreadfully cut up by the sad event, but that he was an excellent man of business on the very day of the funeral, and solemnised it with an undoubted bargain.
+
+## ferry en fiction
+The ferry was late, and the men on the pier had stopped pretending not to mind. Halloran counted the crates again. Eleven. There had been twelve at breakfast.
+
+"Somebody's moved one," he said.
+
+"Somebody's {ate=>eaten} one, more like." Pru sat on a bollard with her boots off, wringing out a sock. "It was plums."
+
+"It was not plums. It was a compass."
+
+She thought about this. Behind her the water was the colour of old tin, and the gulls were walking about on it as if it were solid, which in places it nearly was. "Well," she said, "you {can not=>can't|cannot} eat a compass."
+
+"No."
+
+"So somebody's moved one."
+
+Halloran put his pencil behind his ear, where there was already a pencil. He had been a careful man once. He'd had a desk and a lamp, and a woman named Ottilie who brought him the ledgers in the morning and took them away at night, and in nineteen years not one figure had been out of {it's=>its} column. Then the bank had gone, and Ottilie with it, and now he {stand=>stood} on a pier with eleven crates and a wet girl.
+
+The horn went, out past the point. Everyone looked up, and everyone looked {dissapointed=>disappointed}, because it was the wrong horn.
+
+## kitchen en fiction
+My grandmother kept the good knives in a drawer that stuck. You had to lift it and swear at it a little, in Greek, and then it came. When I was six I thought the swearing was the key.
+
+She cooked the way other people argue. Everything went in the pan at once and was dealt with. She never measured, never tasted, never sat down until the rest of us {was=>were} finished, and then she ate standing at the sink, out of the pan, with the bread, looking at the yard.
+
+"What's out there, Yiayia?"
+
+"Weeds."
+
+There was a fig tree out there, and a bath with no taps, and my grandfather's bicycle. He had leaned it on the wall one evening in 1981 and gone in to lie down. She would not have it moved. The ivy had it by the wheels now. Every spring my uncle said that he would clear the yard, and every spring she {tell=>told} him he would do no such thing, and he went home with a bag of lemons looking {releived=>relieved}.
+
+I have the knives. The drawer went {too=>to} my cousin, who had it planed. It opens now like any other drawer, she says, and she sounds sorry about it.
+
+## orbit en article
+Every ninety minutes or so, the International Space Station goes round the Earth, and every ninety minutes the people inside it get a sunrise. They stop looking after a while. One astronaut told me that what he missed was not sunrises at all but weather: being surprised by rain.
+
+The station has been lived in without a break since November 2000. That is a long time to keep a house going when every screw has to be sent up by rocket. Its oldest parts were designed in the 1980s, and it shows. There are laptops taped to walls. There are {cable's=>cables} running through hatches that were meant to be shut. Air leaks out, slowly, from a crack in the Russian segment that nobody {have=>has} quite managed to close.
+
+What comes next is not settled. NASA wants to buy time on private stations instead of owning one, much as it now buys seats on private capsules. Several companies {has=>have} drawings. One or two have hardware. None has a station.
+
+Some engineers worry about the gap. If the old station comes down in 2030 and the new ones are late, there will be nowhere to go, and skills that took thirty years to build will {dissapear=>disappear} in three.
+
+## bread en article
+A sourdough starter is flour, water and patience. Mix equal weights of the first two in a jar, leave it on the counter, and in a week or so the yeasts that were on the grain all along will have woken up and got to work.
+
+Most failures have the same cause: people give up on day four. The jar bubbles wildly on day two, which is exciting, and then goes flat, which is not. Those first bubbles come from bacteria you don't want. They make the jar sour, the sourness kills them, and only then {does=>do} the yeasts get their turn. So the quiet days are not the end. They are when it starts.
+
+Feed it once a day. Throw away half, add 50 grams of flour and 50 grams of water, and stir. If your kitchen is cold, use {luke warm=>lukewarm} water; if it is hot, feed it twice. Rye flour helps, because it carries more yeast {then=>than} white.
+
+You will know that it is ready when it doubles within six hours of a feed, two days {in row=>in a row}. Drop a spoonful into a glass of water. If it floats, bake. If it sinks, wait a day. It has waited longer for you.
+
+## landlord en letter
+Dear Mr Okafor,
+
+I am writing about the boiler at 14 Tennyson Road, which stopped working on Friday 3 January and has not worked since. This is the third time since October.
+
+Your engineer came on Monday. He was very pleasant, but he told me that the part he needs is no longer made, and that he had said the same to your office in {Novemeber=>November}. I would like to know why nobody told us.
+
+We have two electric heaters. They cost about £9 a day to run, and they warm one room each. My son is four and has asthma. We have been sleeping in the kitchen.
+
+I am asking for three things. First, a date by which the boiler will be replaced, not repaired. Second, the cost of the heaters since 3 January, for which I {enclosed=>enclose|am enclosing} the meter readings. Third, somebody's direct number, so that I don't have to explain all this from the beginning each time I {rings=>ring}.
+
+If I have not heard from you by Wednesday the 15th, I will ask the council's housing team to inspect. I would rather not. You have been a fair landlord for six years, and I expect this one {have=>has} simply been missed.
+
+Yours sincerely,
+
+Dorota Lis
+
+## committee en email
+Hi all,
+
+Thanks for coming on Tuesday, and thanks to Beth for the cake. Quick notes while I still remember.
+
+The hall is booked for Saturday 14 June, from 9 until 6. We can get in the evening before to put up tables, but somebody has to collect the key from Mr Pym, who {go=>goes} to bed at eight. Volunteers?
+
+Raffle: we've got nine prizes and need about twenty. Please ask at work. Last year the {dentists=>dentist's} electric toothbrush made more than everything else put together, so don't be shy.
+
+Money: we have £312.40 in the account. The insurance is £95 and is due before the end of the month. I'll pay it on Friday unless anyone shouts.
+
+The one thing we didn't settle was the band. Raj's brother can do it for nothing but only knows about eleven songs. The other lot want £200 and know lots, but their drummer is the one who fell off the stage in Harpenden. Let me know what you think by Sunday and I'll go with {which ever=>whichever} gets more votes.
+
+Next meeting is Tuesday 6 May, 7.30, at {are=>our} house. Bring a chair.
+
+Love,
+Judith
+
+## vaccine en nonfiction
+In the summer of 1796, Edward Jenner took a little matter from a sore on the hand of a milkmaid, Sarah Nelmes, and scratched it into the arm of an eight-year-old boy. The boy was James Phipps, the son of Jenner's gardener. He had a slight fever, and a headache, and then he was well. Six weeks later Jenner gave him smallpox.
+
+Nothing happened. That nothing is one of the most important events in the history of medicine.
+
+It is easy now to be appalled, and we should be, a little. Nobody asked the boy. But it helps to know what the usual thing was. For most of the century, people who could afford it had themselves infected with smallpox on purpose, {form=>from} a mild case, in the hope of a mild case. It worked often enough to be worth it. About one in fifty died. Jenner himself had been through it at eight, starved and bled beforehand and kept in a stable with the others, and he {remember=>remembered} it all his life.
+
+So he was not the first {too=>to} think of protecting people from smallpox, nor even the first to use cowpox; a farmer called Benjamin Jesty had done it to his own wife twenty years earlier, with a knitting needle. What Jenner did was test it, write it down, and keep {writting=>writing} until people listened.
+
+## lift en dialogue
+"It's stopped."
+
+"It hasn't stopped. It's thinking."
+
+"Lifts don't think, Marcus."
+
+"This one does. It's Swedish." He pressed the button for nine again, and the button lit up, and nothing else happened. "See? It knows where we want to go."
+
+Imogen put down the cake. It had been a good cake at four o'clock. "Is there a phone?"
+
+"There's a picture of a phone."
+
+"Press the picture of the phone."
+
+He pressed it. A long way off, a bell {rung=>rang}, twice, and gave up.
+
+"Right," she said. She sat on the floor, with some care, because of the dress. "How long have you known my sister?"
+
+"What? Since, I don't know. March?"
+
+"And you're going to marry her. In," she looked at her watch, "forty minutes."
+
+"If the lift gets there."
+
+"If the lift gets there," Imogen agreed. She pulled the ribbon off the box. "Have you got a fork? No. Well, wash {you're=>your} hands on something. There is one thing about Philippa that somebody {should of=>should have} told you in March."
+
+## cay tr article
+Türkiye'de çay, bir içecekten çok bir saat gibidir. Sabah kahvaltısında içilir, işe varınca içilir, misafir gelince içilir, misafir gidince arkasından bir bardak daha içilir. Rize'de yaşayan teyzem, günün ilk bardağını saat beşte koyar ve o bardağı kimseyle {konuşmadn=>konuşmadan} bitirir.
+
+İyi çay demlemek için üç şey gerekir: taze su, sabır ve kısık ateş. Suyu iki kez kaynatmayın. Demliği önce sıcak suyla çalkalayın, sonra kişi başına bir tatlı kaşığı çay koyun. Üzerine kaynar suyu yavaşça dökün ve en az on beş dakika bekleyin. Bu sürede kapağı açıp bakmak isteyeceksiniz; {bakmayin=>bakmayın}.
+
+Çay bitkisi ülkeye sanıldığı kadar eski bir tarihte gelmedi. İlk ciddi denemeler 1920'lerde yapıldı, ilk fabrika 1947'de Rize'de açıldı. Ondan önce bu topraklarda herkes kahve {içiyordular=>içiyordu}. Kahve pahalanınca çay {onun un=>onun} yerini aldı ve bir daha geri vermedi.
+
+Bugün kişi başına yılda üç buçuk kilodan fazla çay düşüyor. Teyzem bu rakamı duyunca güldü. "O kadarını ben ocak ayında içiyorum," dedi.
+
+## istasyon tr fiction
+Tren gece yarısını biraz geçe durdu. İstasyonun tek lambası yanıyordu, onun altında da bir köpek uyuyordu. Kemal bavulunu indirdi, sonra kendi indi. Kondüktör ona baktı, bir şey söyleyecek gibi oldu, vazgeçti.
+
+"Burada mı ineceksiniz?" dedi sonunda.
+
+"Burada indim zaten."
+
+Tren {gitdi=>gitti}. Sesi uzun süre ovada kaldı. Kemal bir süre bekledi; kendisini almaya kimsenin gelmeyeceğini biliyordu, ama yine de bekledi, çünkü mektupta geleceğini yazmıştı ve insan yazdığı şeyin bir karşılığı olsun istiyor.
+
+Köpek başını kaldırdı.
+
+"{Herkez=>Herkes} uyuyor mu?" diye sordu Kemal.
+
+Köpek de uyudu.
+
+Yolu hatırlıyordu. Önce değirmen, sonra köprü, sonra babasının diktiği kavaklar. Değirmen yıkılmıştı. Köprü duruyordu ama altında su yoktu. Kavakları göremedi; belki karanlıktandı, belki de artık yoktular. Evin önüne geldiğinde saat ikiye geliyordu. Işık yanıyordu. Kapıyı çalmadan önce elini cebine attı ve mektubu {buldum=>buldu}. Onu hiç göndermemişti.
+
+## garten de article
+Wer im März zu früh sät, sät zweimal. Das hat mein Nachbar gesagt, der seit vierzig Jahren denselben Garten hat, und ich habe es ihm nicht geglaubt. Die Sonne schien, die Erde war trocken, und im Baumarkt standen die Tütchen gleich neben der Kasse.
+
+Also kamen die Bohnen am 20. März in die Erde. Am 4. April waren sie {errfroren=>erfroren}. Mein Nachbar hat nichts gesagt. Er hat nur kurz über den Zaun geschaut und dann {seine=>seinen} Spaten geputzt.
+
+Bohnen brauchen einen Boden, der wärmer ist als zehn Grad, und zwar auch nachts. Man kann das messen, ein altes Bratenthermometer genügt. Man kann aber auch warten, bis der Flieder blüht. Salat, Spinat und Radieschen sind weniger empfindlich, sie dürfen schon Anfang April hinaus. Tomaten dagegen gehören erst nach den Eisheiligen ins Freie, also nach dem 15. Mai, egal wie warm es vorher war.
+
+Ich habe die Bohnen ein zweites Mal gesät, am 12. Mai. Im August hatten wir so viele, {das=>dass} ich dem Nachbarn einen Korb hinübergetragen habe. Er hat sich bedankt. Dann hat er gefragt, wann ich {den=>denn} den Knoblauch setzen wolle.
+
+## samsa de published
+Als Gregor Samsa eines Morgens aus unruhigen Träumen erwachte, fand er sich in seinem Bett zu einem ungeheueren Ungeziefer verwandelt. Er lag auf seinem panzerartig harten Rücken und sah, wenn er den Kopf ein wenig hob, seinen gewölbten, braunen, von bogenförmigen Versteifungen geteilten Bauch, auf dessen Höhe sich die Bettdecke, zum {gänzlichem=>gänzlichen} Niedergleiten bereit, kaum noch erhalten konnte. Seine vielen, im Vergleich zu seinem sonstigen Umfang kläglich dünnen Beine flimmerten ihm hilflos vor den Augen.
+
+»Was ist mit mir geschehen?« dachte er. Es war kein Traum. Sein Zimmer, ein richtiges, nur etwas zu kleines Menschenzimmer, lag ruhig zwischen den vier wohlbekannten Wänden. Über dem Tisch, auf dem eine auseinandergepackte Musterkollektion von Tuchwaren ausgebreitet war – Samsa war Reisender –, hing das Bild, das er vor kurzem aus einer illustrierten Zeitschrift ausgeschnitten und in einem hübschen, vergoldeten Rahmen untergebracht {hat=>hatte}. Es stellte eine Dame dar, die, mit einem Pelzhut und einer Pelzboa versehen, aufrecht dasaß und einen schweren Pelzmuff, in dem ihr ganzer Unterarm verschwunden war, dem Beschauer entgegenhob.
+
+## museum en article
+The smallest museum in the county is a phone box. It stands outside the post office in Little Marden, it is painted green, and it holds, at the last count, forty-one objects and a visitors' book.
+
+Doreen Askew has the key. She is eighty-three, and she started the museum in 2012, when the phone company wanted to take the box away and the parish council wanted it gone. She bought it for a pound. "They thought that I was joking," she says. "Then I asked for a receipt."
+
+The collection changes with the seasons and with what people bring. This month there is a tin of 1940s tooth powder, three medals, a photograph of a flood, and a shoe. The shoe {were=>was} found in a chimney. Nobody knows who put it there, or why, but it is a child's, and very worn, and people tend to look at it longer than at the {meddals=>medals}.
+
+Admission is free. There is room for one visitor at a time, or two if they are fond of each other. In a good week, thirty people come. One man drove from Aberdeen. He stayed for four minutes, Doreen says, signed the book, and said it was better {then=>than} the Louvre, because {their=>there} had been no queue.
+
+## storm en fiction
+By noon the wind had got into the house. It came under the doors and down the chimney, and it lifted the rug in the hall an inch off the boards and laid it down again, over and over, like something breathing.
+
+Tomasz had nailed the shutters. He had filled the bath and both the buckets, and brought the hens into the scullery, where they stood in a row on the mangle and disapproved. There {were=>was} nothing left to do, and he did not know how to do nothing. He wound the clock. He wound it again.
+
+"You'll break it," said Agnes, not looking up.
+
+"It's stopped."
+
+"It stopped in the war."
+
+She was writing to their son. She wrote to him every Sunday, storm or no storm, two sides of a sheet, and on Monday she walked the four miles to the box and {posts=>posted} it. He had never known what she put. Once, years ago, he had asked, and she had said: the weather, mostly.
+
+A tile went. They heard it slide, and {than=>then} nothing, and then, a good way off, a small bright noise.
+
+"Tell him about that," said Tomasz.
+
+"I have," said Agnes, and turned {of=>over} the page.
+
+## bees en nonfiction
+A honeybee that has found something good comes home and dances about it. She runs a short straight line, waggling, then loops back and runs it again, and the others crowd in close, because it is dark in there, and follow her with their feelers.
+
+The line is a map. Its angle to the vertical is the angle between the flowers and the sun. Its length is the distance: roughly, one second of waggling {mean=>means} one kilometre. If the dance goes on long enough for the sun to move, she corrects for it, although she cannot see the sun.
+
+Karl von Frisch worked this out in the 1940s, in Austria, by painting dots on bees. He was not believed. Animals did not have {langauge=>language}, and insects certainly did not. A rival suggested that the other bees simply followed the smell. It took a robot to settle it: in 1989 a team in Denmark built a brass bee, coated it in wax, and made it dance, and the bees that watched flew where it told them.
+
+They do not always obey. A bee which knows a better place will ignore the dance and go there. And a scout reporting a meadow in the middle of a lake, as some mischievous researchers once arranged, {get=>gets} no followers at all. Nobody had seen flowers in a lake.
+
+## shop en email
+Hello Mr. Tanaka,
+
+Thank you for your order, and I'm sorry about the wait. The blue teapot you chose has a flaw in the glaze that I only noticed when I was wrapping it: a small bubble near the spout. It won't leak, and most people would never see it, but I would, and now you would too.
+
+So you have a choice. I can send it as it is, for $40 instead of $65. I can make you another one, which will be ready in about three weeks, because the next firing is on the 22nd. Or I can {refunds=>refund} you today, with no hard feelings.
+
+If you'd like a new one, tell me whether the blue in the photograph is the blue {what=>that} you want. It comes out darker in winter. I don't know why. My teacher said it was the damp, and her teacher said it was the potter.
+
+Either way, I've put two of the small cups aside for you. They're seconds as well, but they are cheerful ones, and there's no charge.
+
+Best {whishes=>wishes},
+
+Marguerite Oyelaran

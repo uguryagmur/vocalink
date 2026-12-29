@@ -1,7 +1,8 @@
 //! `vocalink-assistant`: the small language model on this computer. It tells
 //! whether a doubtful phrase in a dictation was a spoken command (`judge`),
 //! whether a passage is an instruction and which calls it makes (`decide`), and
-//! writes text on request (`write`). One JSON object per line on stdin and
+//! writes text on request (`write`). `edit` and `choose` are the questions of the
+//! editor. One JSON object per line on stdin and
 //! stdout; `docs/architecture.md` has the exact shapes.
 //!
 //! `{"op":"cancel"}` ends the answer in hand; the end of stdin ends the program.
@@ -12,6 +13,7 @@
 // Started by the app, which has no console; this one must not open one either.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod choose;
 mod decide;
 mod engine;
 mod fill;
@@ -54,6 +56,8 @@ enum Request {
     Decide(decide::Question),
     Write(write::Question),
     Fill(fill::Question),
+    Edit(choose::Edit),
+    Choose(choose::Choice),
     Count { text: String },
     Measure,
 }
@@ -143,6 +147,13 @@ fn serve(path: &str, q8: bool, context: u32) -> Result<()> {
                     Request::Fill(q) => {
                         let value = fill::answer(&mut engine, &q)?;
                         timed(json!({ "value": value }), &engine)
+                    }
+                    Request::Edit(q) => {
+                        let value = choose::edit(&mut engine, &q)?;
+                        timed(json!({ "value": value }), &engine)
+                    }
+                    Request::Choose(q) => {
+                        json!({ "scores": choose::choose(&mut engine, &q)? })
                     }
                     Request::Count { text } => {
                         json!({ "tokens": engine.tokens(&text, false).len() })

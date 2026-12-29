@@ -3,6 +3,7 @@
 mod assistant;
 mod diagram;
 mod docs;
+mod editing;
 mod files;
 mod models;
 mod recordings;
@@ -260,6 +261,7 @@ async fn asset(uri: Uri) -> Response {
 /// Each area of the API is a module with its own `routes()`.
 pub fn router(app: Arc<App>) -> Router {
     recordings::clean(app.clone());
+    let editing = editing::start(&app);
     Router::new()
         .route("/api/ping", get(|| async { "vocalink" }))
         .route("/api/quit", post(quit))
@@ -267,12 +269,14 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(assistant::routes())
         .merge(diagram::routes())
         .merge(docs::routes())
+        .merge(editing::routes(editing.clone()))
         .merge(files::routes())
         .merge(models::routes())
         .merge(recordings::routes())
         .merge(settings::routes())
         .merge(speech::routes())
         .fallback(get(asset))
+        .layer(middleware::from_fn_with_state(editing, editing::go_first))
         .layer(DefaultBodyLimit::max(100 << 20))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
