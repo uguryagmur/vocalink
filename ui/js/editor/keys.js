@@ -1,7 +1,7 @@
 // What the keys do while writing. Everything else is in actions.js.
 
 import { baseKeymap, keymap, redo, undo } from "../../vendor/prosemirror.js";
-import { schema } from "./schema.js";
+import { HAS_RTL, schema } from "./schema.js";
 import { autoList, listKeys, numbering } from "./lists.js";
 
 // Splits the paragraph at the cursor. After a heading or a title the writing
@@ -13,7 +13,12 @@ export function splitParagraph(tr, mode) {
   const atEnd = $head.parentOffset === node.content.size;
   const attrs = atEnd && node.attrs.style !== "p" ? { ...node.attrs, style: "p" } : node.attrs;
   const marks = tr.storedMarks || (mode === "rich" ? $head.marks() : []);
-  tr.split($head.pos, 1, [{ type: schema.nodes.paragraph, attrs }]);
+  // As saved: what moves to the new paragraph is right to left only by its own
+  // letters. An empty one then follows what is typed. At the very start the text
+  // moves down as a whole and stays as it was.
+  const moved = node.textContent.slice($head.parentOffset);
+  const free = attrs.rtl === true && ($head.parentOffset > 0 || atEnd) && !HAS_RTL.test(moved);
+  tr.split($head.pos, 1, [{ type: schema.nodes.paragraph, attrs: free ? { ...attrs, rtl: null } : attrs }]);
   return tr.ensureMarks(marks);
 }
 

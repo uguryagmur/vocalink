@@ -110,13 +110,13 @@ const BLOCKS = "p, div, h1, h2, h3, h4, h5, h6, ul, ol, li";
 export function tidyHtml(html) {
   if (html.includes("data-pm-slice") || !/<(table|br)\b/i.test(html)) return html;
   const { body } = new DOMParser().parseFromString(html, "text/html");
-  // Inner tables first. A table of one-line cells becomes a paragraph for each
-  // row, a tab between its cells; any other (a page's layout, a contract in two
-  // columns) its paragraphs one after the other.
+  // Inner tables first. A row of one-line cells becomes a paragraph, a tab
+  // between its cells; any other (a page's layout, a contract in two columns),
+  // and a table of one column, its paragraphs one after the other.
   for (const table of [...body.querySelectorAll("table")].reverse()) {
     const rows = [...table.rows];
-    const tabbed = rows.some((row) => row.cells.length > 1) && rows.every((row) => [...row.cells].every(oneLine));
-    const out = tabbed ? rows.map(tabbedRow) : rows.flatMap((row) => [...row.cells].flatMap(paragraphs));
+    const columns = rows.some((row) => row.cells.length > 1);
+    const out = rows.flatMap((row) => (columns && [...row.cells].every(oneLine) ? [tabbedRow(row)] : [...row.cells].flatMap(paragraphs)));
     table.replaceWith(...(table.caption ? [...table.caption.childNodes] : []), ...out);
   }
   // Google Docs writes an empty line as a <br> between paragraphs, where it

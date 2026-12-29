@@ -315,6 +315,11 @@ export function createDocs(app) {
     else app.message(list.join(" "), { sticky: true });
   }
 
+  // Each document's notes leave and come back with it.
+  const notesAbout = (about) => {
+    for (const [id, list] of Object.entries(about || {})) notes(list, id);
+  };
+
   // A document as the server has it now.
   async function adopt(doc) {
     let entry = open.get(doc.id);
@@ -371,14 +376,15 @@ export function createDocs(app) {
     if (answer.dialog === false) return void document.querySelector("#file").click() || true;
     if (answer.cancelled) return false;
     await arrived(answer.docs, own);
-    notes(answer.notes, current);
+    notesAbout(answer.about);
+    notes(answer.notes);
     return true;
   }
 
   // Files opened from outside, in the Finder.
   async function takePending() {
-    const { docs, notes: said } = await app.api("/api/files/pending");
-    notes(said);
+    const { docs, notes: failures, about } = await app.api("/api/files/pending");
+    notes(failures);
     for (const id of docs) {
       try {
         if (open.has(id)) await flush(id);
@@ -387,6 +393,7 @@ export function createDocs(app) {
         app.message(e.message, { kind: "error" });
       }
     }
+    notesAbout(about);
   }
 
   async function chooseFormat(doc, title, label) {
