@@ -5,10 +5,6 @@ use super::*;
 
 pub(super) const UNCLEAR_CELL: &str = "Paragraphs were added or removed in a table, and it was not clear in which cell some text belongs. Please check the tables in Word.";
 
-/// More paragraphs than this added or removed between two certain matches are
-/// not worth searching a place for: the cells would take too long to try.
-const MOST_MOVED: usize = 40;
-
 pub(super) enum Part {
     /// An original paragraph and the block that shows it unchanged.
     Copy(usize, usize),
@@ -16,19 +12,55 @@ pub(super) enum Part {
     Change(Range<usize>, Range<usize>),
 }
 
-/// `frames` says for each original paragraph which cell or box it is in, `ops`
-/// how whole paragraphs compare. Also returns whether a cell had to be guessed.
+/// What a person did with one paragraph.
+#[derive(Clone, Copy)]
+enum Edit {
+    /// Left it, or changed its text.
+    Match,
+    Delete,
+    Insert,
+    /// Enter in the middle.
+    Split,
+}
+
+/// How unlikely each edit is, as minus the logarithm of its chance. Lines come
+/// and go more often outside a table than in it. The numbers were chosen by the
+/// counts in `simulate.rs`: run them after a change.
+const CHANGE: f64 = 2.0;
+/// Typing into an empty paragraph.
+const FILL: f64 = 3.5;
+const DELETE_LINE: f64 = 4.0;
+const DELETE_EMPTY: f64 = 3.5;
+const DELETE_IN_CELL: f64 = 6.0;
+const INSERT_LINE: f64 = 4.0;
+const INSERT_IN_CELL: f64 = 5.0;
+const SPLIT: f64 = 5.0;
+const SPLIT_AGAIN: f64 = 4.0;
+
+/// A paragraph is looked for in so many pieces.
+const MOST_PIECES: usize = 6;
+
+/// Text whose cell is less certain than this is told.
+const SURE: f64 = 0.8;
+
+/// So many lines may be added and as many removed elsewhere in one stretch.
+const DETOUR: usize = 8;
+
+/// Numbers in memory for one stretch: more would take longer than a moment.
+const LARGEST: usize = 2_000_000;
+
+/// The rule: what a person most likely did, judged over a whole stretch with
+/// its tables. Every paragraph was left, changed, removed, added or split, each
+/// with a cost (`Ways`), and the cheapest way from the old paragraphs to the new
+/// ones decides which cell a block belongs to. The other ways tell how sure that
+/// is: the second value returned is whether some text might as well belong into
+/// another cell.
 ///
-/// The rule: unchanged paragraphs with text outside every frame are certain.
-/// Between two of them, when a frame is involved, paragraphs are paired one to
-/// one in their order if their numbers agree. Matches inside a table are not
-/// trusted: cells are often empty or equal, and a paragraph matched with the
-/// same words elsewhere pushes text into the next column. If the numbers differ
-/// because paragraphs were only added, every old one is its own match. Else
-/// each frame gets the blocks that fit its old text best, in order, so that
-/// text only leaves it when the user took the border away.
+/// A stretch lies between two unchanged paragraphs outside every frame whose
+/// text is there only once, before and now. Without a frame in it, `ops`, the
+/// comparison of whole paragraphs, is followed as it is.
 pub(super) fn plan(
-    frames: &[Option<usize>],
+    paras: &[Para],
     old: &[Shape],
     new: &[Shape],
     ops: &[DiffOp],
@@ -38,36 +70,34 @@ pub(super) fn plan(
         .filter(|op| op.tag() == DiffTag::Equal)
         .flat_map(|op| op.old_range().zip(op.new_range()))
         .collect();
-    let certain = |&(i, _): &(usize, usize)| frames[i].is_none() && !old[i].text.is_empty();
-    let framed = frames.iter().any(Option::is_some);
-    let mut parts = Vec::new();
-    let mut unclear = false;
+    let framed = |o: &Range<usize>| paras[o.clone()].iter().any(|p| p.frame.is_some());
+    let (mut parts, mut unclear) = (Vec::new(), false);
+    if !framed(&(0..old.len())) {
+        follow(&mut parts, &matches, 0..old.len(), 0..new.len());
+        return (parts, false);
+    }
+    let (before, now) = (seen(old), seen(new));
+    let once = |s: &Shape| before.get(&s.text) == Some(&1) && now.get(&s.text) == Some(&1);
+    let certain = |i: usize| paras[i].frame.is_none() && !old[i].text.is_empty() && once(&old[i]);
     let (mut i, mut j, mut from) = (0, 0, 0);
-    let ends = matches
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| !framed || certain(m))
-        .map(|(k, &m)| (k, m, true))
-        .chain([(matches.len(), (old.len(), new.len()), false)]);
-    for (k, (a, b), matched) in ends {
+    let ends = matches.iter().enumerate();
+    let ends = ends.filter(|(_, m)| certain(m.0)).map(|(k, &m)| (k, m));
+    for (k, (a, b)) in ends.chain([(matches.len(), (old.len(), new.len()))]) {
         let (o, n) = (i..a, j..b);
-        let inside = &matches[from..k];
-        if frames[o.clone()].iter().all(Option::is_none) {
-            if !o.is_empty() || !n.is_empty() {
-                parts.push(Part::Change(o, n));
+        let ways =
+            framed(&o).then(|| Ways::new(&paras[o.clone()], &new[n.clone()], &old[o.clone()]));
+        match ways {
+            Some(Some(ways)) => unclear |= ways.cheapest(&mut parts, i, j),
+            too_large => {
+                let start = parts.len();
+                follow(&mut parts, &matches[from..k], o, n);
+                unclear |= too_large.is_some()
+                    && parts[start..]
+                        .iter()
+                        .any(|p| matches!(p, Part::Change(o, _) if framed(o)));
             }
-        } else if o.len() == n.len() {
-            // Two paragraphs found elsewhere: one may have been added here
-            // and another removed there, which pairing in order cannot see.
-            let moved = inside
-                .iter()
-                .filter(|&&(x, y)| !old[x].text.is_empty() && x - i != y - j);
-            unclear |= moved.count() > 1;
-            pair(&mut parts, old, new, o, n);
-        } else {
-            unclear |= spread(&mut parts, frames, old, new, o, n, inside);
         }
-        if matched {
+        if k < matches.len() {
             parts.push(Part::Copy(a, b));
         }
         (i, j, from) = (a + 1, b + 1, k + 1);
@@ -75,146 +105,225 @@ pub(super) fn plan(
     (parts, unclear)
 }
 
-fn pair(parts: &mut Vec<Part>, old: &[Shape], new: &[Shape], o: Range<usize>, n: Range<usize>) {
-    for (i, j) in o.zip(n) {
-        parts.push(if old[i] == new[j] {
-            Part::Copy(i, j)
-        } else {
-            Part::Change(i..i + 1, j..j + 1)
+fn seen(shapes: &[Shape]) -> HashMap<&Vec<(char, Look)>, usize> {
+    let mut out = HashMap::new();
+    for shape in shapes {
+        *out.entry(&shape.text).or_default() += 1;
+    }
+    out
+}
+
+/// Takes the matches as they are, and what lies between them as changed.
+fn follow(parts: &mut Vec<Part>, matches: &[(usize, usize)], o: Range<usize>, n: Range<usize>) {
+    let (mut i, mut j) = (o.start, n.start);
+    for &(a, b) in matches {
+        if i < a || j < b {
+            parts.push(Part::Change(i..a, j..b));
+        }
+        parts.push(Part::Copy(a, b));
+        (i, j) = (a + 1, b + 1);
+    }
+    if i < o.end || j < n.end {
+        parts.push(Part::Change(i..o.end, j..n.end));
+    }
+}
+
+/// All ways from the old paragraphs of a stretch to its new blocks. A place
+/// `(i, j)` is where `i` paragraphs are done with and `j` blocks explained.
+struct Ways<'a> {
+    paras: &'a [Para],
+    old: &'a [Shape],
+    new: &'a [Shape],
+    was: Vec<Vec<char>>,
+    is: Vec<Vec<char>>,
+    /// Places are looked at only where `j - i` is in this range.
+    band: Range<isize>,
+}
+
+impl<'a> Ways<'a> {
+    /// `None` where there are too many.
+    fn new(paras: &'a [Para], new: &'a [Shape], old: &'a [Shape]) -> Option<Self> {
+        let more = new.len() as isize - old.len() as isize;
+        let detour = DETOUR as isize;
+        let band = more.min(0) - detour..more.max(0) + detour + 1;
+        let texts = |shapes: &[Shape]| -> Vec<Vec<char>> {
+            let text = |s: &Shape| s.text.iter().map(|c| c.0).collect();
+            shapes.iter().map(text).collect()
+        };
+        ((old.len() + 1) * band.len() <= LARGEST).then(|| Ways {
+            paras,
+            old,
+            new,
+            was: texts(old),
+            is: texts(new),
+            band,
+        })
+    }
+
+    fn at(&self, (i, j): (usize, usize)) -> Option<usize> {
+        let off = j as isize - i as isize;
+        let inside = i <= self.old.len() && j <= self.new.len() && self.band.contains(&off);
+        inside.then(|| i * self.band.len() + (off - self.band.start) as usize)
+    }
+
+    /// The blocks explained when `i` paragraphs are done with.
+    fn row(&self, i: usize) -> Range<usize> {
+        let at = |off: isize| (i as isize + off).clamp(0, self.new.len() as isize + 1) as usize;
+        at(self.band.start)..at(self.band.end)
+    }
+
+    /// The frame a block added after `i` paragraphs goes into: that of the one
+    /// before it, unless the table ends there.
+    fn between(&self, i: usize) -> Option<usize> {
+        let (before, after) = (self.paras.get(i.checked_sub(1)?)?, self.paras.get(i)?);
+        before.frame.filter(|_| before.top == after.top)
+    }
+
+    /// The edits possible at a place: where each leads, its cost, and the frame
+    /// its blocks are in.
+    fn edits(
+        &self,
+        (i, j): (usize, usize),
+    ) -> impl Iterator<Item = (Edit, (usize, usize), f64, Option<usize>)> + '_ {
+        let (para, was) = (self.paras.get(i), self.was.get(i));
+        let is = self.is.get(j);
+        let own = para.and_then(|p| p.frame);
+        let matched = was.zip(is).map(|(was, is)| {
+            let cost = match was.is_empty() {
+                _ if was == is => 0.0,
+                true => FILL + typed(was, is),
+                false => CHANGE + typed(was, is),
+            };
+            (Edit::Match, (i + 1, j + 1), cost, own)
         });
+        let deleted = para.map(|p| {
+            let cost = match (p.frame, was.is_some_and(Vec::is_empty)) {
+                (Some(_), _) => DELETE_IN_CELL,
+                (None, true) => DELETE_EMPTY,
+                (None, false) => DELETE_LINE,
+            };
+            (Edit::Delete, (i + 1, j), cost, own)
+        });
+        let inserted = is.map(|is| {
+            let home = self.between(i);
+            let cost = home.map_or(INSERT_LINE, |_| INSERT_IN_CELL);
+            (Edit::Insert, (i, j + 1), cost + typed(&[], is), home)
+        });
+        let split = (2..=MOST_PIECES).filter_map(move |k| {
+            let (was, pieces) = (was?, self.is.get(j..j + k)?);
+            // Only where the text begins in the first piece and ends in the
+            // last: else a paragraph was added before or behind it.
+            let (first, last) = (&pieces[0], &pieces[k - 1]);
+            let begins = was.first().is_some_and(|c| first.first() == Some(c));
+            let fits = begins && was.last() == last.last() && first != was && last != was;
+            let cost = || SPLIT + SPLIT_AGAIN * (k - 2) as f64 + typed(was, &pieces.concat());
+            fits.then(|| (Edit::Split, (i + 1, j + k), cost(), own))
+        });
+        [matched, deleted, inserted]
+            .into_iter()
+            .flatten()
+            .chain(split)
+            .filter(|e| self.at(e.1).is_some())
     }
-}
 
-/// Gives each cell its blocks when paragraphs were added or removed.
-fn spread(
-    parts: &mut Vec<Part>,
-    frames: &[Option<usize>],
-    old: &[Shape],
-    new: &[Shape],
-    o: Range<usize>,
-    n: Range<usize>,
-    inside: &[(usize, usize)],
-) -> bool {
-    // Where every old paragraph is still there, nothing can change cells:
-    // new ones go where they go anywhere else.
-    let added_only = inside.len() == o.len();
-    let too_many = o.len().abs_diff(n.len()) > MOST_MOVED;
-    if added_only || too_many {
-        let (mut i, mut j) = (o.start, n.start);
-        for &(a, b) in inside {
-            if i < a || j < b {
-                parts.push(Part::Change(i..a, j..b));
-            }
-            parts.push(Part::Copy(a, b));
-            (i, j) = (a + 1, b + 1);
-        }
-        if i < o.end || j < n.end {
-            parts.push(Part::Change(i..o.end, j..n.end));
-        }
-        !added_only
-    } else {
-        let mut groups = Vec::new();
-        let mut start = o.start;
-        for i in o.clone() {
-            if i + 1 == o.end || frames[i + 1] != frames[i] {
-                groups.push(start..i + 1);
-                start = i + 1;
+    /// Adds the cheapest way to `parts`; the stretch begins at `first` and
+    /// `first_new`. True when some text may as well belong elsewhere.
+    fn cheapest(&self, parts: &mut Vec<Part>, first: usize, first_new: usize) -> bool {
+        let end = (self.old.len(), self.new.len());
+        let size = (end.0 + 1) * self.band.len();
+        let index = |place| self.at(place).expect("in the band");
+        // From each place to the end: the cheapest way, and the logarithm of
+        // the chance of all ways together.
+        let mut least = vec![f64::INFINITY; size];
+        let mut after = vec![f64::NEG_INFINITY; size];
+        for i in (0..=end.0).rev() {
+            for j in self.row(i).rev() {
+                let here = index((i, j));
+                if (i, j) == end {
+                    (least[here], after[here]) = (0.0, 0.0);
+                }
+                for (_, next, cost, _) in self.edits((i, j)) {
+                    let next = index(next);
+                    least[here] = least[here].min(cost + least[next]);
+                    after[here] = either(after[here], after[next] - cost);
+                }
             }
         }
-        let (counts, tied) = assign(&groups, &old[o.clone()], &new[n.clone()], o.start);
-        let mut j = n.start;
-        for (group, count) in groups.into_iter().zip(counts) {
-            if group.len() == count {
-                pair(parts, old, new, group, j..j + count);
+
+        let mut homes = vec![None; end.1];
+        let mut last: Option<Option<usize>> = None;
+        let mut place = (0, 0);
+        while place != end {
+            let total = |e: &(Edit, (usize, usize), f64, _)| e.2 + least[index(e.1)];
+            let edits = self.edits(place);
+            let Some((edit, next, _, home)) = edits.min_by(|a, b| total(a).total_cmp(&total(b)))
+            else {
+                break;
+            };
+            let ((i, j), (a, b)) = (place, next);
+            homes[j..b].fill(home);
+            let (o, n) = (first + i..first + a, first_new + j..first_new + b);
+            if matches!(edit, Edit::Match) && self.old[i] == self.new[j] {
+                parts.push(Part::Copy(o.start, n.start));
+                last = None;
             } else {
-                parts.push(Part::Change(group, j..j + count));
+                match parts.last_mut() {
+                    // Within one cell, or outside, text may move freely.
+                    Some(Part::Change(before, now)) if last == Some(home) => {
+                        (before.end, now.end) = (o.end, n.end);
+                    }
+                    _ => parts.push(Part::Change(o, n)),
+                }
+                last = Some(home);
             }
-            j += count;
+            place = next;
         }
-        tied
-    }
-}
 
-/// How many of the blocks each group gets, and whether another choice was as
-/// good. `old` begins at paragraph `first`.
-fn assign(
-    groups: &[Range<usize>],
-    old: &[Shape],
-    new: &[Shape],
-    first: usize,
-) -> (Vec<usize>, bool) {
-    let text = |shapes: &[Shape]| -> Vec<char> {
-        shapes
-            .iter()
-            .flat_map(|s| s.text.iter().map(|c| c.0))
-            .collect()
-    };
-    let (less, more) = (
-        old.len().saturating_sub(new.len()) + 2,
-        new.len().saturating_sub(old.len()) + 2,
-    );
-    // For each group, by the number of blocks used up to its end: the cost,
-    // the number before it, and whether that was a toss-up.
-    let mut best: Vec<HashMap<usize, (f64, usize, bool)>> = Vec::new();
-    for (g, group) in groups.iter().enumerate() {
-        let group = group.start - first..group.end - first;
-        let was = text(&old[group.clone()]);
-        let mut here: HashMap<usize, (f64, usize, bool)> = HashMap::new();
-        let low = group.end.saturating_sub(less).min(new.len());
-        let high = (group.end + more).min(new.len());
-        for k in low..=high {
-            if g + 1 == groups.len() && k != new.len() {
-                continue;
-            }
-            // Later starts first: of equal choices, the earlier cell then
-            // takes the new paragraph, as Enter at its end would.
-            let before = group.start.saturating_sub(less).min(new.len());
-            for from in (before..=k.min(group.start + more)).rev() {
-                let cost = match g {
-                    0 if from == 0 => 0.0,
-                    0 => continue,
-                    _ => match best[g - 1].get(&from) {
-                        Some(b) => b.0,
-                        None => continue,
-                    },
-                };
-                let is = text(&new[from..k]);
-                let cost =
-                    cost + 0.6 * (k - from).abs_diff(group.len()) as f64 + difference(&was, &is);
-                match here.get_mut(&k) {
-                    Some(b) if cost > b.0 + 1e-9 => {}
-                    Some(b) if cost > b.0 - 1e-9 => b.2 = true,
-                    _ => {
-                        here.insert(k, (cost, from, false));
+        // The chance that each block is in the frame it was given.
+        let mut sure = vec![0.0; end.1];
+        let mut before = vec![f64::NEG_INFINITY; size];
+        before[index((0, 0))] = 0.0;
+        let all = after[index((0, 0))];
+        for i in 0..=end.0 {
+            for j in self.row(i) {
+                let here = before[index((i, j))];
+                for (_, next, cost, home) in self.edits((i, j)) {
+                    let to = index(next);
+                    before[to] = either(before[to], here - cost);
+                    let chance = (here - cost + after[to] - all).exp();
+                    for block in j..next.1 {
+                        if homes[block] == home {
+                            sure[block] += chance;
+                        }
                     }
                 }
             }
         }
-        best.push(here);
+        let blocks = self.is.iter().zip(sure);
+        blocks
+            .into_iter()
+            .any(|(is, sure)| !is.is_empty() && sure < SURE)
     }
-    let mut counts = vec![0; groups.len()];
-    let (mut k, mut tied) = (new.len(), false);
-    for g in (0..groups.len()).rev() {
-        // The band always holds a way through; were there none, the first
-        // group takes all that is left.
-        let (_, from, toss) = best[g].get(&k).copied().unwrap_or((0.0, 0, true));
-        counts[g] = k - from;
-        tied |= toss;
-        k = from;
-    }
-    (counts, tied)
 }
 
-/// From 0 (the same) to 1: how much of the longer text is not at the start or
-/// the end of both.
-fn difference(a: &[char], b: &[char]) -> f64 {
-    let longer = a.len().max(b.len());
-    if longer == 0 {
-        return 0.0;
+/// The logarithm of the sum of two chances given by theirs.
+fn either(a: f64, b: f64) -> f64 {
+    let (more, less) = (a.max(b), a.min(b));
+    if less == f64::NEG_INFINITY {
+        return more;
     }
-    let shorter = a.len().min(b.len());
-    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let end = a.iter().rev().zip(b.iter().rev());
+    more + (less - more).exp().ln_1p()
+}
+
+/// What it costs to make `new` of `old`: the letters between what both begin
+/// and end with. New ones say more than removed ones.
+fn typed(old: &[char], new: &[char]) -> f64 {
+    let shorter = old.len().min(new.len());
+    let start = old.iter().zip(new).take_while(|(x, y)| x == y).count();
+    let end = old.iter().rev().zip(new.iter().rev());
     let end = end.take_while(|(x, y)| x == y).count();
-    1.0 - (start + end).min(shorter) as f64 / longer as f64
+    let same = (start + end).min(shorter);
+    let (more, gone) = ((new.len() - same) as f64, (old.len() - same) as f64);
+    let first = if more > 0.0 { 2.5 } else { 0.0 };
+    first + 0.4 * more + (0.1 * gone).min(1.5)
 }

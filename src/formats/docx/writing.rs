@@ -574,8 +574,7 @@ pub(super) fn rebuild(
             new_len: new.len(),
         }]
     });
-    let frames: Vec<Option<usize>> = parsed.paras.iter().map(|p| p.frame).collect();
-    let (plan, unclear) = plan(&frames, &old, &new, &ops);
+    let (plan, unclear) = plan(&parsed.paras, &old, &new, &ops);
     if unclear {
         b.notes.insert(UNCLEAR_CELL);
     }

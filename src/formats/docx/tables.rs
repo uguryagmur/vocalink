@@ -5,7 +5,16 @@ use super::*;
 /// A table with a row for each of `rows`, in a cell a paragraph for each line.
 /// Each cell has its own width, to show that it stays the same cell.
 fn file(rows: &[&[&str]]) -> Vec<u8> {
-    let mut body = String::from("<w:p><w:r><w:t>Before</w:t></w:r></w:p><w:tbl>");
+    lines(&["Before"], rows, &["After"])
+}
+
+/// The same between other paragraphs.
+fn lines(above: &[&str], rows: &[&[&str]], below: &[&str]) -> Vec<u8> {
+    let outside = |lines: &[&str]| -> String {
+        let line = |l: &&str| format!("<w:p><w:r><w:t>{l}</w:t></w:r></w:p>");
+        lines.iter().map(line).collect()
+    };
+    let mut body = outside(above) + "<w:tbl>";
     let mut width = 0;
     for row in rows {
         body.push_str("<w:tr>");
@@ -21,7 +30,8 @@ fn file(rows: &[&[&str]]) -> Vec<u8> {
         }
         body.push_str("</w:tr>");
     }
-    body.push_str("</w:tbl><w:p><w:r><w:t>After</w:t></w:r></w:p>");
+    body.push_str("</w:tbl>");
+    body.push_str(&outside(below));
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     zip.start_file("word/document.xml", SimpleFileOptions::default())
         .unwrap();
@@ -116,7 +126,6 @@ fn neighbouring_cells_keep_their_own_words() {
         ["Cherries", "7", "9", "Pears", "300", "400"],
         ["Apples", "100", "200 300", "Ripe pears", "300", "400"],
         ["Apples 100", "200", "", "Pears", "300", "400"],
-        ["", "Apples", "200", "Pears", "300", "400"],
     ] {
         stays(PRICES, &wanted);
     }
@@ -125,10 +134,8 @@ fn neighbouring_cells_keep_their_own_words() {
 #[test]
 fn empty_emptied_and_equal_cells() {
     let rows: &[&[&str]] = &[&["one", "", "two"], &["x", "x", "x"]];
-    stays(rows, &["", "one", "two", "x", "x", "x"]);
     stays(rows, &["", "typed", "two", "x", "x", "x"]);
     stays(rows, &["one two", "", "", "x", "x", "x"]);
-    stays(rows, &["one", "x", "", "two", "x", "x"]);
     stays(rows, &["one", "", "x", "y", "x", "x"]);
 }
 
@@ -162,8 +169,54 @@ fn a_cell_that_had_to_be_guessed_is_told() {
     let rows: &[&[&str]] = &[&["ab", "cd"]];
     let (_, notes) = saved(rows, &["x", "y", "z"]);
     assert_eq!(notes, [UNCLEAR_CELL]);
-    // A paragraph added here and another removed there, the count unchanged.
-    let rows: &[&[&str]] = &[&["a|b", "keep", "also", "end"]];
-    let (_, notes) = saved(rows, &["a", "keep", "also", "new", "end"]);
+    // Words moved on by a cell: or was a line added and a cell's removed?
+    for (rows, wanted) in [
+        (PRICES, ["", "Apples", "200", "Pears", "300", "400"]),
+        (
+            &[&["one", "", "two"], &["x", "x", "x"]],
+            ["", "one", "two", "x", "x", "x"],
+        ),
+    ] {
+        let (now, notes) = saved(rows, &wanted);
+        assert_eq!(
+            (now.as_slice(), notes.len()),
+            (&wanted.map(String::from)[..], 1)
+        );
+    }
+    let rows: &[&[&str]] = &[&["one", "", "two"], &["x", "x", "x"]];
+    let (_, notes) = saved(rows, &["one", "x", "", "two", "x", "x"]);
     assert_eq!(notes, [UNCLEAR_CELL]);
+    // One of two equal cells removed: which one was it?
+    let rows: &[&[&str]] = &[&["100", "100", "end"]];
+    let (_, notes) = saved(rows, &["100", "end"]);
+    assert_eq!(notes, [UNCLEAR_CELL]);
+}
+
+#[test]
+fn a_line_added_and_another_removed_shift_nothing() {
+    // In the same table, the count unchanged.
+    let rows: &[&[&str]] = &[&["a|b", "keep", "also", "end"]];
+    let (now, notes) = saved(rows, &["a", "keep", "also", "new", "end"]);
+    assert_eq!(now, ["a", "keep", "also|new", "end"]);
+    assert!(notes.is_empty(), "{notes:?}");
+
+    // Above the table and below it, or in and beside two of them.
+    let people: &[&[&str]] = &[&["Name", "Ann Smith"], &["Born", "1980"]];
+    let cells = ["Name", "Ann Smith", "Born", "1980"];
+    let new = "A new sentence.";
+    let above = [&["Before", new][..], &cells, &["After"]].concat();
+    let two = [&["Before", new][..], &cells, &["", "After"]].concat();
+    for (below, page) in [
+        (&["", "After"][..], &above),
+        (&["", "", "After"], &above),
+        (&["", "", "After"], &two),
+        (&["After"], &above),
+    ] {
+        let original = lines(&["Before"], people, below);
+        let (mut doc, _) = read(&original, "t").unwrap();
+        doc.blocks = blocks(page);
+        let (bytes, notes) = write(&doc, Some(&original)).unwrap();
+        assert_eq!(texts(&main_part(&bytes)), cells, "{below:?}");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
 }

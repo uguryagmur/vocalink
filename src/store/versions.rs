@@ -1,16 +1,25 @@
 //! Older states of a document.
 
 use super::{check_id, documents::much, lock, now_ms, read, write_atomic, Store, VERSION_EVERY};
-use crate::doc::{Block, Doc, FIELDS};
+use crate::doc::{Doc, FIELDS};
 use anyhow::{Context, Result};
 use std::{
     collections::{HashMap, HashSet},
     fs,
     path::Path,
+    time::{Duration, Instant},
 };
 
 const HOUR: u128 = 60 * 60 * 1000;
 const DAY: u128 = 24 * HOUR;
+
+/// A save waits no longer than this for thinning; what is left has its turn
+/// after the next version.
+const THINNING: Duration = Duration::from_millis(500);
+
+/// A version may go at the end of its day, week and quarter, each time beside
+/// another one.
+const STEPS: usize = 3;
 
 /// Which of the versions (newest first) are one too many: all of the last day
 /// stay, then one an hour for a week, one a day for three months and one a week
@@ -34,34 +43,41 @@ fn too_many(versions: &[u128], now: u128) -> Vec<u128> {
     out
 }
 
-/// Whether much of `old` is not in `new`, counted in whole sentences: edits far
-/// apart count for what they touch, and moved text is not missed.
-fn misses_much(old: &Doc, new: &Doc) -> bool {
-    let sentences = |doc: &Doc| -> Vec<String> {
-        let text = |b: &Block| -> String { b.runs.iter().map(|r| r.text.as_str()).collect() };
-        let blocks = doc.blocks.iter().map(text);
-        blocks
-            .flat_map(|t| {
-                t.split_inclusive(['.', '!', '?', '…', '。', '\n'])
-                    .map(|s| s.trim().to_string())
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    };
-    let mut there: HashMap<String, usize> = HashMap::new();
-    for sentence in sentences(new) {
-        *there.entry(sentence).or_default() += 1;
-    }
-    let (mut all, mut gone) = (0, 0);
-    for sentence in sentences(old) {
-        let length = sentence.chars().count();
-        all += length;
-        match there.get_mut(&sentence) {
-            Some(n) if *n > 0 => *n -= 1,
-            _ => gone += length,
+/// What thinning compares of a version.
+struct Told {
+    fields: u8,
+    /// Each sentence, and how often it is there.
+    sentences: HashMap<String, usize>,
+}
+
+impl Told {
+    fn of(doc: &Doc) -> Told {
+        let mut sentences = HashMap::new();
+        for block in &doc.blocks {
+            let text: String = block.runs.iter().map(|r| r.text.as_str()).collect();
+            for sentence in text.split_inclusive(['.', '!', '?', '…', '。', '\n']) {
+                *sentences.entry(sentence.trim().to_string()).or_default() += 1;
+            }
+        }
+        Told {
+            fields: doc.fields,
+            sentences,
         }
     }
-    much(gone, all)
+
+    /// Whether much of it is not in `newer`, counted in whole sentences: edits
+    /// far apart count for what they touch, and moved text is not missed. The
+    /// losses of all steps together stay below what is much.
+    fn holds_more(&self, newer: &Told) -> bool {
+        let (mut all, mut gone) = (0, 0);
+        for (sentence, &times) in &self.sentences {
+            let there = newer.sentences.get(sentence).copied().unwrap_or(0);
+            let length = sentence.chars().count();
+            all += length * times;
+            gone += length * times.saturating_sub(there);
+        }
+        much(STEPS * gone, all)
+    }
 }
 
 impl Store {
@@ -70,13 +86,15 @@ impl Store {
         dir.join(format!("{version}.json"))
     }
 
-    pub(super) fn keep_version(&self, id: &str, current: &Path, force: bool) -> Result<()> {
+    /// Whether one was made: then `thin` is due, once `lock` is free.
+    pub(super) fn keep_version(&self, id: &str, current: &Path, force: bool) -> Result<bool> {
         let dir = self.root.join("versions").join(id);
         fs::create_dir_all(&dir)?;
         let now = now_ms();
         // One from the future, after the clock was set back, counts as old.
         let newest = self.versions(id)?.into_iter().find(|&v| v <= now);
-        if force || now - newest.unwrap_or(0) >= VERSION_EVERY.as_millis() {
+        let due = force || now - newest.unwrap_or(0) >= VERSION_EVERY.as_millis();
+        if due {
             let mut n = now;
             while self.version_path(id, n).exists() {
                 n += 1;
@@ -86,49 +104,73 @@ impl Store {
                 fs::read(current).with_context(|| format!("cannot read {}", current.display()))?;
             write_atomic(&self.version_path(id, n), &data)
                 .with_context(|| format!("cannot keep a version in {}", dir.display()))?;
-            self.thin(id, now)?;
         }
-        Ok(())
+        Ok(due)
     }
 
     /// Removes those that are one too many by their age, except where the user
     /// may miss something: a version stays when sentences of it, together much,
     /// are not in the next newer version that is kept.
-    fn thin(&self, id: &str, now: u128) -> Result<()> {
+    ///
+    /// Reading them takes seconds, and saving must not wait for that: `lock` is
+    /// taken only to delete.
+    pub(super) fn thin(&self, id: &str) {
+        if let Err(e) = self.thin_until(id, Instant::now() + THINNING) {
+            eprintln!("cannot thin the versions of {id}: {e:#}");
+        }
+    }
+
+    fn thin_until(&self, id: &str, end: Instant) -> Result<()> {
         let all = self.versions(id)?;
-        let spare: HashSet<u128> = too_many(&all, now).into_iter().collect();
-        let mut newer = now;
-        for &version in &all {
-            if spare.contains(&version) && !self.holds_more(id, version, newer) {
-                let path = self.version_path(id, version);
-                if let Err(e) = fs::remove_file(&path) {
-                    eprintln!("cannot delete {}: {e}", path.display());
-                }
-            } else {
-                newer = version;
+        let spare: HashSet<u128> = too_many(&all, now_ms()).into_iter().collect();
+        let told = |v| read(&self.version_path(id, v)).ok().map(|d| Told::of(&d));
+        let Some(&first) = all.first() else {
+            return Ok(());
+        };
+        // What was read of `newer`, if it was.
+        let (mut newer, mut known) = (first, None);
+        for &version in &all[1..] {
+            // Versions never change: what has to stay is read once, not at
+            // every save.
+            let pair = (id.to_string(), version, newer);
+            if !spare.contains(&version) || lock(&self.held).contains(&pair) {
+                (newer, known) = (version, None);
+                continue;
+            }
+            if Instant::now() >= end {
+                break;
+            }
+            let old = told(version);
+            known = known.or_else(|| told(newer));
+            // What cannot be read cannot be judged, and what a newer program
+            // wrote may be nowhere else.
+            let holds = match (&old, &known) {
+                (Some(old), Some(new)) => old.fields > FIELDS || old.holds_more(new),
+                _ => true,
+            };
+            if holds {
+                lock(&self.held).insert(pair);
+                (newer, known) = (version, old);
+            } else if !self.remove_beside(id, version, newer)? {
+                break;
             }
         }
         Ok(())
     }
 
-    /// Whether `version` has to stay beside the `newer` one. What cannot be
-    /// read cannot be judged, and what a newer program wrote may be nowhere
-    /// else.
-    fn holds_more(&self, id: &str, version: u128, newer: u128) -> bool {
-        // Versions never change: each pair is read once, not at every save.
-        let pair = (id.to_string(), version, newer);
-        if lock(&self.held).contains(&pair) {
-            return true;
+    /// Deletes a version that was read without `lock`, if all is still as it
+    /// was: the one that stands for it is there, and so is the document, which
+    /// may be in the trash by now. False when it is not.
+    fn remove_beside(&self, id: &str, version: u128, newer: u128) -> Result<bool> {
+        let _guard = lock(&self.lock);
+        if !self.has(id) || !self.version_path(id, newer).is_file() {
+            return Ok(false);
         }
-        let open = |v| read(&self.version_path(id, v));
-        let holds = match (open(version), open(newer)) {
-            (Ok(old), Ok(new)) => old.fields > FIELDS || misses_much(&old, &new),
-            _ => true,
-        };
-        if holds {
-            lock(&self.held).insert(pair);
+        let path = self.version_path(id, version);
+        if let Err(e) = fs::remove_file(&path) {
+            eprintln!("cannot delete {}: {e}", path.display());
         }
-        holds
+        Ok(true)
     }
 
     /// Version timestamps (ms), newest first.
@@ -189,6 +231,7 @@ impl Store {
         doc.fields = doc.fields.min(FIELDS);
         self.put(&doc)?;
         drop(guard);
+        self.thin(id);
         self.load(id)
     }
 }
@@ -196,6 +239,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::Block;
+    use std::ops::Range;
 
     #[test]
     fn versions_are_thinned_but_never_the_first_or_the_last() {
@@ -218,5 +263,80 @@ mod tests {
         // Once thinned, nothing more goes.
         assert_eq!(too_many(&all, now), Vec::<u128>::new());
         assert_eq!(too_many(&[first + 1, first], now + 999 * DAY).len(), 0);
+    }
+
+    fn library(name: &str) -> (Store, std::path::PathBuf, Doc) {
+        let dir = std::env::temp_dir().join(format!("vocalink-{name}-{}", now_ms()));
+        let store = Store::open(&dir).unwrap();
+        let doc = store.create(Doc::default()).unwrap();
+        fs::create_dir_all(dir.join("versions").join(&doc.id)).unwrap();
+        (store, dir, doc)
+    }
+
+    fn with_text(doc: &Doc, sentences: Range<usize>) -> Doc {
+        let block = |n| Block {
+            style: "p".into(),
+            runs: vec![crate::doc::Run {
+                text: format!("Sentence {n} of a long history, which is kept."),
+                ..Default::default()
+            }],
+            ..Block::default()
+        };
+        Doc {
+            blocks: sentences.map(block).collect(),
+            ..doc.clone()
+        }
+    }
+
+    fn write(store: &Store, doc: &Doc, version: u128) {
+        let path = store.version_path(&doc.id, version);
+        fs::write(path, serde_json::to_vec(doc).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn old_versions_are_read_while_others_save_and_judged_again() {
+        let (store, dir, doc) = library("thin");
+        // One hour, long ago: the newest of it, one that says the same, one
+        // with much that is gone, and the first of all.
+        let day = (now_ms() / DAY - 3) * DAY;
+        let texts = [0..9, 0..99, 0..50, 0..50];
+        for (n, text) in texts.into_iter().enumerate() {
+            write(&store, &with_text(&doc, text), day + n as u128);
+        }
+        write(&store, &doc, now_ms());
+        let far = Instant::now() + Duration::from_secs(60);
+        std::thread::scope(|scope| {
+            let guard = lock(&store.lock);
+            let thinning = scope.spawn(|| store.thin_until(&doc.id, far).unwrap());
+            // It goes on to `day + 2`, which could go, and has to wait there.
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!thinning.is_finished());
+            // The one that stands for it is gone meanwhile.
+            fs::remove_file(store.version_path(&doc.id, day + 3)).unwrap();
+            drop(guard);
+        });
+        let left = store.versions(&doc.id).unwrap();
+        assert_eq!(left[1..], [day + 2, day + 1, day]);
+        // Now nothing stands in the way of judging them, but it is in the trash.
+        store.trash(&doc.id).unwrap();
+        write(&store, &with_text(&doc, 0..50), day + 3);
+        store.thin_until(&doc.id, far).unwrap();
+        assert_eq!(store.versions(&doc.id).unwrap().len(), 5);
+        store.untrash(&doc.id).unwrap();
+        store.thin_until(&doc.id, far).unwrap();
+        assert_eq!(
+            store.versions(&doc.id).unwrap()[1..],
+            [day + 3, day + 1, day]
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn losses_of_the_steps_do_not_add_up() {
+        let doc = Doc::default();
+        // 1,000 letters or more are much: three times 500 would be lost.
+        let told = |from: usize| Told::of(&with_text(&doc, from..from + 2000));
+        assert!(told(0).holds_more(&told(11)));
+        assert!(!told(0).holds_more(&told(5)));
     }
 }

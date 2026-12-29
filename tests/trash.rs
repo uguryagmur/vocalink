@@ -169,6 +169,53 @@ fn thinning_keeps_the_versions_from_which_much_was_removed() {
     assert_eq!(kept, [5, 2, 0]);
 }
 
+/// How long a save takes that thins, and how long another one waits meanwhile:
+/// `cargo test --release --test trash -- --ignored --nocapture how_long`. It
+/// writes 700 MB to the temporary folder.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_a_long_history_takes() {
+    let (dir, store, doc) = library(vec![block("a")]);
+    let other = store.create(Doc::default()).unwrap();
+    let versions = dir.0.join("versions").join(&doc.id);
+    fs::create_dir_all(&versions).unwrap();
+    let now = vocalink::store::now_ms();
+    // 100,000 words; every second version lost much of the one before.
+    for n in 0..1000 {
+        let from = n / 2 * 30;
+        let state = Doc {
+            blocks: (from..from + 10_000)
+                .map(|n| block(&format!("Sentence {n} has with all of its words ten.")))
+                .collect(),
+            ..doc.clone()
+        };
+        let at = now - (25 * 60 + n as u128 * 20) * 60 * 1000;
+        let path = versions.join(format!("{at}.json"));
+        fs::write(path, serde_json::to_string(&state).unwrap()).unwrap();
+    }
+    let mut waited = std::time::Duration::ZERO;
+    let start = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        let saving = scope.spawn(|| {
+            store.save(doc.clone()).unwrap();
+            start.elapsed()
+        });
+        let mut other = other;
+        while !saving.is_finished() {
+            let start = std::time::Instant::now();
+            other.rev = store.save(other.clone()).unwrap();
+            waited = waited.max(start.elapsed());
+            // As typing does: the lock is free now and then.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        println!(
+            "the save: {:?}, another one: {waited:?}",
+            saving.join().unwrap()
+        );
+    });
+    println!("left: {}", store.versions(&doc.id).unwrap().len());
+}
+
 /// The disk is full while the export is written.
 #[cfg(target_os = "linux")]
 #[test]
