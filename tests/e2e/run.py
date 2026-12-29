@@ -218,18 +218,19 @@ def test_editing(p):
     """AI Editing with a real model: a mistake is offered, taken, and given back."""
     p.pg.evaluate("blocks => app.docs.create({ title: 'Mistakes', blocks })",
                   [{"style": "p", "runs": [{"text": text}]} for text in MISTAKES])
+    # 25 s on a laptop; the computers of GitHub have a third of its speed.
+    limit = 60 * max(1, 16 / os.cpu_count())
     began = time.time()
     p.pg.click("#formatbar [data-action=edit_with_ai]")
     p.pg.select_option("#editing-ruleset", "proofreading")
     p.pg.check("dialog[open] input[value=careful]")
     p.pg.locator("dialog[open]").get_by_role("button", name="Suggest changes").click()
-    p.wait("document.querySelector('.changes-status')?.textContent.startsWith('Finished')", 120)
+    p.wait("document.querySelector('.changes-status')?.textContent.startsWith('Finished')", limit)
     took = time.time() - began
     offered = p.pg.locator("#changes li button.what").all_inner_texts()
     print(f"     offered in {took:.0f} s: {[' '.join(o.split()) for o in offered]}", flush=True)
     check("at least one mistake is offered", offered, p.pg.inner_text("#changes"))
-    # 25 s on a laptop; the computers of GitHub have a third of its speed.
-    check("in reasonable time", took < 60 * max(1, 16 / os.cpu_count()), took)
+    check("in reasonable time", took < limit, took)
     check("nothing changes before it is accepted", p.paragraphs() == MISTAKES, p.paragraphs())
     p.pg.locator("#changes li button", has_text="Accept").first.click()
     after = p.paragraphs()

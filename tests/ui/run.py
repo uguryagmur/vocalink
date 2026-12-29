@@ -9,7 +9,7 @@ the voice modules are stand-ins (tests/ui/voice.py tests the real ones)."""
 import json, os, shutil, socket, struct, subprocess, sys, tempfile, time, traceback, urllib.request
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import session  # noqa: E402
@@ -20,6 +20,9 @@ BINARY = ROOT / "target" / "release" / "vocalink"
 SCREENS = HERE / "screens"
 # "webkit" is the engine of the app's window on a Mac and on Linux.
 ENGINE = os.environ.get("VOCALINK_BROWSER") or "chromium"
+# Milliseconds by which every answer of the server comes later: a slow disk, to
+# find tests that only pass on a fast computer.
+DELAY = int(os.environ.get("VOCALINK_DELAY") or 0)
 failed = []
 
 
@@ -213,6 +216,22 @@ WRITE = {"x-vocalink": "1"}
 server_dir = server_port = None
 
 
+# Counts what the page has asked for and not yet read, for Page.answered().
+COUNTED = """{
+    const real = window.fetch;
+    window.unanswered = 0;
+    const counted = async (work) => { window.unanswered++; try { return await work(); } finally { window.unanswered--; } };
+    window.fetch = (...x) => counted(async () => {
+        if (DELAY) await new Promise((done) => setTimeout(done, DELAY));
+        return real(...x);
+    });
+    for (const kind of ["json", "text", "blob", "arrayBuffer"]) {
+        const read = Response.prototype[kind];
+        Response.prototype[kind] = function () { return counted(() => read.call(this)); };
+    }
+}""".replace("DELAY", str(DELAY))
+
+
 class Page:
     def __init__(self, browser, url, mac=False, setup=False, voice=True, width=1280, height=860, **options):
         self.fake = Fake()
@@ -224,6 +243,7 @@ class Page:
         if mac:
             self.context.add_init_script("Object.defineProperty(navigator, 'platform', {get: () => 'MacIntel'})")
         self.fake.attach(self.context)
+        self.context.add_init_script(COUNTED)
         self.url = url
         self.base = url.split("/?")[0]
         self.errors, self.requests = [], []
@@ -264,9 +284,24 @@ class Page:
         self.pg.reload()
         self.ready()
 
+    def answered(self, timeout=3):
+        """Waits until the page has its answers from the server: how long that
+        takes depends on the disk. Some tests hold an answer back, so it goes on."""
+        end = time.time() + timeout
+        try:
+            while self.pg.evaluate("window.unanswered") and time.time() < end:
+                self.pg.wait_for_timeout(20)
+        except PlaywrightError:
+            pass  # The page is being loaded again, or is closed.
+
     def key(self, combo, wait=80):
         self.pg.keyboard.press(combo)
         self.pg.wait_for_timeout(wait)
+        self.answered()
+
+    def click(self, selector, **options):
+        self.pg.click(selector, **options)
+        self.answered()
 
     def type(self, text):
         self.pg.keyboard.type(text)
@@ -314,6 +349,7 @@ class Page:
     def button(self, name):
         self.pg.locator("dialog[open]").last.get_by_role("button", name=name, exact=True).click()
         self.pg.wait_for_timeout(150)
+        self.answered()
 
     def no_dialog(self):
         return self.pg.locator("dialog[open]").count() == 0

@@ -56,6 +56,9 @@ Each browser suite takes names of tests and `i/n` for one of n parts. Tests that
 load a model share one lock, so they never run at the same time.
 `VOCALINK_BROWSER=webkit` runs a page suite in the engine of the Mac and Linux
 windows; what only Chromium can do is printed as SKIPPED.
+`VOCALINK_DELAY=250` lets every answer of the server come 250 ms later in
+`run.py`, `joined.py`, `editing.py` and `reach.py`, as on GitHub's slow disks: a
+test that fails only then waits for a time instead of for what it needs.
 
 ## Security tests
 

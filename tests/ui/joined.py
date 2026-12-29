@@ -84,6 +84,7 @@ def hear(p, said, calls=None):
 def press(p, label):
     p.locator(".toast button", has_text=label).last.click()
     p.wait_for_timeout(250)
+    p.answered()
 
 
 def waits(p, what):
