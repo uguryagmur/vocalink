@@ -85,7 +85,7 @@ def reset_prefs(port, key):
 
 def model(id, name, bytes, downloaded=False, error_rate=4.0, fit="good", note=""):
     return {"id": id, "name": name, "bytes": bytes, "memory": bytes + 500_000_000, "licence": "MIT", "names": True,
-            "note": note, "error_rate": error_rate, "fit": fit, "downloaded": downloaded, "progress": None, "error": None}
+            "note": note, "error_rate": error_rate, "fit": fit, "downloaded": downloaded, "partial": 0, "progress": None, "error": None}
 
 
 # Stand-ins for ui/js/voice: they only report what the page shows.
@@ -147,7 +147,7 @@ class Fake:
         m = next(m for m in self.all() if m["id"] == id)
         if route.request.method == "DELETE":
             self.deleted.append(id)
-            m.update(downloaded=False, progress=None)
+            m.update(downloaded=False, partial=0, progress=None, error=None)
         else:
             self.downloaded.append((id, query))
             m.update(progress=m["bytes"] // 4)
@@ -321,6 +321,26 @@ def test_first_run(open_page):
     p.wait("document.querySelectorAll('.setup progress').length === 2")
     p.shot("setup-3-download")
     check("progress in percent", "25 %" in p.dialog(), p.dialog())
+    p.fake.speech[0].update(progress=None, error="The download stopped.", partial=600_000_000)
+    p.wait("document.querySelector('dialog.setup').textContent.includes('The download stopped.')")
+    p.click(".setup .model button:text-is('Delete')")
+    check("deleting half a download says the space freed", "frees 600 MB" in p.dialog(), p.dialog())
+    p.click("dialog[open] button.danger:text-is('Delete')")
+    p.wait("!document.querySelector('dialog.setup').textContent.includes('The download stopped.')")
+    equal("what it left is removed", p.fake.deleted, ["speech-best"])
+    equal("it stays chosen for the next try", p.js("app.prefs.get('model.tr')"), "speech-best")
+    # As after a restart: no error any more, only what was left.
+    p.fake.speech[0]["partial"] = 600_000_000
+    p.reload()
+    p.wait("Boolean(document.querySelector('dialog.setup[open]'))")
+    p.button("Continue")
+    p.wait("document.querySelector('dialog.setup').textContent.includes('600 MB of Best speech is here')")
+    p.click(".setup .note button:text-is('Delete')")
+    p.click("dialog[open] button.danger:text-is('Delete')")
+    p.wait("!document.querySelector('dialog.setup').textContent.includes('is here from')")
+    p.button("Download (3.9 GB)")
+    p.button("Just this once")
+    p.wait("document.querySelectorAll('.setup progress').length === 2")
     p.fake.speech[0].update(progress=None, error="The download stopped.")
     p.wait("document.querySelector('dialog.setup').textContent.includes('The download stopped.')")
     p.button("Retry")
@@ -1344,7 +1364,23 @@ def test_settings_models(open_page):
     p.click(row("speech-light") + " >> button:text-is('Cancel')")
     p.wait(f"""document.querySelector('{row("speech-light")}').textContent.includes('Download')""")
     equal("cancel", p.fake.deleted, ["speech-light"])
-    p.fake.speech[1]["error"] = "No space left."
+    check("nothing left, nothing to delete", "Delete" not in p.inner_text(row("speech-light")))
+    p.fake.speech[1].update(error="No space left.", partial=200_000_000)
+    p.js("app.refreshEngines()")
+    p.wait("document.querySelector('dialog').textContent.includes('No space left.')")
+    p.click(row("speech-light") + " >> button:text-is('Delete')")
+    check("half a download can be deleted", "frees 200 MB" in p.dialog(), p.dialog())
+    p.button("Delete")
+    p.wait(f"""!document.querySelector('{row("speech-light")}').textContent.includes('Delete')""")
+    equal("deleted after a failure", p.fake.deleted, ["speech-light"] * 2)
+    # After a restart there is no error, only the bytes.
+    p.fake.speech[1]["partial"] = 200_000_000
+    p.reload()
+    p.ready()
+    p.key("Control+Comma")
+    p.wait(f"""Boolean(document.querySelector('{row("speech-light")} button.danger-text'))""")
+    check("and offered again after a reload", "Download" in p.inner_text(row("speech-light")))
+    p.fake.speech[1].update(partial=0, error="No space left.")
     p.js("app.refreshEngines()")
     p.wait("document.querySelector('dialog').textContent.includes('No space left.')")
     p.click(row("speech-light") + " >> button:text-is('Retry')")
@@ -1360,7 +1396,7 @@ def test_settings_models(open_page):
     p.click(row("speech-light") + " >> button:text-is('Delete')")
     check("deleting says the space freed", "frees 500 MB" in p.dialog(), p.dialog())
     p.button("Cancel")
-    equal("Cancel keeps it", p.fake.deleted, ["speech-light"])
+    equal("Cancel keeps it", p.fake.deleted, ["speech-light"] * 2)
     p.click(row("speech-light") + " >> button:text-is('Delete')")
     p.button("Delete")
     p.wait("app.prefs.get('model.en') === undefined")

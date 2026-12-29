@@ -52,11 +52,14 @@ fn entry(app: &App, m: &ModelSpec) -> Value {
         Some(Progress::Failed(e)) => (None, Some(e)),
         None => (None, None),
     };
+    let downloaded = app.models.downloaded(m);
+    // What a download that did not finish left behind.
+    let partial = if downloaded { 0 } else { app.models.kept(m) };
     json!({
         "id": m.id, "name": m.name, "bytes": m.bytes(), "memory": m.memory,
         "licence": m.licence, "names": m.names, "note": m.note,
         "right": m.right, "retired": m.retired,
-        "downloaded": app.models.downloaded(m), "progress": done, "error": error,
+        "downloaded": downloaded, "partial": partial, "progress": done, "error": error,
     })
 }
 
@@ -67,7 +70,7 @@ fn offers(app: &App, purpose: Purpose, lang: &str, partner: Option<&ModelSpec>) 
     let mut list = fit::suitable(purpose, lang, hardware);
     let here = |m: &&ModelSpec| {
         m.purpose == purpose
-            && (app.models.downloaded(m) || app.models.progress(m).is_some())
+            && (app.models.kept(m) > 0 || app.models.progress(m).is_some())
             && list.iter().all(|listed| listed.id != m.id)
     };
     let others: Vec<_> = CATALOG.iter().filter(here).collect();

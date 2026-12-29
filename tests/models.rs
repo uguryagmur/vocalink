@@ -90,3 +90,20 @@ fn a_model_that_is_no_longer_offered_can_still_be_deleted() {
     assert_eq!(gone.status, 200);
     assert!(!listed(&server));
 }
+
+#[test]
+fn half_a_download_is_listed_after_a_restart_and_can_be_deleted() {
+    let server = Server::start_with(&[]);
+    let spec = vocalink::models::spec("whisper-small").unwrap();
+    let name = std::path::Path::new(spec.files[0].name()).with_extension("part");
+    let part = server.models().join(name);
+    std::fs::write(&part, [0; 1000]).unwrap();
+    let engines = server.get("/api/engines?lang=en").json();
+    let speech = engines["speech"].as_array().unwrap();
+    let small = speech.iter().find(|m| m["id"] == "whisper-small").unwrap();
+    assert_eq!(small["partial"], 1000);
+    assert_eq!(small["downloaded"], false);
+    let gone = server.request("DELETE", "/api/models/whisper-small", b"");
+    assert_eq!(gone.status, 200);
+    assert!(!part.exists());
+}

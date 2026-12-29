@@ -105,7 +105,7 @@ export function createSettings(app) {
             h("button", { class: "danger-text", disabled: busy, title: busy ? "Stop dictating first." : null, onclick: () => models.remove(app, m).catch(app.report) }, "Delete")]
           : m.progress != null
             ? [models.progressBar(m), h("button", { onclick: () => models.cancel(app, m).catch(app.report) }, "Cancel")]
-            : h("button", { onclick: () => models.download(app, [m]).catch(app.report) }, m.error ? "Retry" : "Download")));
+            : [h("button", { onclick: () => models.download(app, [m]).catch(app.report) }, m.error ? "Retry" : "Download"), models.discard(app, m)]));
   }
 
   const sections = {

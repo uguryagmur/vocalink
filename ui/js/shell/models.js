@@ -24,6 +24,10 @@ export const progressBar = (m) => [
   h("span", { class: "percent" }, Math.floor((100 * m.progress) / m.bytes) + " %"),
 ];
 
+// For a download that stopped half way: what it left can go.
+export const discard = (app, m) => m.partial > 0
+  && h("button", { class: "danger-text", onclick: () => remove(app, m).catch(app.report) }, "Delete");
+
 // Starts a download, asking first when the network is off. False: not wanted.
 export async function download(app, models) {
   const total = models.reduce((n, m) => n + m.bytes, 0);
@@ -45,10 +49,12 @@ export const cancel = async (app, m) => {
 export async function remove(app, m) {
   const yes = await app.ask({
     title: `Delete “${m.name}”?`,
-    text: `This frees ${size(m.bytes)}. You can download it again later.`,
+    text: `This frees ${size(m.partial || m.bytes)}. You can download it again later.`,
     buttons: [{ label: "Cancel", value: false }, { label: "Delete", value: true, kind: "danger" }],
   });
   if (!yes) return;
+  // Half a download is in nobody's use, and stays chosen for the next try.
+  if (!m.downloaded) return cancel(app, m);
   if (app.voiceBusy()) return app.message("Stop dictating before deleting a model.", { kind: "error" });
   await cancel(app, m);
   // A deleted model must not stay chosen.

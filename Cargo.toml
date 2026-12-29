@@ -47,6 +47,8 @@ tao = "0.38"
 muda = { version = "0.22", default-features = false }
 # The open and save dialogs of the window.
 rfd = { version = "0.17", default-features = false }
+# How much of the disk is free.
+libc = "0.2"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 transcribe-cpp = { version = "0.6", default-features = false }
