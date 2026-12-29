@@ -3,6 +3,7 @@
 In the app, `Ctrl+/` (`⌘/` on a Mac) shows this list, and you can search it. **Use Word’s keys**
 (in that list and in Settings) gives keys that differ Word’s meaning; they are noted below.
 A browser may keep a few of these for itself; they all work in the VocalInk window.
+On a Mac, `⌘Space` works only where Spotlight does not take it.
 
 <!-- Made from ui/js/actions/ by: python tests/site/run.py --write-shortcuts -->
 

@@ -14,8 +14,8 @@ cp "$from/vocalink" "$from/vocalink-window" "$from/vocalink-assistant" \
 cp "$from/uninstall.sh" "$share/vocalink/"
 cp "$from/vocalink.svg" "$share/icons/hicolor/scalable/apps/"
 
-# On its own the program keeps everything in the folder it is started from, so
-# the command says where: the same places however it is started.
+# On its own the program keeps models beside the writing, in ~/VocalInk/models.
+# Packages keep them apart, so the command says where.
 cat > "$bin" <<END
 #!/bin/sh
 exec "$app/vocalink" --data "\$HOME/VocalInk" --models "$share/vocalink/models" "\$@"

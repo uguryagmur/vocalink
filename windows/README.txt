@@ -9,6 +9,8 @@ or the program. It says this about every program whose maker has not paid for
 a certificate; VocalInk is free and has none. It does not mean that something
 was found. To go on: click "More info", then "Run anyway". Only do this with a
 file you downloaded from the page above.
+On Windows 11 with Smart App Control on, Windows may block VocalInk and offer
+no "Run anyway". VocalInk cannot run there then.
 
 INSTALL
 Run VocalInk-windows-x64-setup.exe. No administrator password is needed. Then

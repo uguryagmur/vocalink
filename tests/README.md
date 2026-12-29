@@ -10,7 +10,8 @@ Runs everything and ends with PASS, FAIL or SKIP for each step.
   skipped.
 - `strace` and `unshare -rn` are used when they work, and skipped otherwise.
 
-No test downloads anything or contacts the internet.
+No test downloads anything. One security test looks up example.com to see that
+names can be looked up at all, so that one question leaves the computer.
 
 Without Playwright the browser suites are not run, and the summary says so; do
 not read "no failures" as their passing. In CI (`linux.yml`) every `SKIPPED` or
@@ -20,6 +21,12 @@ The release scripts are checked against stand-ins by `.github/release/test.sh`,
 the licences of what is built in by `tools/third-party.py OUT.txt [TARGET]`.
 Both are part of `./test.sh`. The workflows get their models with
 `tools/get-models.sh`, at the catalog's revision and checksum.
+
+## One test
+
+    cargo test --release --test files NAME    # one Rust test; NAME: part of its name
+    cargo build --release --workspace         # first, before a page test
+    python3 tests/ui/run.py NAME              # one page test
 
 ## Layers
 
@@ -52,7 +59,7 @@ load a model share one lock, so they never run at the same time.
 
 | Test | Shows | Does not show |
 |---|---|---|
-| helper probes | after their own cut, both AI helpers are refused a TCP and a UDP socket | other ways out, such as asking another program through a local (unix) socket |
+| helper probes | after their own cut, both AI helpers are refused TCP and UDP, can read or write no data file and start no program (the last two need Landlock on Linux) | other ways out, such as asking another program. On Linux every socket is refused, unix ones too, but the probes do not try one |
 | socket watcher (Linux) | the speech and command helpers are filtered; the program and its children were never seen holding a non-local internet socket during a full use | a socket that lived for less than a sampling pause (about a millisecond or more) |
 | only loopback (Linux) | everything still works with no network at all | that nothing tries: a failed attempt would be ignored |
 | strace (Linux) | every `connect`, `sendto`, `sendmsg` of the whole process tree stays local, also failed attempts | paths the full use does not take |

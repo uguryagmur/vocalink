@@ -24,7 +24,8 @@ system does not refuse a connection. What a helper may do (`src/sandbox.rs`):
 
 A kernel without Landlock, or a Mac that refuses the stricter profile, keeps the
 network cut only and says so in the log. So does LibreOffice where it does not
-start shut in (Snap, Flatpak). Voices on Windows are the system's own, in the
+start shut in (Snap, Flatpak). Before Landlock 9 LibreOffice can still reach the
+session bus: its address is only taken out of the environment. Voices on Windows are the system's own, in the
 main program.
 
 On Linux `vocalink` starts `vocalink-window ORIGIN FOLDER` when there is a
@@ -62,7 +63,7 @@ whatever the document's home is, so a crash loses nothing.
 **Versions** (`store/versions.rs`): at most one every 10 minutes, and one before a
 save that removes much text. All of the last day stay, then one an hour for a
 week, one a day for three months, one a week after that; the first and last
-always. A damaged document stays listed; restoring sets the damaged file aside.
+always, and those from which much text is gone in the next one kept. A damaged document stays listed; restoring sets the damaged file aside.
 
 **Trash** (`store/trash.rs`): never emptied by the program. "Delete for good"
 removes the document, its versions, copies in `originals/`, recordings, editing
@@ -297,7 +298,7 @@ app.editor; app.lang;            // "en" without a document
 app.api(path, { method, json, body })   // parsed JSON or an ArrayBuffer; throws Error with .code, .status, .stored
 app.prefs.get(key); app.prefs.set(key, value);   // kept by the server (prefs.json)
 app.settings; app.changeSettings(part); app.engines; app.languages;
-app.on(event, fn); app.emit(event, detail);   // "document", "documents", "settings", "engines", "dictation", "reading", "changed", "instruction", "selection"
+app.on(event, fn); app.emit(event, detail);   // "document", "documents", "settings", "engines", "dictation", "reading", "changed", "changes", "instruction", "selection", "editing", "renewed", "pick"
 app.message(text, { kind, actions: [{ label, run, keep }], sticky, dismissed })   // toast; returns { close() }
 app.ask({ title, text, buttons: [{ label, value, kind }], input })   // the value, null when dismissed
 app.allowNetwork(host, why); app.withNetwork(host, why, fn);   // says who sees the IP address

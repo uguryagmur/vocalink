@@ -34,6 +34,9 @@ microphone. Only go on with a file from this project's releases.
 | **Windows** 10 or 11, 64-bit | `…-windows-x64-setup.exe` (no administrator needed), or `…-windows-x64.zip` to unpack and run `vocalink.exe` | “Windows protected your PC”: **More info**, then **Run anyway** |
 | **Linux** x86_64, glibc 2.35 or later | `.deb` (`sudo apt install ./FILE`), `.rpm` (`sudo dnf install ./FILE`), or `.tar.gz` and `./install.sh` (for you only) | the system may say the package is not from its store |
 
+On a Windows 11 computer with Smart App Control on, Windows may block VocalInk and offer no
+**Run anyway**; VocalInk cannot run there then.
+
 Windows and Linux need a processor with AVX2 (from about 2013 or later). On Linux, reading aloud
 needs `espeak-ng`; old Word, OpenDocument, RTF and HTML files need LibreOffice; and the app's own
 window needs WebKitGTK 4.1 (else it opens in your browser) and, for the microphone, GStreamer's
@@ -67,8 +70,8 @@ What the app does:
 - Speech is turned into text, and text into speech, on this computer.
 - **The network switch is off by default.** While it is off, the program makes no
   connection, unless you allow a single one: it asks, and says who would see your
-  IP address. That is huggingface.co when you download a model (nothing about your
-  writing is sent). There is no telemetry and no update check.
+  IP address. That is huggingface.co and its download servers (hf.co) when you
+  download a model (nothing about your writing is sent). There is no telemetry and no update check.
 - **Cloud AI is optional**, with your own key: for dictation a service that speaks
   OpenAI's protocol, for instructions OpenAI's or Anthropic's. Dictation then sends
   your recordings and your list of names; instructions send what you say, the text
@@ -111,6 +114,8 @@ What no app can promise, so look after these yourself:
 - Other software on the Mac with access to the screen, the keyboard or your files.
 - Apple features you invoke on selected text (Look Up, Translate, Writing Tools)
   and Handoff's shared clipboard are Apple's, not the app's.
+- On Windows, clipboard history can keep what you copy, and Recall, where it is on,
+  keeps pictures of your screen.
 - Turn on disk encryption (FileVault, BitLocker), so a lost laptop does not give
   away what you wrote.
 
@@ -145,8 +150,9 @@ extensions for confidential work.
 | Find any function | ⌘K (Ctrl+K), then type a few letters |
 | Go back | Earlier versions (one every 10 minutes of writing and before a large deletion; older ones are thinned out) |
 
-Closing a tab with unsaved changes asks, and so does quitting. Logging out or quitting from the
-Mac's Dock does not wait, so the last second of typing can be missing.
+Closing a tab with unsaved changes asks, and so does quitting. On a Mac, logging out or quitting
+from the Dock does not wait, so the last second of typing, or what you are dictating just then, can
+be missing.
 
 ### Instructions
 
@@ -164,7 +170,7 @@ card says what it did.
 
 A sentence of your story that sounds like an instruction (“Remove the last three
 sentences, said the editor”) is written. In our last test the model for 16 GB
-(Gemma 4 E4B) acted on none of 65 passages of ordinary dictation, and on 4 of 66 written to
+(Gemma 4 E4B) acted on none of 65 passages of ordinary dictation, and on 3 of 66 written to
 sound like orders to the app. It did 6 of 10 real instructions at once and offered
 2 more on a card. The light one for 8 GB does 1 of 10 at once and offers 6: one
 click more (`experiments/assistant/RESULTS.md`). A model can also get a diagram
@@ -295,7 +301,8 @@ cloud AI, it also holds your key, readable, in `secrets.json`.
   Settings, and perhaps small folders macOS keeps for the window under
   `~/Library` (we have not checked which).
 - **Windows:** uninstall it in Settings → Apps (zip: delete its folder); delete
-  `%LOCALAPPDATA%\VocalInk` and `VocalInk` in your user folder.
+  `%LOCALAPPDATA%\VocalInk` and `VocalInk` in your user folder. A small empty folder of the AI
+  helpers stays, `%LOCALAPPDATA%\Packages\VocalInk.helpers`; you may delete it.
 - **Linux:** `sudo apt remove vocalink`, `sudo dnf remove vocalink` or
   `~/.local/share/vocalink/uninstall.sh`; delete `~/.local/share/vocalink` and `~/VocalInk`.
 
