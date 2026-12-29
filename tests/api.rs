@@ -686,6 +686,18 @@ fn a_picture_is_saved_as_a_new_file() {
     for (kind, data) in [("svg", &b"#!/bin/sh"[..]), ("sh", b"<svg/>")] {
         assert_eq!(save("a", kind, data).status, 400, "{kind}");
     }
+    // What the system says about a locked folder is not for the user.
+    use std::os::unix::fs::PermissionsExt as _;
+    let lock = |mode| {
+        std::fs::set_permissions(&exports, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    lock(0o500);
+    let r = save("b", "svg", b"<svg/>").json()["error"].to_string();
+    lock(0o700);
+    assert!(
+        r.contains("has no permission") && !r.contains("os error"),
+        "{r}"
+    );
 }
 
 /// Silence needs only the built-in speech detector, so this runs everywhere.

@@ -104,6 +104,7 @@ impl Store {
                 fs::read(current).with_context(|| format!("cannot read {}", current.display()))?;
             write_atomic(&self.version_path(id, n), &data)
                 .with_context(|| format!("cannot keep a version in {}", dir.display()))?;
+            lock(&self.removed).remove(id);
         }
         Ok(due)
     }

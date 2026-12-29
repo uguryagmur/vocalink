@@ -163,6 +163,8 @@ impl Store {
         remove(&self.editing().join(id))?;
         remove(&self.root.join("docs").join(format!("{id}.tmp")))?;
         remove(&trashed)?;
+        lock(&self.removed).remove(id);
+        lock(&self.not_upgraded).remove(id);
         sync_folder(&trashed);
         Ok(())
     }

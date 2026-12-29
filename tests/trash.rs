@@ -67,6 +67,56 @@ fn a_save_that_removes_much_makes_a_version_first() {
     assert!(kept[0].contains("Passage 899.") && kept[0].contains("More."));
 }
 
+/// A chapter grows after its newest version, and then the new paragraphs go one
+/// by one, none of which is much.
+#[test]
+fn deleting_in_portions_makes_a_version_too() {
+    let (dir, store, mut doc) = library(vec![block("start")]);
+    let old: Vec<Block> = (0..100).map(|_| block(&"old words ".repeat(50))).collect();
+    let new = (0..10).map(|n| block(&format!("New {n}. {}", "words ".repeat(80))));
+    doc.blocks = old.iter().cloned().chain(new).collect();
+    doc.rev = store.save(doc.clone()).unwrap();
+    assert_eq!(store.versions(&doc.id).unwrap().len(), 1);
+    // Small corrections add up to nothing much.
+    for word in ["One", "Two", "Three"] {
+        doc.blocks[0].runs[0].text.replace_range(0..3, word);
+        doc.rev = store.save(doc.clone()).unwrap();
+    }
+    assert_eq!(store.versions(&doc.id).unwrap().len(), 1);
+    for _ in 0..10 {
+        doc.blocks.pop();
+        doc.rev = store.save(doc.clone()).unwrap();
+    }
+    let kept = version_texts(&dir.0, &store, &doc.id);
+    // Less than what is much can be missing: the first two that went.
+    for n in 0..8 {
+        let found = kept.iter().any(|v| v.contains(&format!("New {n}.")));
+        assert!(found, "paragraph {n} is in no version");
+    }
+    // Not one for every save.
+    assert!(kept.len() <= 6, "{}", kept.len());
+}
+
+/// How long saving a book of 300,000 words takes:
+/// `cargo test --release --test trash -- --ignored --nocapture how_long_a_book`.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_a_book_takes_to_save() {
+    let sentence = |n| block(&format!("Sentence {n} has with all of its words ten."));
+    let (_dir, store, mut doc) = library((0..30_000).map(sentence).collect());
+    doc.rev = store.save(doc.clone()).unwrap();
+    let mut times: Vec<_> = (0..50)
+        .map(|n| {
+            doc.blocks[n * 7].runs[0].text.replace_range(0..1, "");
+            let start = std::time::Instant::now();
+            doc.rev = store.save(doc.clone()).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    println!("a save: {:?}, the slowest {:?}", times[25], times[49]);
+}
+
 #[test]
 fn what_a_newer_version_wrote_is_kept_and_not_claimed() {
     let (dir, store, doc) = library(vec![block("a")]);
@@ -379,7 +429,7 @@ fn a_slow_converter_holds_up_no_other_document() {
     let soffice = tools.0.join("soffice");
     let started = tools.0.join("started");
     let script = format!(
-        "#!/bin/sh\n: > '{}'\n/bin/sleep 5\nexit 1\n",
+        "#!/bin/sh\necho >> '{}'\n/bin/sleep 5\nexit 1\n",
         started.display()
     );
     fs::write(&soffice, script).unwrap();
@@ -411,4 +461,9 @@ fn a_slow_converter_holds_up_no_other_document() {
         assert!(since.elapsed() < Duration::from_secs(3));
         assert_eq!(slow.join().unwrap().status, 200);
     });
+    // It could not be read again, and is not tried at every look at the document.
+    let tried = fs::read_to_string(&started).unwrap();
+    assert_eq!(server.get("/api/docs/7").status, 200);
+    assert_eq!(server.get("/api/docs/7/state").status, 200);
+    assert_eq!(fs::read_to_string(&started).unwrap(), tried);
 }

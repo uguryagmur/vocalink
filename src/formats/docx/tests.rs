@@ -34,6 +34,11 @@ fn crafted_files_are_refused_before_they_exhaust_anything() {
         // Quotes and comments hide nothing from the count.
         ("<w:x a='/>'>".repeat(300), "nested too deeply"),
         (styled, "too large or unusual"),
+        // One letter more than is read: some 800 MB to save it.
+        (
+            format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "a".repeat(3_000_001)),
+            "too large or unusual",
+        ),
         (marks, "too large or unusual"),
         (
             nested("p", 1, &nested("ins", MOST_WRAPS + 2, "")),
@@ -1288,6 +1293,28 @@ fn a_field_whose_words_are_deleted_is_told() {
         notes.iter().any(|n| n.contains("automatic field")),
         "{notes:?}"
     );
+    // Only the reference's own words, with all around it left alone.
+    let without = |doc: &mut Doc| doc.blocks[0].runs = vec![run("Stay. See .")];
+    let (xml, notes) = changed(body, without);
+    assert!(xml.contains("REF a"), "{xml}");
+    assert!(
+        notes.iter().any(|n| n.contains("automatic field")),
+        "{notes:?}"
+    );
+    // A word of it is still there: nothing to tell.
+    let (_, notes) = changed(body, |doc| retype(&mut doc.blocks[0], "clause 4", "clause"));
+    assert_eq!(notes, Vec::<String>::new());
+    // It begins a paragraph, and the one before it changed too.
+    let start = body.replace("Stay. See ", "");
+    let two = format!("<w:p><w:r><w:t>First.</w:t></w:r></w:p>{start}");
+    let (_, notes) = changed(&two, |doc| {
+        retype(&mut doc.blocks[0], "First", "The first");
+        doc.blocks[1].runs = vec![run(".")];
+    });
+    assert!(
+        notes.iter().any(|n| n.contains("automatic field")),
+        "{notes:?}"
+    );
 }
 
 #[test]
@@ -1373,6 +1400,31 @@ fn a_bound_control_around_paragraphs_is_unbound_when_changed() {
 }
 
 #[test]
+fn a_bound_box_in_a_table_cell_is_unbound_when_its_text_changes() {
+    let cell = |text: &str| {
+        let bound = r#"<w:sdtPr><w:showingPlcHdr/><w:dataBinding w:xpath="/a"/></w:sdtPr>"#;
+        format!("<w:tc><w:sdt>{bound}<w:sdtContent><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:t>below {text}</w:t></w:r></w:p></w:tc>")
+    };
+    let (one, two) = (cell("Name"), cell("Town"));
+    let body =
+        format!("<w:tbl><w:tr>{one}{two}</w:tr></w:tbl><w:p><w:r><w:t>end</w:t></w:r></w:p>");
+    let (xml, notes) = changed(&body, |doc| retype(&mut doc.blocks[0], "Name", "Ada"));
+    let free = "<w:tc><w:sdt><w:sdtPr></w:sdtPr><w:sdtContent>";
+    assert!(xml.contains(free) && xml.contains("Ada"), "{xml}");
+    assert!(
+        notes.iter().any(|n| n.contains("link was removed")),
+        "{notes:?}"
+    );
+    // The other box, which nobody touched, is still filled from its data.
+    assert!(xml.contains(&two), "{xml}");
+    // Text beside a box says nothing about it.
+    let (xml, notes) = changed(&body, |doc| {
+        retype(&mut doc.blocks[1], "below", "under");
+    });
+    assert!(xml.matches("dataBinding").count() == 2 && notes.is_empty());
+}
+
+#[test]
 fn typed_words_are_not_part_of_somebodys_formatting_change() {
     let body = r#"<w:p><w:r><w:rPr><w:b/><w:rPrChange w:id="2" w:author="Ann"><w:rPr/></w:rPrChange></w:rPr><w:t>bold words</w:t></w:r></w:p>"#;
     let (xml, _) = changed(body, |doc| retype(&mut doc.blocks[0], "bold ", "bold new "));
@@ -1410,5 +1462,43 @@ fn of_a_list_of_fonts_the_first_counts_and_old_names_change_nothing() {
     assert!(
         xml.contains(r#"w:eastAsia="X"/></w:rPr><w:t xml:space="preserve">2<"#),
         "{xml}"
+    );
+}
+
+/// What the limit on characters is for, and what it must let through:
+/// `cargo test --release --lib -- --ignored --nocapture how_much_a_large`, with
+/// `VOCALINK_TEST_LETTERS` for another length. Memory: `/usr/bin/time -v`.
+#[test]
+#[ignore = "a measurement"]
+fn how_much_a_large_word_file_takes() {
+    let letters = std::env::var("VOCALINK_TEST_LETTERS").ok();
+    let letters: Option<usize> = letters.and_then(|n| n.parse().ok());
+    let body = match letters {
+        Some(n) => format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "a".repeat(n)),
+        // 300,000 words: one in ten bold, in a font of its own, and a footnote,
+        // a bookmark and a new paragraph every hundred.
+        None => (0..3000)
+            .map(|n| {
+                let ten = "<w:r><w:t xml:space=\"preserve\">nine words of a contract that nobody reads twice </w:t></w:r><w:r><w:rPr><w:b/><w:rFonts w:ascii=\"Georgia\"/></w:rPr><w:t xml:space=\"preserve\">important </w:t></w:r>";
+                format!("<w:p><w:pPr><w:jc w:val=\"both\"/></w:pPr><w:bookmarkStart w:id=\"{n}\" w:name=\"b{n}\"/>{}<w:r><w:footnoteReference w:id=\"{n}\"/></w:r><w:bookmarkEnd w:id=\"{n}\"/></w:p>", ten.repeat(10))
+            })
+            .collect(),
+    };
+    let file = package(&body);
+    let start = Instant::now();
+    let (mut doc, _) = read(&file, "t").unwrap();
+    let opened = start.elapsed();
+    let length = |b: &Block| text_of(b).chars().count();
+    let count: usize = doc.blocks.iter().map(length).sum();
+    // Every letter looks new, as after a new font for the whole text.
+    for run in doc.blocks.iter_mut().flat_map(|b| &mut b.runs) {
+        run.i = true;
+    }
+    doc.blocks[0].runs[0].text.insert(0, 'x');
+    let start = Instant::now();
+    write(&doc, Some(&file)).unwrap();
+    println!(
+        "{count} letters: opened in {opened:?}, saved in {:?}",
+        start.elapsed()
     );
 }

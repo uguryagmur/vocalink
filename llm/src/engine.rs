@@ -28,8 +28,16 @@ use std::{
 /// The context unless `--context` says otherwise.
 pub const CONTEXT: u32 = 4096;
 
-/// Judging in two languages, deciding (two questions) and writing, and one more.
+/// Fixed starts that are kept. Long ones that can take turns: deciding (two
+/// questions), its second step, judging in one language, AI Editing (its brief and
+/// two second looks). That is one more than there is room for, on purpose: each
+/// takes 25 to 60 MB with Gemma 4 E4B and 80 to 125 MB with Qwen4. When all are
+/// in use, the one unused for longest is read again.
 const OPENINGS: usize = 6;
+
+/// Shorter starts are read again each time (rewriting, a note for the editor):
+/// that takes a second, and with Qwen4 keeping even the shortest takes 68 MB.
+const KEPT_FROM: usize = 200;
 
 /// Tokens read in one go: a cancel is heard between two of these.
 const BATCH: usize = 256;
@@ -71,11 +79,17 @@ impl<T> Recent<T> {
         self.0.last().map(|(_, value)| value)
     }
 
-    fn put(&mut self, key: &str, value: T) {
+    /// Keeps the value of a start of so many tokens, when that is worth it.
+    fn put(&mut self, key: &str, tokens: usize, value: impl FnOnce() -> Result<T>) -> Result<()> {
+        if tokens < KEPT_FROM {
+            return Ok(());
+        }
+        let value = value()?;
         if self.0.len() == OPENINGS {
             self.0.remove(0);
         }
         self.0.push((key.to_string(), value));
+        Ok(())
     }
 }
 
@@ -269,10 +283,12 @@ impl<'a> Engine<'a> {
         }
         let tokens = self.tokens(text, true);
         self.read(&tokens, 0)?;
-        let state = self.context.state_seq_get(0, LlamaStateSeqFlags::empty())?;
         let length = tokens.len();
-        self.openings.put(text, Opening { length, state });
-        Ok(tokens.len())
+        self.openings.put(text, length, || {
+            let state = self.context.state_seq_get(0, LlamaStateSeqFlags::empty())?;
+            Ok(Opening { length, state })
+        })?;
+        Ok(length)
     }
 
     /// The ways a model may write `words` as a single token.
@@ -339,23 +355,32 @@ mod tests {
     fn the_tools_are_read_once_whatever_else_is_asked_between() {
         let mut recent = Recent(Vec::new());
         let mut read = Vec::new();
-        // Preparing, a doubtful comma, a rewrite, one in Turkish, then an
-        // instruction, and more of the same. The forms of diagrams are not kept.
-        for key in [
-            "second", "decide", "judge-en", "write", "judge-tr", "decide", "second", "write",
-            "judge-en", "other", "decide", "second",
-        ] {
+        // Preparing, a doubtful comma and an instruction with its second step;
+        // then AI Editing and a rewrite, and the next instruction. The lengths
+        // are those of Gemma 4 E4B. The forms of diagrams are not kept.
+        let instruction = [("decide", 2161), ("second", 452), ("decide", 2161)];
+        let editing = [("edit", 823), ("mistakes", 534), ("style", 596)];
+        let said = [("second", 452), ("decide", 2161), ("judge", 574)]
+            .into_iter()
+            .chain(instruction)
+            .chain([("other", 2308), ("note", 55)])
+            .chain(editing)
+            .chain([("write", 71)])
+            .chain(editing)
+            .chain(instruction)
+            .chain(editing);
+        for (key, tokens) in said {
             if recent.get(key).is_none() {
                 read.push(key);
-                recent.put(key, ());
+                recent.put(key, tokens, || Ok(())).unwrap();
             }
         }
         assert_eq!(
             read,
-            ["second", "decide", "judge-en", "write", "judge-tr", "other"]
+            ["second", "decide", "judge", "other", "note", "edit", "mistakes", "style", "write",]
         );
         // The least recently used goes, not the oldest.
-        recent.put("new", ());
-        assert!(recent.get("decide").is_some() && recent.get("judge-tr").is_none());
+        recent.put("new", 500, || Ok(())).unwrap();
+        assert!(recent.get("decide").is_some() && recent.get("other").is_none());
     }
 }

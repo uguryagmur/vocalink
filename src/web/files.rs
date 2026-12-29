@@ -42,19 +42,11 @@ pub(super) async fn blocking<T: Send + 'static>(
     app: Arc<App>,
     work: impl FnOnce(&App) -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
-    finished(tokio::task::spawn_blocking(move || work(&app)).await)
-}
-
-fn finished<T>(work: Result<anyhow::Result<T>, JoinError>) -> anyhow::Result<T> {
-    match work {
-        Ok(done) => done.map_err(plain),
-        // A panic, whose message may quote the text. The place was printed
-        // when it happened (`fault::quiet_panics`).
-        Err(_) => {
-            eprintln!("a request ended because of a mistake in VocalInk");
-            Err(Fault::new(INTERNAL, BROKEN).into())
-        }
-    }
+    tokio::task::spawn_blocking(move || work(&app))
+        .await
+        .map_err(anyhow::Error::from)
+        .and_then(|done| done)
+        .map_err(plain)
 }
 
 /// Something is wrong with this program, not with what was asked.
@@ -62,17 +54,33 @@ const INTERNAL: &str = "internal";
 const BROKEN: &str = "something went wrong in VocalInk; close it, open it again and try again";
 
 /// What the system says about a full disk or a locked folder, as a sentence
-/// that says what to do. Everything else stays as it is.
-fn plain(error: anyhow::Error) -> anyhow::Error {
+/// that says what to do, and nothing of what a panic says. Everything else stays
+/// as it is.
+pub(super) fn plain(error: anyhow::Error) -> anyhow::Error {
+    if error.chain().any(|e| e.is::<JoinError>()) {
+        // A panic, whose message may quote the text. The place was printed
+        // when it happened (`fault::quiet_panics`).
+        eprintln!("a request ended because of a mistake in VocalInk");
+        return Fault::new(INTERNAL, BROKEN).into();
+    }
+    // Its sentence and its code are for the page already.
+    if error.is::<Fault>() {
+        return error;
+    }
     let cause = error.chain().find_map(|e| e.downcast_ref::<io::Error>());
-    let sentence = match cause.map(io::Error::kind) {
-        Some(ErrorKind::StorageFull | ErrorKind::QuotaExceeded) => {
+    let Some(cause) = cause else {
+        return error;
+    };
+    let sentence = match cause.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
             "the disk is full; free some space and try again"
         }
-        Some(ErrorKind::PermissionDenied) => {
+        ErrorKind::PermissionDenied => {
             "VocalInk has no permission for this; check who may change the folder or file"
         }
-        Some(ErrorKind::ReadOnlyFilesystem) => "this disk can only be read; save somewhere else",
+        ErrorKind::ReadOnlyFilesystem => "this disk can only be read; save somewhere else",
+        ErrorKind::NotFound => "a file or program it needs is not there",
+        _ if cause.raw_os_error().is_some() => "the computer refused; try again",
         _ => return error,
     };
     eprintln!("{error:#}");
@@ -127,6 +135,7 @@ fn open_all(app: &App, paths: &[PathBuf]) -> anyhow::Result<Value> {
             }
             Err(e) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let e = plain(e);
                 notes.push(format!("{name}: {e:#}"));
                 failed = Some(e);
             }
@@ -275,6 +284,11 @@ mod tests {
             let said = format!("{:#}", plain(raw().unwrap_err().into()));
             assert!(said.contains(words) && !said.contains("os error"), "{said}");
         }
+        // Whatever else the system says has a number too.
+        for number in [2, 5] {
+            let raw = io::Error::from_raw_os_error(number);
+            assert!(!format!("{:#}", plain(raw.into())).contains("os error"));
+        }
         let fault = Fault::new("conflict", "changed");
         assert!(plain(fault.into()).downcast_ref::<Fault>().is_some());
     }
@@ -287,7 +301,7 @@ mod tests {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let work = || -> anyhow::Result<()> { panic!("the text: {}", "Dear diary") };
             let done = runtime.block_on(async { tokio::task::spawn_blocking(work).await });
-            let fault = finished(done).unwrap_err();
+            let fault = plain(done.unwrap_err().into());
             assert_eq!(fault.downcast_ref::<Fault>().unwrap().code, INTERNAL);
             return;
         }

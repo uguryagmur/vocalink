@@ -1,6 +1,6 @@
 //! Dictation and reading aloud.
 
-use super::{refusal, App, Reply, Shared};
+use super::{files::blocking, refusal, App, Reply, Shared};
 use crate::{
     cloud, languages, models, net,
     recordings::State as Recording,
@@ -55,17 +55,29 @@ struct TranscribeQuery {
 }
 
 async fn transcribe(State(app): Shared, Query(q): Query<TranscribeQuery>) -> Response {
-    let wav = match app.recordings.file(&q.doc, q.n) {
+    let (doc, n) = (q.doc.clone(), q.n);
+    let wav = match blocking(app.clone(), move |app| app.recordings.file(&doc, n)).await {
         Ok(wav) => wav,
         Err(e) => return refusal(e, false),
     };
     match write_down(&app, &q, wav).await {
         Ok(reply) => Json(reply).into_response(),
         Err(e) => {
-            app.recordings.mark(&q.doc, q.n, Recording::Failed);
+            mark(&app, &q, Recording::Failed).await;
             refusal(e, true)
         }
     }
+}
+
+/// Notes what became of the recording.
+async fn mark(app: &Arc<App>, q: &TranscribeQuery, state: Recording) {
+    let (doc, n) = (q.doc.clone(), q.n);
+    let noted = blocking(app.clone(), move |app| {
+        app.recordings.mark(&doc, n, state);
+        Ok(())
+    });
+    // Under its old name it is only kept longer.
+    let _ = noted.await;
 }
 
 /// What the recording says, ready for the page.
@@ -93,7 +105,8 @@ async fn write_down(
     let mut judge = None;
     let mut warning = None;
     if commands && !q.smart.is_empty() {
-        match command_model(app, &q.smart) {
+        let id = q.smart.clone();
+        match blocking(app.clone(), move |app| Ok(command_model(app, &id))).await? {
             Ok(model) => judge = Some(model),
             Err(why) => warning = Some(format!("{why}; only the simple rules were used")),
         }
@@ -106,10 +119,10 @@ async fn write_down(
                 // everything from the internet is.
                 let leave = app.net.permit("Apple", q.once == "1");
                 let download = leave.is_ok();
-                let heard = tokio::task::spawn_blocking(move || {
+                let heard = blocking(app.clone(), move |_| {
                     stt::apple_transcribe(&wav, &lang, &names, download)
                 })
-                .await??;
+                .await?;
                 match heard {
                     Some(text) => text,
                     None => {
@@ -124,11 +137,14 @@ async fn write_down(
             }
         }
         "cloud" => {
-            let audio = Bytes::from(std::fs::read(&wav)?);
+            let file = wav.clone();
+            let audio = blocking(app.clone(), move |_| Ok(Bytes::from(std::fs::read(file)?)));
+            let audio = audio.await?;
             cloud_text(app, q.once == "1", wav, audio, &lang, names).await?
         }
         _ => {
-            let model = local_model(app, &q.model, &lang)?;
+            let (id, spoken) = (q.model.clone(), lang.clone());
+            let model = blocking(app.clone(), move |app| local_model(app, &id, &spoken)).await?;
             app.stt.transcribe(model, wav, lang.clone(), names).await?
         }
     };
@@ -143,13 +159,13 @@ async fn write_down(
         } else {
             Recording::Empty
         };
-        app.recordings.mark(&q.doc, q.n, state);
+        mark(app, q, state).await;
         return Ok(json!({
             "text": text, "raw": text, "action": null, "warning": warning, "empty": true
         }));
     }
     // It may have failed before.
-    app.recordings.mark(&q.doc, q.n, Recording::Waiting);
+    mark(app, q, Recording::Waiting).await;
     if !commands {
         return Ok(json!({
             "text": text, "raw": text, "action": null, "warning": warning, "recording": number
@@ -157,8 +173,7 @@ async fn write_down(
     }
     let raw = text.clone();
     let quote_open = q.quote == "1";
-    let app = app.clone();
-    let reply = tokio::task::spawn_blocking(move || {
+    blocking(app.clone(), move |app| {
         let outcome = commands::apply(&text, &lang, quote_open, &mut |doubt| {
             let model = judge.as_ref()?;
             match app.assistant.judge(model, doubt) {
@@ -179,16 +194,15 @@ async fn write_down(
             Outcome::Text(text) => (text, None),
             Outcome::Undo => (String::new(), Some("undo")),
         };
-        json!({ "text": text, "raw": raw, "action": action, "warning": warning, "recording": number })
+        Ok(json!({ "text": text, "raw": raw, "action": action, "warning": warning, "recording": number }))
     })
-    .await?;
-    Ok(reply)
+    .await
 }
 
 /// The passage written down by the user's service on the internet. Silence is
 /// never sent there.
 async fn cloud_text(
-    app: &App,
+    app: &Arc<App>,
     once: bool,
     wav: std::path::PathBuf,
     audio: Bytes,
@@ -207,10 +221,10 @@ async fn cloud_text(
         return Ok(String::new());
     }
     let lang = lang.to_string();
-    tokio::task::spawn_blocking(move || {
+    blocking(app.clone(), move |_| {
         cloud::transcribe(&permit, &service, &key, &audio, &lang, &names)
     })
-    .await?
+    .await
 }
 
 /// One answer in the shape of `schema` from the assistant service the user set
@@ -317,8 +331,8 @@ struct LangQuery {
     lang: String,
 }
 
-async fn voices(Query(q): Query<LangQuery>) -> Reply<Json<Value>> {
-    let v = tokio::task::spawn_blocking(move || tts::voices(&q.lang)).await??;
+async fn voices(State(app): Shared, Query(q): Query<LangQuery>) -> Reply<Json<Value>> {
+    let v = blocking(app, move |_| tts::voices(&q.lang)).await?;
     Ok(Json(json!(v)))
 }
 
@@ -330,11 +344,11 @@ struct Speak {
     rate: f32,
 }
 
-async fn speak(Json(s): Json<Speak>) -> Reply<Response> {
-    let wav = tokio::task::spawn_blocking(move || {
+async fn speak(State(app): Shared, Json(s): Json<Speak>) -> Reply<Response> {
+    let wav = blocking(app, move |_| {
         tts::speak(&s.text, &s.lang, s.voice.as_deref(), s.rate)
     })
-    .await??;
+    .await?;
     Ok(([(header::CONTENT_TYPE, "audio/wav")], wav).into_response())
 }
 

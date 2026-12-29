@@ -1,7 +1,10 @@
 //! Instructions given by voice, carried out by the language model on this
 //! computer or, when the user chose it, by a cloud service.
 
-use super::{App, Reply, Shared};
+use super::{
+    files::{blocking, plain},
+    App, Reply, Shared,
+};
 use crate::{
     assistant::{Rewrite, CANCELLED, TOO_LONG},
     cloud,
@@ -251,6 +254,7 @@ fn parts_of(app: &App, heard: &Heard) -> Result<(Vec<Value>, Option<String>)> {
         // the words: they are written, with the reason.
         Err(e) if e.downcast_ref::<Fault>().is_some_and(|f| f.code == OFFLINE) => Err(e),
         Err(e) => {
+            let e = plain(e);
             eprintln!("assistant: {e:#}");
             Ok((
                 as_said(utterance, sure),
@@ -321,19 +325,19 @@ struct Prepare {
 /// on a computer without a graphics chip: the page asks for it when dictation
 /// starts, so that the first instruction does not have to wait.
 async fn prepare(State(app): Shared, Json(q): Json<Prepare>) -> Reply<Json<Value>> {
-    tokio::task::spawn_blocking(move || {
+    blocking(app, move |app| {
         check_tools(&q.tools)?;
-        match model(&app, &q.model)? {
+        match model(app, &q.model)? {
             Model::Local(path) => app.assistant.prepare(&path, &q.tools),
             Model::Cloud => Ok(()),
         }
     })
-    .await??;
+    .await?;
     Ok(Json(json!({})))
 }
 
 async fn decide(State(app): Shared, Json(heard): Json<Heard>) -> Reply<Json<Value>> {
-    let (parts, warning) = tokio::task::spawn_blocking(move || parts_of(&app, &heard)).await??;
+    let (parts, warning) = blocking(app, move |app| parts_of(app, &heard)).await?;
     // For a passage that is nothing but one instruction, as callers that do not
     // know `parts` expect it.
     let calls = match &parts[..] {
@@ -351,6 +355,6 @@ async fn cancel(State(app): Shared, Path(job): Path<String>) -> Json<Value> {
 }
 
 async fn write(State(app): Shared, Json(task): Json<Task>) -> Reply<Json<Value>> {
-    let text = tokio::task::spawn_blocking(move || new_text(&app, &task)).await??;
+    let text = blocking(app, move |app| new_text(app, &task)).await?;
     Ok(Json(json!({ "text": text })))
 }

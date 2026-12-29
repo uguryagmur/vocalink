@@ -39,6 +39,10 @@ struct Server {
 #[cfg(unix)]
 impl Server {
     fn start(script: &str) -> Server {
+        Server::with("/bin/sh", script)
+    }
+
+    fn with(program: &str, script: &str) -> Server {
         let dir = Temp::new();
         let spec = models::spec(MODEL).unwrap();
         let models = models::Models::new(dir.0.join("models"));
@@ -59,7 +63,7 @@ impl Server {
             window: false,
             models,
             stt: vocalink::worker::Stt::start(dir.0.join("models")),
-            assistant: Assistant::new(Some("/bin/sh".into())),
+            assistant: Assistant::new(Some(program.into())),
             settings: vocalink::settings::Settings::open(&dir.0),
             net: vocalink::net::Net::new(false),
             dialogs: Box::new(vocalink::dialogs::None),
@@ -191,6 +195,33 @@ fn a_dead_helper_leaves_the_words_to_be_written() {
     // With the instruction key it is not written, only not understood.
     let (_, reply) = server.ask(said, MODEL, true);
     assert_eq!(reply["parts"], json!([{ "heard": said, "calls": [] }]));
+}
+
+/// The helper is there and cannot be started: why is for the log.
+#[test]
+#[cfg(unix)]
+fn what_the_system_says_does_not_reach_the_user() {
+    let server = Server::with("/etc/passwd", "");
+    let (_, reply) = server.heard("Save.", MODEL);
+    let warning = reply["warning"].as_str().unwrap();
+    assert!(!warning.contains("os error"), "{warning}");
+    assert!(warning.contains("no permission"), "{warning}");
+    let body = json!({ "instruction": "shorter", "text": "A.", "lang": "en", "model": MODEL });
+    let measured = format!("/api/models/{MODEL}/measure");
+    let picture = json!({ "kind": "characters", "text": "A.", "lang": "en", "model": MODEL });
+    let prepare = json!({ "model": MODEL, "tools": tools() });
+    for (path, body) in [
+        ("/api/assistant/write", &body),
+        ("/api/assistant/prepare", &prepare),
+        ("/api/assistant/diagram", &picture),
+        (measured.as_str(), &json!({})),
+    ] {
+        let (status, reply) = server.post(path, body);
+        let error = reply["error"].as_str().unwrap();
+        assert_eq!(status, 400, "{path}: {error}");
+        assert!(!error.contains("os error"), "{path}: {error}");
+        assert!(error.contains("no permission"), "{path}: {error}");
+    }
 }
 
 #[test]

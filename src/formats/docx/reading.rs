@@ -200,11 +200,19 @@ pub(super) struct Top {
     pub(super) paragraph: bool,
 }
 
+pub(super) struct Boxed {
+    pub(super) xml: Range<usize>,
+    /// From its start to its content.
+    pub(super) head: Range<usize>,
+}
+
 pub(super) struct Parsed {
     pub(super) body_xml: String,
     pub(super) settings: Settings,
     pub(super) paras: Vec<Para>,
     pub(super) tops: Vec<Top>,
+    /// Content controls around whole paragraphs, in the order they begin.
+    pub(super) boxes: Vec<Boxed>,
     /// Between `<w:body>` and `</w:body>`.
     pub(super) body: Range<usize>,
     pub(super) section: Option<Range<usize>>,
@@ -234,6 +242,7 @@ pub(super) struct Reader<'x> {
     pub(super) linked: usize,
     pub(super) kept: BTreeSet<&'static str>,
     pub(super) paras: Vec<Para>,
+    pub(super) boxes: Vec<Boxed>,
     pub(super) atoms: usize,
     pub(super) opaque: usize,
     /// More than the limits above: the file is not opened.
@@ -557,6 +566,11 @@ impl Reader<'_> {
                         "Tables are shown here as ordinary paragraphs. In the file they stay tables.",
                     );
                 }
+                if let ("sdt", Some(content)) = (name, child(node, "sdtContent")) {
+                    let xml = node.range();
+                    let head = xml.start..content.range().start;
+                    self.boxes.push(Boxed { xml, head });
+                }
                 let cell = if name == "tc" {
                     Some(node.range().start)
                 } else {
@@ -594,6 +608,7 @@ pub(super) fn parse(
         linked: 0,
         kept: BTreeSet::new(),
         paras: Vec::new(),
+        boxes: Vec::new(),
         atoms: 0,
         opaque: 0,
         too_much: false,
@@ -688,6 +703,7 @@ pub(super) fn parse(
         body_xml: body_xml.to_string(),
         settings,
         paras: reader.paras,
+        boxes: reader.boxes,
         tops,
         body: start..end,
         section,

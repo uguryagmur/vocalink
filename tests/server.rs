@@ -317,6 +317,9 @@ fn the_window_keeps_its_promises_on_every_system() {
     assert!(native.contains("set_is_custom_crash_reporting_enabled(true)"));
     assert!(native.contains("set_additional_browser_arguments(QUIET"));
     let window = include_str!("../src/window.rs");
+    // Logging out on a Mac: the page saves, and nothing waits without an end.
+    assert!(window.contains("native::save_before_the_end("));
+    assert!(native.contains("ended.recv_timeout(LAST_MOMENT)"));
     assert!(
         !window.contains("!cfg!(target_os = \"macos\") && outside"),
         "links open on a Mac too"
