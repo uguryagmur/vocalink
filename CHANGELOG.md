@@ -36,8 +36,9 @@ Each release takes its notes from its section here.
 
 - Saving a Word file after large changes could drop tables; words typed inside
   another person's tracked change could get that person's name.
-- Word tables: editing neighbouring cells no longer moves text from one cell into
-  the next.
+- Word tables: text stays in its cell far more often when you edit, add or delete
+  lines in and around tables. Where VocalInk is not sure, it nearly always asks you
+  to check.
 - Words typed while a document was closing could be lost.
 - A recording could be called kept when it was not stored.
 - Find no longer stalls in a long book.
