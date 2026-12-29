@@ -285,7 +285,7 @@ export function createSettings(app) {
           "Off by default. While off, nothing leaves this computer: a download or service asks first."),
         h("p", { class: "muted" }, "The AI models themselves can never reach the internet, whatever this says."),
         service("speech", "Writing down speech in the cloud", [["openai", "OpenAI-compatible"]], "Your recordings and the list of names go to this service, which also sees your IP address."),
-        service("assistant", "Instructions in the cloud", [["openai", "OpenAI-compatible"], ["anthropic", "Anthropic"]], "What you say, the passage to be changed, the text around the cursor and the title go to this service, which also sees your IP address."),
+        service("assistant", "Instructions in the cloud", [["openai", "OpenAI-compatible"], ["anthropic", "Anthropic"]], "What you say, the passage to be changed, the text around the cursor and the title go to this service, which also sees your IP address. For a diagram it is the selection or the whole text."),
       ];
     },
 

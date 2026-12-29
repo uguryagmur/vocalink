@@ -10,6 +10,11 @@ It opens in its own window when your computer has WebKitGTK 4.1, and in your web
 browser when it does not. Your writing is kept in ~/VocalInk.
 (There are also .deb and .rpm packages, which fetch what is needed.)
 
+UPDATE
+Install the new version over the old one, the same way. Your writing, models and
+settings stay. VocalInk does not look for new versions by itself: that would use
+the internet. They are at https://github.com/uguryagmur/vocalink/releases
+
 REMOVE
 The folder VocalInk in your home folder is your writing. Keep it, or copy
 what you need, before you delete it. Quit VocalInk first, then use the line

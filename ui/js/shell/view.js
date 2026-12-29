@@ -2,7 +2,6 @@
 
 import { $, onPage } from "../core/dom.js";
 
-export const THEMES = [["auto", "Match the computer"], ["light", "Light"], ["dark", "Dark"], ["sepia", "Sepia"]];
 
 export function createView(app) {
   const root = document.documentElement;

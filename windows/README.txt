@@ -19,6 +19,12 @@ YOUR WRITING
 It is kept in the folder VocalInk in your user folder. Downloaded speech models
 are in %LOCALAPPDATA%\VocalInk\models.
 
+UPDATE
+Run the new installer over the old version, or unpack the new zip file in place
+of the old folder. Your writing, models and settings stay. VocalInk does not look
+for new versions by itself: that would use the internet. They are at
+https://github.com/uguryagmur/vocalink/releases
+
 REMOVE
 The folder VocalInk in your user folder is your writing. Keep it, or copy
 what you need, before you delete it. Quit VocalInk first.

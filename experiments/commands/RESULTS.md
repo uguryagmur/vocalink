@@ -154,6 +154,9 @@ sentence with several commands needs several questions.
 
 ## Run again
 
+The programs of that time are gone: `src/commands.rs` is `src/speech/commands.rs` now, and
+`vocalink-judge` became the `judge` question of `vocalink-assistant`. As it was run:
+
     rustc --edition 2021 -O experiments/commands/eval.rs -o data/eval
     data/eval judge experiments/commands/cases_heldout.tsv target/release/vocalink-judge MODEL.gguf
     data/eval judge experiments/commands/cases_review.tsv target/release/vocalink-judge MODEL.gguf

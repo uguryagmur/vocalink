@@ -648,6 +648,11 @@ fn serve(mut a: Args) -> Result<()> {
         true => format!("/?k={token}"),
         false => String::new(),
     };
+    // Before the program says that it is there: from then on it may be ended.
+    let ended = {
+        let _inside = runtime.enter();
+        terminated()
+    };
     println!("VocalInk: {url}{key}   (documents in {})", a.data.display());
     // The browser's address can be read by others: a code that works once.
     let page = format!("{url}/?k={}", app.codes.issue()?);
@@ -680,7 +685,7 @@ fn serve(mut a: Args) -> Result<()> {
         let (stopping, stopped) = tokio::sync::oneshot::channel();
         let serving = axum::serve(listener, router)
             .with_graceful_shutdown(async move {
-                asked_to_stop(&quit.quit, close).await;
+                asked_to_stop(&quit.quit, close, ended).await;
                 quit.assistant.quit();
                 let _ = stopping.send(());
             })
@@ -709,11 +714,15 @@ fn serve(mut a: Args) -> Result<()> {
 }
 
 /// Returns when the server is to stop: Quit, Ctrl-C, or the system ending us.
-async fn asked_to_stop(quit: &Notify, close: Option<Arc<dyn Fn() + Send + Sync>>) {
+async fn asked_to_stop(
+    quit: &Notify,
+    close: Option<Arc<dyn Fn() + Send + Sync>>,
+    ended: impl std::future::Future<Output = ()>,
+) {
     tokio::select! {
         _ = quit.notified() => return,
         _ = tokio::signal::ctrl_c() => return,
-        () = terminated() => {}
+        () = ended => {}
     }
     // Logging out or `kill`: the page first writes down the last words, and
     // then asks to quit.
@@ -723,17 +732,18 @@ async fn asked_to_stop(quit: &Notify, close: Option<Arc<dyn Fn() + Send + Sync>>
     }
 }
 
-/// SIGTERM, on the systems that have it.
-async fn terminated() {
+/// SIGTERM, on the systems that have it. Listened for as soon as this is called.
+fn terminated() -> impl std::future::Future<Output = ()> {
     #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut term) = signal(SignalKind::terminate()) {
+    let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
+    async move {
+        #[cfg(unix)]
+        if let Ok(mut term) = term {
             term.recv().await;
             return;
         }
+        std::future::pending().await
     }
-    std::future::pending().await
 }
 
 /// Files handed over by a second start: the window comes to the front, and the

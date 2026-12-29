@@ -6,9 +6,8 @@ import { openLink } from "../actions.js";
 import { $, h, onPage } from "../core/dom.js";
 import { icon } from "../core/icons.js";
 import { keysLabel, keysOf } from "./keys.js";
+import { FONTS, SIZES } from "../core/options.js";
 
-export const FONTS = ["Times New Roman", "Georgia", "Garamond", "Palatino", "Calibri", "Arial", "Helvetica", "Verdana", "Courier New"];
-export const SIZES = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 36];
 const STYLES = [["p", "Normal text"], ["title", "Title"], ["h1", "Heading 1"], ["h2", "Heading 2"], ["h3", "Heading 3"]];
 const ALIGNS = [["left", "Align left"], ["center", "Centre"], ["right", "Align right"], ["justify", "Justify"]];
 const SPACINGS = [["1", "Single"], ["1.15", "1.15"], ["1.5", "1.5"], ["2", "Double"], ["0", "Normal"]];

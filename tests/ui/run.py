@@ -818,11 +818,12 @@ def test_toolbar_and_modes(open_page):
     p.new_doc("word", mode="markdown")
     equal("Markdown offers style, bold, italic", p.js("""[...document.querySelectorAll('#formatbar button, #formatbar select')]
         .filter(e => e.offsetParent).filter(e => !e.closest('.menu')).map(e => e.id || e.dataset.mark || e.dataset.list || e.dataset.action || e.dataset.align)"""),
-          ["style", "b", "i", "s", "bullet", "number", "indent_less", "indent_more", "link", "more"])
+          ["style", "b", "i", "s", "bullet", "number", "indent_less", "indent_more", "link", "more", "edit_with_ai"])
     p.key("Control+Alt+2")
     equal("a Markdown heading", p.texts(), ["## word"])
     p.new_doc("plain", mode="text")
-    check("plain text has no format bar", not p.is_visible("#formatbar"))
+    equal("plain text has only the button for suggestions", p.js("""[...document.querySelectorAll('#formatbar button, #formatbar select')]
+        .filter(e => e.offsetParent).filter(e => !e.closest('.menu')).map(e => e.id || e.dataset.action)"""), ["edit_with_ai"])
     p.close()
 
 
