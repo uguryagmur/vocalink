@@ -2,7 +2,8 @@
 
 import { h, size } from "../core/dom.js";
 
-const HOST = "huggingface.co";
+// Who sees the IP address of a download.
+export const HOST = "huggingface.co and its download servers";
 
 // Chinese, Japanese and Korean are measured by the character.
 const characters = (lang) => ["zh", "ja", "ko"].includes(lang);
@@ -16,7 +17,7 @@ export const measuredOr = (m) => (m.speed.measured ? "measured" : "expected");
 
 // How good it is, out of 100.
 function quality(m, lang) {
-  if (m.purpose !== "assistant") return accuracy(m, lang);
+  if (m.purpose !== "assistant") return accuracy(m, lang) && `${accuracy(m, lang)} in a standard reading test; your voice will differ`;
   const q = m.quality;
   if (!q) return "not tested here";
   const per = (n) => Math.round((100 * n) / q.of);

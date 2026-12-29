@@ -14,8 +14,10 @@ sys.path[:0] = [str(HERE), str(HERE / "voice")]
 import run  # noqa: E402
 import editing  # noqa: E402
 import harness  # noqa: E402
-from run import BINARY, WRITE, address, check, equal, failed, model, reset_prefs, start_server  # noqa: E402
+from run import BINARY, WRITE, address, can_run, check, chromium_only, equal, failed, launch, model, reset_prefs, start_server  # noqa: E402
 from sound import speech_like, wav  # noqa: E402
+
+NO_MICROPHONE = "it cannot be given a sound file as its microphone"
 
 Base = run.Fake
 
@@ -48,12 +50,16 @@ OFFLINE = {"status": 403, "json": {"error": "The network is off.", "code": "offl
 
 # ------------------------------------------------------------------ helpers
 
-def wait_held(p, n=1):
+def until(p, ready, what):
     for _ in range(600):
-        if len(p.fake.ai.held) >= n:
+        if ready():
             return
         p.wait_for_timeout(50)
-    raise TimeoutError("nothing held")
+    raise TimeoutError(what)
+
+
+def wait_held(p, n=1):
+    until(p, lambda: len(p.fake.ai.held) >= n, "nothing held")
 
 
 def speak(p):
@@ -104,6 +110,7 @@ def server_text(p, id):
 
 # ------------------------------------------------------------------ closing and quitting
 
+@chromium_only(NO_MICROPHONE)
 def test_close_after_stopping(open_page):
     p = open_page()
     id = new(p, title="Fresh")
@@ -137,6 +144,7 @@ def test_close_after_stopping(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_close_another_tab(open_page):
     p = open_page()
     a = new(p, "words", title="A")
@@ -175,6 +183,7 @@ def test_close_another_tab(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_close_by_voice(open_page):
     p = open_page()
     new(p, "words", title="Said")
@@ -193,7 +202,7 @@ def test_close_by_voice(open_page):
     p.fake.ai.replies = ["Close this document now"]
     p.js("app.dictation.start()")
     wait_held(p)
-    p.wait_for_timeout(4000)
+    until(p, lambda: len(p.fake.ai.stored) > 1, "nothing more was spoken")
     p.fake.ai.hold.clear()
     p.fake.ai.held.pop().fulfill(json={"calls": [call("close_document")], "warning": None})
     asks(p, "Close “Still talking”?")
@@ -204,6 +213,7 @@ def test_close_by_voice(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_taking_over_the_file(open_page):
     p = open_page()
     path = run.server_dir / "taken.txt"
@@ -230,6 +240,7 @@ def test_taking_over_the_file(open_page):
 
 # ------------------------------------------------------------------ the internet
 
+@chromium_only(NO_MICROPHONE)
 def test_no_to_the_network(open_page):
     p = open_page()
     p.context.request.patch(p.base + "/api/settings", headers=WRITE, data={"cloud": {
@@ -318,7 +329,7 @@ def test_no_to_the_network(open_page):
 
 def test_card_keeps_the_words(open_page):
     p = open_page()
-    p.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    run.grant(p.context, "clipboard-read", "clipboard-write")
     new(p, "One. Two.")
     hear(p, "Cut the end, she said.", [LAST])
     press(p, "Undo")
@@ -339,7 +350,7 @@ def test_card_keeps_the_words(open_page):
     press(p, "Write it instead")
     check("words that cannot be written stay at hand", "Cut the end once more." in p.toasts() and "No room." in p.toasts(), p.toasts())
     press(p, "Copy")
-    equal("they can be copied", p.js("navigator.clipboard.readText()"), "Cut the end once more.")
+    equal("they can be copied", run.copied(p), "Cut the end once more.")
     p.js("() => { delete app.editor.insertDictated }")
     press(p, "Write it instead")
     check("or written later", p.texts()[0].endswith("Cut the end once more."), p.texts())
@@ -547,6 +558,7 @@ def test_changed_while_thinking(open_page):
     p.close()
 
 
+@chromium_only(NO_MICROPHONE)
 def test_language_of_a_waiting_passage(open_page):
     p = open_page()
 
@@ -568,7 +580,7 @@ def test_language_of_a_waiting_passage(open_page):
     wait_held(p)
     p.js("(id) => app.docs.show(id)", tr)
     p.wait("app.engines.speech[0].id === 'speech-tr'")
-    p.wait_for_timeout(3500)
+    until(p, lambda: tr in p.fake.ai.stored, "nothing was spoken in the other language")
     p.js("(id) => app.docs.show(id)", en)
     p.wait("app.engines.speech[0].id === 'speech-en'")
     p.js("app.dictation.stop()")
@@ -947,10 +959,8 @@ def main():
     try:
         (tmp / "mic.wav").write_bytes(speech_like())
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(args=[
-                "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-                f"--use-file-for-fake-audio-capture={tmp / 'mic.wav'}", "--autoplay-policy=no-user-gesture-required"])
-            for test in tests:
+            browser = launch(pw, microphone=tmp / "mic.wav")
+            for test in can_run(tests):
                 print("--", test.__name__[5:], flush=True)
                 opened = []
 

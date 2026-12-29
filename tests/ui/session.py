@@ -29,7 +29,7 @@ def main():
 
     from playwright.sync_api import sync_playwright
 
-    from run import address, check, equal, failed, start_server
+    from run import address, check, equal, failed, launch, start_server
 
     tmp = Path(tempfile.mkdtemp(prefix="vocalink-session-"))
     server, port = start_server(tmp)
@@ -37,7 +37,7 @@ def main():
     base = address(port)
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = launch(pw)
             context = browser.new_context()
             equal("nothing without the secret", context.request.get(base + "/api/docs").status, 403)
             sign_in(context, f"{base}/?k={key}")

@@ -18,6 +18,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 BINARY = ROOT / "target" / "release" / "vocalink"
 SCREENS = HERE / "screens"
+# "webkit" is the engine of the app's window on a Mac and on Linux.
+ENGINE = os.environ.get("VOCALINK_BROWSER") or "chromium"
 failed = []
 
 
@@ -29,6 +31,50 @@ def check(name, ok, extra=""):
 
 def equal(name, got, want):
     check(name, got == want, f"got {got!r}, wanted {want!r}")
+
+
+# ------------------------------------------------------------------ browser
+
+def launch(pw, microphone=None):
+    """The browser of every suite. `microphone`: a sound file that speaks into it."""
+    args = []
+    if microphone and ENGINE == "chromium":
+        args = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+                f"--use-file-for-fake-audio-capture={microphone}", "--autoplay-policy=no-user-gesture-required"]
+    return getattr(pw, ENGINE).launch(args=args)
+
+
+def grant(context, *permissions):
+    """Only Chromium knows these permissions, and asks for them."""
+    if ENGINE == "chromium":
+        context.grant_permissions(list(permissions))
+
+
+def copied(p):
+    """The text on the clipboard; other engines let nobody read it, but paste it."""
+    if ENGINE == "chromium":
+        return p.js("navigator.clipboard.readText()")
+    p.js("() => { const field = document.createElement('textarea'); field.id = 'pasted'; document.body.append(field); field.focus(); }")
+    p.key("Control+v")
+    return p.js("() => { const field = document.querySelector('#pasted'); field.remove(); return field.value; }")
+
+
+def chromium_only(why):
+    """Marks a test that no other engine can run."""
+    def mark(test):
+        test.chromium_only = why
+        return test
+    return mark
+
+
+def can_run(tests):
+    """Those of `tests` this engine can run; says which are left out, and why."""
+    for test in tests:
+        why = getattr(test, "chromium_only", None)
+        if why and ENGINE != "chromium":
+            print(f"SKIPPED {Path(sys.argv[0]).name} {test.__name__[5:]} in {ENGINE}: {why}", flush=True)
+        else:
+            yield test
 
 
 # ------------------------------------------------------------------ server
@@ -315,12 +361,12 @@ def test_first_run(open_page):
     p.wait("document.querySelector('dialog[open]').innerText.includes('Your computer:')")
     text = p.dialog()
     for part in ("Your computer:", "Best speech", "Recommended", "2.4 GB download", "Needs 2.9 GB of memory", "About 97 of 100 words right",
-                 "huggingface.co", "IP address", "More choices", "Small helper"):
+                 "huggingface.co and its download servers", "IP address", "More choices", "Small helper"):
         check("step 2 shows " + part, part in text, text)
     check("no Apple dictation where there is none", "Apple" not in text)
     p.shot("setup-2-models")
     p.button("Download (3.9 GB)")
-    check("downloading asks and names who sees the address", "huggingface.co" in p.dialog() and "IP address" in p.dialog(), p.dialog())
+    check("downloading asks and names who sees the address", "huggingface.co and its download servers" in p.dialog() and "IP address" in p.dialog(), p.dialog())
     equal("nothing starts before the answer", p.fake.downloaded, [])
     p.button("Just this once")
     equal("once=1 for each model", p.fake.downloaded, [("speech-best", "once=1"), ("helper-small", "once=1")])
@@ -865,6 +911,8 @@ def test_toolbar_and_modes(open_page):
     check("Ctrl+B once", p.blocks()[0]["runs"][-1].get("b") is True, p.blocks())
 
     p.new_doc("word", mode="markdown")
+    # The bar is drawn with the next picture of the screen.
+    p.wait("document.querySelector('#formatbar [data-mark=u]').hidden")
     equal("Markdown offers style, bold, italic", p.js("""[...document.querySelectorAll('#formatbar button, #formatbar select')]
         .filter(e => e.offsetParent).filter(e => !e.closest('.menu')).map(e => e.id || e.dataset.mark || e.dataset.list || e.dataset.action || e.dataset.align)"""),
           ["style", "b", "i", "s", "bullet", "number", "indent_less", "indent_more", "link", "more", "edit_with_ai"])
@@ -1367,6 +1415,7 @@ def test_microphone(open_page):
     equal("a level alone keeps the state", state(), "listening")
     p.js("voice.say({ state: 'thinking' }); voice.say({ heard: 'the last words' })")
     equal("thinking, and what was heard", [state(), p.inner_text("#heard")], ["thinking", "the last words"])
+    equal("in its own direction", p.get_attribute("#heard", "dir"), "auto")
     p.js("voice.say({ state: 'finishing' })")
     equal("finishing looks like thinking", [state(), p.inner_text("#mic-label")], ["thinking", "Writing…"])
     p.js("voice.on = false; voice.say()")
@@ -1399,9 +1448,9 @@ def test_settings_models(open_page):
     p.key("Control+Comma")
     p.wait("Boolean(document.querySelector('.model'))")
     text = p.dialog()
-    for part in ("Best speech", "Recommended", "2.4 GB download", "Needs 2.9 GB of memory", "About 97 of 100 words right",
+    for part in ("Best speech", "Recommended", "2.4 GB download", "Needs 2.9 GB of memory", "About 97 of 100 words right in a standard reading test; your voice will differ",
                  "fewest mistakes in your language",
-                 "3 more models are not listed", "huggingface.co"):
+                 "3 more models are not listed", "huggingface.co and its download servers"):
         check("model list shows " + part, part in text, text)
     check("the rest is folded away", "Licence: MIT" not in text and "Quick" not in text, text)
     p.click('.model[data-id="speech-light"] summary')
@@ -1409,7 +1458,7 @@ def test_settings_models(open_page):
     p.shot("settings")
     row = lambda id: f'.model[data-id="{id}"]'
     p.click(row("speech-light") + " >> button:text-is('Download')")
-    check("a download says who sees the IP address", "huggingface.co" in p.dialog() and "IP address" in p.dialog())
+    check("a download says who sees the IP address", "huggingface.co and its download servers" in p.dialog() and "IP address" in p.dialog())
     p.wait("document.querySelectorAll('dialog[open]').length === 2", timeout=3)
     p.button("Not now")
     equal("Not now starts nothing", p.fake.downloaded, [])
@@ -1467,7 +1516,8 @@ def test_settings_models(open_page):
     equal("no assistant", p.js("app.prefs.get('assistant')"), "off")
     p.select_option("#engine", "cloud")
     equal("engine", p.js("app.prefs.get('engine')"), "cloud")
-    check("Apple dictation is greyed with the reason", p.js("document.querySelector('#engine option[value=apple]').disabled") and "needs a Mac" in p.dialog())
+    check("Apple dictation is greyed with the reason", p.js("document.querySelector('#engine option[value=apple]').disabled")
+          and "needs a Mac" in p.js("document.querySelector('#engine').textContent"))
     p.select_option("#lang", "tr")
     p.wait("app.settings.language === 'tr'")
     equal("language of the document and the app", p.doc()["settings"]["lang"], "tr")
@@ -1589,6 +1639,11 @@ def test_settings_others(open_page):
     p.fill("#rate", "1.4")
     equal("voice choices", p.js("['commands', 'instructions', 'voice.en', 'rate'].map(k => app.prefs.get(k))"), ["0", "0", "Test voice", "1.4"])
 
+    p.js("app.changeSettings({ phrases: [{ say: 'توقيعي', write: 'مع التحية' }] })")
+    p.wait("Boolean(document.querySelector('.phrases li'))")
+    equal("own commands keep their direction", p.js("[...document.querySelectorAll('.phrases b, .phrases span, #phrase-say, #phrase-write')].map(e => e.dir)"), ["auto"] * 4)
+    p.js("app.changeSettings({ phrases: [] })")
+
     p.click(".settings nav >> text=Network & cloud")
     check("the switch is off by default and explained", not p.is_checked("#network-switch") and "nothing leaves this computer" in p.dialog())
     p.click("#network-switch")
@@ -1598,13 +1653,33 @@ def test_settings_others(open_page):
     check("on and off", True)
     p.select_option("#assistant-service", "anthropic")
     equal("a suggestion fills in", [p.input_value("#assistant-kind"), p.input_value("#assistant-url")], ["anthropic", "https://api.anthropic.com/v1"])
+    technical = lambda: [p.is_visible("#assistant-" + part) for part in ("kind", "url", "model")]
+    equal("what is technical stays folded away", technical(), [False] * 3)
+    check("the key is called what it is", "Your access key" in p.dialog(), p.dialog())
     p.fill("#assistant-key", "sk-test-secret")
+    p.click("#network-switch")
+    p.wait("app.settings.network && document.querySelector('#network-switch').checked")
+    p.click(".settings nav >> text=Look")
+    p.select_option("#theme", "sepia")
+    p.click(".settings nav >> text=Network & cloud")
+    p.click("#network-switch")
+    p.wait("!app.settings.network")
+    equal("a key not saved yet survives other changes", [p.input_value("#assistant-key"), p.input_value("#assistant-kind")], ["sk-test-secret", "anthropic"])
     p.click(".service >> nth=1 >> text=Save")
     p.wait("app.settings.cloud.assistant.has_key")
     p.wait("document.querySelector('#assistant-key').value === ''")
     check("the key is never shown back", "sk-test-secret" not in p.js("document.body.innerHTML + JSON.stringify(app.settings)"))
+    equal("the service in use is named, its details folded away", [p.input_value("#assistant-service"), *technical()], ["anthropic", False, False, False])
     p.click(".settings >> text=Forget the key")
     p.wait("!app.settings.cloud.assistant.has_key")
+    p.context.request.patch(p.base + "/api/settings", headers=WRITE, data={"cloud": {"assistant": {"kind": "openai", "url": "https://words.example/v1"}}})
+    p.js("app.changeSettings({})")
+    p.wait("document.querySelector('#assistant-url').value.includes('words.example')")
+    equal("one that is not in the list shows them", technical(), [True] * 3)
+    p.fill("#assistant-key", "sk-left")
+    p.button("Done")
+    p.js("app.show('settings/network')")
+    equal("closed without saving, a key is not kept", p.input_value("#assistant-key"), "")
 
     p.click(".settings nav >> text=Look")
     for theme in ("dark", "sepia", "light"):
@@ -1644,8 +1719,8 @@ def test_settings_others(open_page):
     check("bars are not printed", not any(p.is_visible(s) for s in ("#top", "#status", "#dock", "#formatbar")))
     p.emulate_media(media="screen")
     p.key("Control+Shift+F")
-    check("focus mode hides the bars and dims", p.js("""[getComputedStyle(document.querySelector('#top')).opacity !== '1',
-        getComputedStyle(document.querySelector('.vi-page > p')).opacity !== '1']""") == [True, True])
+    p.wait("""['#top', '.vi-page > p'].every(q => getComputedStyle(document.querySelector(q)).opacity !== '1')""")
+    check("focus mode hides the bars and dims", True)
     p.wait("getComputedStyle(document.querySelector('.vi-page > p:last-child')).opacity === '1'")
     check("but not the paragraph being written", True)
     p.key("Control+Shift+F")
@@ -2087,7 +2162,8 @@ def test_screens(open_page):
 # ------------------------------------------------------------------ nothing is lost, and the rest of round 3
 
 # A microphone the test speaks into: blocks of samples, as the recorder sends them.
-MIC = """navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [], getAudioTracks: () => [{}] });
+# (On the prototype: WebKit forgets what is put on navigator.mediaDevices itself.)
+MIC = """MediaDevices.prototype.getUserMedia = async () => ({ getTracks: () => [], getAudioTracks: () => [window.track = {}] });
 AudioContext.prototype.createMediaStreamSource = () => ({ connect() {} });
 window.AudioWorkletNode = class { constructor() { window.mic = this; this.port = {}; } connect() {} };"""
 # Stretches of [seconds, loudness].
@@ -2288,6 +2364,54 @@ def test_recordings_are_stored_first(open_page):
     until(p, lambda: done[-1] == 7, "said to be written")
     check("written at the end of its own document", "n=7" in asked[-1][0], asked[-1])
     p.errors.clear()
+    p.close()
+
+
+def test_a_muted_microphone_is_said(open_page):
+    p = real_voice(open_page)
+    p.new_doc()
+    p.js("app.dictation.start()")
+    muted = "document.querySelector('#toasts').textContent.includes('muted the microphone')"
+    p.js("track.onmute?.()")
+    check("muted by the computer: said", p.js(muted), p.toasts())
+    p.js("track.onunmute?.()")
+    check("until it is heard again", not p.js(muted), p.toasts())
+    p.js("track.onmute?.()")
+    p.js("app.dictation.stop()")
+    check("or dictation ends", not p.js(muted), p.toasts())
+    p.close()
+
+
+def test_words_wait_behind_a_rewrite(open_page):
+    p = real_voice(open_page)
+    p.fake.assistant[0]["downloaded"] = True
+    p.js("app.refreshEngines()")
+    p.new_doc("Send me the file.", title="Letter")
+    n, texts = [0], ["Make this friendlier, please.", "And thank you."]
+
+    def store(route):
+        n[0] += 1
+        route.fulfill(json={"n": n[0], "stored": True})
+
+    p.context.route("**/api/docs/*/recordings", store)
+    p.context.route("**/api/docs/*/recordings/done", lambda r: r.fulfill(json={}))
+    p.context.route("**/api/assistant/prepare", lambda r: r.fulfill(json={}))
+    p.context.route("**/api/assistant/jobs/*", lambda r: r.fulfill(json={}))
+    p.context.route("**/api/transcribe?*", lambda r: r.fulfill(json=(lambda t: {"text": t, "raw": t, "action": None, "warning": None})(texts.pop(0))))
+    p.context.route("**/api/assistant", lambda r: r.fulfill(json={"warning": None, "calls": [
+        {"tool": "rewrite", "args": {"target": {"unit": "paragraph", "which": "current"}, "instruction": "friendlier"}}]}))
+    writing = held(p, "**/api/assistant/write")
+    p.js("app.dictation.start()")
+    p.js(SPEAK, [[1, 0.3], [1.2, 0.001]])
+    until(p, lambda: writing, "the rewrite was asked for")
+    check("nothing waits: only that it works", "Working…" in p.toasts() and "dictate meanwhile" not in p.toasts(), p.toasts())
+    p.js(SPEAK, [[1, 0.3], [1.2, 0.001]])
+    p.wait("document.querySelector('#toasts').textContent.includes('Working… What you dictate meanwhile is kept, and written afterwards.')")
+    check("something waits: said on the card", True)
+    p.click(".toast button:text-is('Cancel')")
+    p.wait("app.editor.blocks()[0].runs.map(r => r.text).join('').endsWith('And thank you.')")
+    check("and it is written afterwards", "Working…" not in p.toasts(), p.toasts())
+    p.js("app.dictation.stop()")
     p.close()
 
 
@@ -2543,8 +2667,15 @@ def test_progress_keeps_focus_and_fields(open_page):
 
 def test_a_fault_is_said_once(open_page):
     p = open_page()
-    p.js("() => { setTimeout(() => { null.x }); setTimeout(() => { null.y }); Promise.reject(new Error('z')); }")
-    p.wait("document.querySelector('#toasts').textContent.includes('Something went wrong inside VocalInk')")
+    faults = ("app.on('selection', () => { null.x }); app.emit('selection')", "Promise.reject(new DOMException('full', 'QuotaExceededError'))",
+              "setTimeout(() => { null.x }); setTimeout(() => { null.y }); Promise.reject(new Error('z'))")
+    for n, fault in enumerate(faults):
+        if n:
+            p.errors.clear()
+            p.reload()
+        p.js("() => { " + fault + " }")
+        p.wait("document.querySelector('#toasts').textContent.includes('Something went wrong inside VocalInk')")
+        check("said: " + fault, True)
     p.wait_for_timeout(200)
     equal("one plain message", p.locator(".toast").count(), 1)
     equal("one line in the console of ours", len([e for e in p.errors if "VocalInk fault" in e]), 1)
@@ -2665,8 +2796,8 @@ def main():
     key = (tmp / "data" / "session").read_text()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            for test in tests:
+            browser = launch(pw)
+            for test in can_run(tests):
                 print("--", test.__name__[5:], flush=True)
                 opened = []
 

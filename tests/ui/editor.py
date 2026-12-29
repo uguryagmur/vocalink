@@ -16,7 +16,7 @@ import session  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from run import BINARY, SCREENS, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
+from run import BINARY, SCREENS, address, can_run, check, copied, equal, failed, grant, launch, reset_prefs, start_server  # noqa: E402
 
 # What the shell would give: the colours and a place that scrolls.
 PAGE = """<!doctype html><meta charset="utf-8"><title>Editor test</title>
@@ -44,7 +44,7 @@ class Page:
     def __init__(self, browser, url):
         self.context = browser.new_context(viewport={"width": 1100, "height": 900})
         session.sign_in(self.context, url)
-        self.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        grant(self.context, "clipboard-read", "clipboard-write")
         self.context.route("**/editor-test.html", lambda r: r.fulfill(body=PAGE, content_type="text/html"))
         self.errors, self.requests = [], []
         self.pg = self.context.new_page()
@@ -305,7 +305,7 @@ def test_clipboard(open_page):
     p.open("**a**\n\nb", "markdown")
     p.key("Control+a")
     p.key("Control+c")
-    equal("copying Markdown gives the source", p.js("navigator.clipboard.readText()"), "**a**\n\nb")
+    equal("copying Markdown gives the source", copied(p), "**a**\n\nb")
     p.close()
 
 
@@ -1594,8 +1594,8 @@ def main():
     key = (tmp / "data" / "session").read_text()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            for test in tests:
+            browser = launch(pw)
+            for test in can_run(tests):
                 print("--", test.__name__[5:], flush=True)
                 opened = []
 

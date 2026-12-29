@@ -39,11 +39,15 @@ export function createSelectionBar(app) {
   const bar = h("div", { id: "selbar", role: "toolbar", "aria-label": "Selected text", hidden: true });
   document.body.append(bar);
   let timer = null, pressed = false, closed = false;
+  // The page's selection when it was last seen: WebKit drops it as soon as a
+  // button of the bar has the keyboard, though the editor still has its own.
+  let range = null;
 
   const selected = () => {
+    if (range && bar.contains(document.activeElement)) return range.collapsed ? null : range;
     const s = getSelection();
-    return app.docs.current && !s.isCollapsed && s.rangeCount && mount.contains(s.anchorNode) && mount.contains(s.focusNode)
-      && app.editor.textAround(1).selection ? s.getRangeAt(0) : null;
+    return range = app.docs.current && !s.isCollapsed && s.rangeCount && mount.contains(s.anchorNode) && mount.contains(s.focusNode)
+      && app.editor.textAround(1).selection ? s.getRangeAt(0).cloneRange() : null;
   };
   const hide = () => {
     clearTimeout(timer);
@@ -64,6 +68,7 @@ export function createSelectionBar(app) {
     const inside = bar.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
     app.editor.focus();
     change();
+    selected();
     fill(inside);
     place();
   };

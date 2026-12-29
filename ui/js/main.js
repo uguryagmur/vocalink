@@ -43,7 +43,8 @@ const app = {
       try {
         fn(detail);
       } catch (e) {
-        console.error(e);
+        // As if nobody had caught it: core/dialogs.js says it.
+        reportError(e);
       }
     }
   },

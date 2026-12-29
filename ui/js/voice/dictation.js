@@ -21,6 +21,8 @@ export function createDictation(app) {
   // and the writing down of the passage cut last.
   const unwritten = new Map();
   const flying = new Set();
+  // Whose turn it is: a ticket, or 0 for something else that the words wait for.
+  let serving = null;
   let heard = Promise.resolve();
   // Passages that are not written yet, to be tried again: [sound, passage].
   // Those without a number are not stored, and only here.
@@ -101,10 +103,15 @@ export function createDictation(app) {
       recording = { stream, ctx, before: [], chunk: [], quiet: 0, length: 0, floor: 0.003, doc: app.docs.current.id, lang: app.lang };
       node.port.onmessage = (e) => recording?.ctx === ctx && listen(e.data);
       // Headphones disconnecting or the computer sleeping must not go unnoticed.
-      stream.getAudioTracks()[0].onended = () => {
+      const [track] = stream.getAudioTracks();
+      track.onended = () => {
         stop();
         say("The microphone disconnected. Start dictating again to continue.");
       };
+      // Nor may a switch of the keyboard or the computer that silences it.
+      track.onmute = () => recording && (recording.silent = say("Your computer has muted the microphone, so nothing is heard. Unmute it to go on."));
+      track.onunmute = () => recording?.silent?.close();
+      if (track.muted) track.onmute();
       ctx.onstatechange = () => recording?.ctx === ctx && ctx.state !== "running" && ctx.resume();
       prepare();
       emit();
@@ -174,6 +181,7 @@ export function createDictation(app) {
     flush();
     recording.stream.getTracks().forEach((t) => t.stop());
     recording.ctx.close();
+    recording.silent?.close();
     recording = null;
     emit();
   }
@@ -287,6 +295,8 @@ export function createDictation(app) {
     const ticket = ++tickets;
     waiting.set(ticket, passage.docId);
     passage.ticket = ticket;
+    // Something waits: for the card of what it waits for.
+    app.emit("dictation", {});
     const stored = passage.n === undefined ? Promise.resolve(wav).then((audio) => store(audio, passage)) : Promise.resolve();
     if (passage.n !== undefined) taken.set(`${passage.docId}/${passage.n}`, false);
     stored.catch(() => {}); // said when its turn comes
@@ -305,6 +315,7 @@ export function createDictation(app) {
     });
     heard = written.catch(() => {}); // said when its turn comes
     queue = queue.then(async () => {
+      serving = ticket;
       try {
         emit();
         const reply = await written;
@@ -322,6 +333,7 @@ export function createDictation(app) {
         keep(wav, passage, `Could not write one passage (${e.message}). ` + (passage.n === undefined
           ? "It is only in this window: do not close it, and try again." : "Its recording is kept, under “Recordings not written down” in the library."), e.code);
       } finally {
+        serving = null;
         release(passage.docId, passage.n);
         waiting.delete(ticket);
         unwritten.delete(ticket);
@@ -381,9 +393,14 @@ export function createDictation(app) {
     // Words of this document (of any without one) are still on their way.
     // `except`: the passage that is asking.
     pending,
+    // Whether words wait for what is being done now.
+    get behind() { return serving !== null && [...waiting.keys()].some((ticket) => ticket !== serving); },
     // Runs `job` after the passages spoken so far, before any spoken later.
     inTurn(job) {
-      const done = queue.then(job);
+      const done = queue.then(() => {
+        serving = 0;
+        return job();
+      }).finally(() => (serving = null));
       queue = done.catch(() => {}); // the caller's to say
       return done;
     },
