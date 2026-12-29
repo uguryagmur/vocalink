@@ -8,6 +8,7 @@ import { placeIcons } from "./core/icons.js";
 import { prefs } from "./core/prefs.js";
 import { Editor } from "./editor/editor.js";
 import { createDocs } from "./shell/docs.js";
+import { createEditing } from "./shell/editing.js";
 import { createEmpty } from "./shell/empty.js";
 import { createFind } from "./shell/find.js";
 import { createKeys } from "./shell/keys.js";
@@ -107,6 +108,8 @@ Object.assign(app, makeNetwork(app));
 app.editor = new Editor($("#mount"), {
   onChange: (id) => app.docs.changed(id),
   onSelect: () => app.emit("selection"),
+  onChanges: (id) => app.emit("changes", id),
+  onPick: (id) => app.emit("pick", id),
 });
 placeIcons();
 app.docs = createDocs(app);
@@ -123,6 +126,7 @@ createEmpty(app);
 createSelectionBar(app);
 app.settingsPanel = createSettings(app);
 app.setup = createSetup(app);
+app.editing = createEditing(app);
 
 for (const el of document.querySelectorAll("[data-run]")) el.onclick = () => app.run(el.dataset.run);
 $("#file").onchange = (e) => {

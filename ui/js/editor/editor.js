@@ -9,6 +9,7 @@ import { schema } from "./schema.js";
 import { cleanPasted, tidyHtml, clipboardSerializer, clipboardText, textSlice, toBlocks, toDoc } from "./convert.js";
 import { markdownKey, markdownPlugin } from "./markdown.js";
 import { keys } from "./keys.js";
+import { changeStates, changes, changesKey, decide, openChanges } from "./changes.js";
 import { highlighting, highlights, litIn } from "./highlights.js";
 import * as format from "./format.js";
 import * as dictated from "./dictated.js";
@@ -86,6 +87,12 @@ export class Editor {
       },
       handleDOMEvents: {
         focus: () => void this.#events.onFocus?.(),
+        // A click on a suggestion chooses it.
+        mousedown: (view, event) => {
+          const id = event.target.closest?.("[data-change]")?.dataset.change;
+          if (id) this.#events.onPick?.(+id);
+          return false;
+        },
         // A link only opens when the user says so.
         click: (view, event) => void (event.target.closest("a") && event.preventDefault()),
         auxclick: (view, event) => void (event.target.closest("a") && event.preventDefault()),
@@ -114,7 +121,7 @@ export class Editor {
     return EditorState.create({
       doc: content,
       selection: Selection.atEnd(content),
-      plugins: [history(), highlights(), ...keys(mode, (mark) => this.toggleMark(mark)), ...(mode === "markdown" ? [markdownPlugin(litIn)] : [])],
+      plugins: [history(), highlights(), changes(), ...keys(mode, (mark) => this.toggleMark(mark)), ...(mode === "markdown" ? [markdownPlugin(litIn)] : [])],
     });
   }
 
@@ -227,7 +234,10 @@ export class Editor {
       const moved = line() - top;
       if (Math.abs(moved) >= 1) this.#scroller().scrollTop += moved;
     }
-    if (tr.docChanged) {
+    const suggested = changesKey.getState(view.state);
+    if (suggested && suggested.version !== changesKey.getState(before)?.version) this.#events.onChanges?.(session.id);
+    // A decision that leaves the words as they are is a step, but nothing to save.
+    if (view.state.doc !== before.doc) {
       for (const passage of session.dictated) {
         if (passage.empty) continue;
         passage.from = tr.mapping.map(passage.from, 1);
@@ -328,6 +338,61 @@ export class Editor {
   #reveal(pos) {
     const { node } = this.#view.domAtPos(pos);
     (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).scrollIntoView({ block: "nearest" });
+  }
+
+  // ---------------------------------------------------------------- suggestions
+
+  // Of any open document. They are shown in the text and are no part of it.
+  addChanges(id, list) {
+    this.#suggest(id, { add: list, lang: this.#sessions.get(id)?.lang });
+  }
+
+  clearChanges(id) {
+    this.#suggest(id, { clear: true });
+  }
+
+  #suggest(id, meta) {
+    const session = this.#sessions.get(id);
+    if (!session) return;
+    if (id === this.#current) return this.#view.dispatch(this.#view.state.tr.setMeta(changesKey, meta));
+    session.state = session.state.apply(session.state.tr.setMeta(changesKey, meta));
+  }
+
+  // id -> "open", "accepted", "rejected" or "gone".
+  changeStates(id) {
+    const state = this.#stateOf(id);
+    return state ? changeStates(state) : new Map();
+  }
+
+  // Of the shown document, in the order of the text: {id, from, to, change}.
+  openChanges() {
+    return this.#session ? openChanges(this.#view.state) : [];
+  }
+
+  get currentChange() {
+    return this.#session ? changesKey.getState(this.#view.state).current : null;
+  }
+
+  // Marks one as the chosen one and brings it into view.
+  showChange(id) {
+    this.#suggest(this.#current, { current: id });
+    this.#view.dom.querySelector(`[data-change="${id}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+
+  // how: "accepted" or "rejected". All of them are one Undo step.
+  decideChanges(ids, how) {
+    const session = this.#session;
+    if (!session) return 0;
+    const tr = this.#view.state.tr;
+    const count = decide(tr, this.#view.state, ids, how, session.mode);
+    if (count) this.#commit(tr);
+    return count || 0;
+  }
+
+  // The first and last paragraph of the selection, and where the cursor is.
+  blockRange() {
+    const { $from, $to, empty, from } = this.#view.state.selection;
+    return { from: $from.index(0), to: Math.max($from.index(0), Math.min($to.index(0), this.#view.state.doc.childCount - 1)), empty, pos: from };
   }
 
   // ---------------------------------------------------------------- toolbar
