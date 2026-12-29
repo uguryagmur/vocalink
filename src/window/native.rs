@@ -3,10 +3,14 @@
 
 use super::{Signal, Window};
 use crate::dialogs::{Answer, Request};
+#[cfg(windows)]
+use anyhow::Context as _;
 use anyhow::Result;
 use std::{future::Future, path::Path, path::PathBuf, sync::mpsc, sync::Arc, sync::Mutex};
 #[cfg(windows)]
 use tao::event_loop::EventLoopProxy;
+#[cfg(windows)]
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
 use wry::{WebView, WebViewBuilder};
 
 /// Without these two the web view would use services of its maker on the
@@ -16,7 +20,56 @@ const QUIET: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtect
     --disable-background-networking --disable-component-update --no-pings \
     --proxy-server=http://127.0.0.1:9";
 
-pub fn build(builder: WebViewBuilder, window: &tao::window::Window) -> Result<WebView> {
+/// WebView2 as wry would start it, with our switches, and told that crash
+/// reports are ours to deal with: they would go to its maker, and may hold
+/// pieces of the text.
+#[cfg(windows)]
+fn environment(folder: Option<&Path>) -> Result<ICoreWebView2Environment> {
+    use webview2_com::{
+        CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler,
+        Microsoft::Web::WebView2::Win32::{
+            CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2EnvironmentOptions,
+        },
+    };
+    use windows::core::{HSTRING, PCWSTR};
+    let folder = HSTRING::from(folder.unwrap_or(Path::new("")));
+    let options = CoreWebView2EnvironmentOptions::default();
+    // SAFETY: nothing else has the options yet.
+    unsafe {
+        options.set_additional_browser_arguments(QUIET.into());
+        options.set_is_custom_crash_reporting_enabled(true);
+    }
+    let options = ICoreWebView2EnvironmentOptions::from(options);
+    let (tx, made) = mpsc::channel();
+    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| {
+            // SAFETY: the strings and the options live until the call returns.
+            unsafe {
+                CreateCoreWebView2EnvironmentWithOptions(
+                    PCWSTR::null(),
+                    &folder,
+                    &options,
+                    &handler,
+                )
+            }
+            .map_err(webview2_com::Error::WindowsError)
+        }),
+        Box::new(move |error, environment| {
+            error?;
+            let _ = tx.send(environment);
+            Ok(())
+        }),
+    )?;
+    made.recv()?.context("WebView2 did not start")
+}
+
+pub fn build(
+    builder: WebViewBuilder,
+    window: &tao::window::Window,
+    folder: Option<&Path>,
+) -> Result<WebView> {
+    #[cfg(not(windows))]
+    let _ = folder;
     #[cfg(windows)]
     let builder = {
         use wry::WebViewBuilderExtWindows as _;
@@ -24,7 +77,8 @@ pub fn build(builder: WebViewBuilder, window: &tao::window::Window) -> Result<We
             // Reload, the browser's find and print would fight the page's keys.
             .with_browser_accelerator_keys(false)
             .with_hotkeys_zoom(true)
-            .with_additional_browser_args(QUIET)
+            // It carries the data folder and the switches.
+            .with_environment(environment(folder)?)
     };
     Ok(builder.build(window)?)
 }
@@ -164,6 +218,16 @@ impl Window {
         Arc::new(move || {
             if let Ok(proxy) = proxy.lock() {
                 let _ = proxy.send_event(Signal::Show);
+            }
+        })
+    }
+
+    /// Asks the page to save and close, from any thread.
+    pub fn closer(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let proxy = Mutex::new(self.proxy());
+        Arc::new(move || {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(Signal::Close);
             }
         })
     }

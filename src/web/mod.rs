@@ -5,18 +5,19 @@ mod diagram;
 mod docs;
 mod files;
 mod models;
+mod recordings;
 mod settings;
 mod speech;
 
 use crate::{
     assistant::Assistant, dialogs::Dialogs, fault::Fault, models::Models, net::Net,
-    settings::Settings, store::Store, worker,
+    recordings::Recordings, settings::Settings, store::Store, worker,
 };
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, Request, State},
-    http::{header, HeaderValue, Method, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -33,6 +34,9 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 pub struct App {
     pub store: Store,
+    pub recordings: Recordings,
+    /// The page is shown in the app's own window, not in a browser.
+    pub window: bool,
     pub models: Models,
     pub stt: worker::Stt,
     pub assistant: Assistant,
@@ -145,14 +149,21 @@ impl<E: Into<anyhow::Error>> From<E> for Error {
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        let fault = self.0.downcast_ref::<Fault>();
-        let status = fault
-            .and_then(|f| StatusCode::from_u16(f.status()).ok())
-            .unwrap_or(StatusCode::BAD_REQUEST);
-        let code = fault.map(|f| f.code);
-        let body = json!({ "error": format!("{:#}", self.0), "code": code });
-        (status, Json(body)).into_response()
+        refusal(self.0, false)
     }
+}
+/// `stored`: the recording this was about is safe, and the page may say so.
+fn refusal(error: anyhow::Error, stored: bool) -> Response {
+    let fault = error.downcast_ref::<Fault>();
+    let status = fault
+        .and_then(|f| StatusCode::from_u16(f.status()).ok())
+        .unwrap_or(StatusCode::BAD_REQUEST);
+    let code = fault.map(|f| f.code);
+    let mut body = json!({ "error": format!("{error:#}"), "code": code });
+    if stored {
+        body["stored"] = json!(true);
+    }
+    (status, Json(body)).into_response()
 }
 type Reply<T> = Result<T, Error>;
 
@@ -164,49 +175,67 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; media-s
 /// Other web pages must not reach the manuscript: the Host check stops DNS
 /// rebinding, and the custom header forces a preflight that we never allow.
 async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
+    let api = request.uri().path().starts_with("/api/");
+    let mut response = match refused_or_let_in(&app, &request) {
+        Some(answer) => answer,
+        None => next.run(request).await,
+    };
+    harden(response.headers_mut());
+    if api {
+        // The manuscript must not end up in a browser's cache.
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    response
+}
+
+/// The headers of everything that is sent.
+pub fn harden(headers: &mut HeaderMap) {
+    for (name, value) in [
+        ("content-security-policy", CSP),
+        ("x-content-type-options", "nosniff"),
+        ("cross-origin-resource-policy", "same-origin"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+}
+
+/// The answer to a request that does not reach the routes, if it is one.
+fn refused_or_let_in(app: &App, request: &Request) -> Option<Response> {
+    let forbidden = || Some(StatusCode::FORBIDDEN.into_response());
     let headers = request.headers();
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-    let local = host.is_some_and(|h| {
+    let says = |name: &str| headers.get(name).and_then(|h| h.to_str().ok());
+    let local = says("host").is_some_and(|h| {
         h == format!("127.0.0.1:{}", app.port) || h == format!("localhost:{}", app.port)
     });
-    let writes = request.method() != Method::GET;
-    if !local || (writes && !headers.contains_key("x-vocalink")) {
-        return StatusCode::FORBIDDEN.into_response();
+    // Another website may send the user here, but may not load anything.
+    let visit = request.method() == Method::GET
+        && says("sec-fetch-mode") == Some("navigate")
+        && says("sec-fetch-dest") == Some("document");
+    if !local || (says("sec-fetch-site") == Some("cross-site") && !visit) {
+        return forbidden();
     }
-    // Other accounts on the same computer can reach the port, so the page also
-    // has to show the secret it was opened with. Cookies are shared between
-    // ports, hence the port in the name.
-    let mut grant = None;
-    let cookie = format!("vocalink-{}={}", app.port, app.token);
     let uri = request.uri();
-    let path = uri.path();
     let key = uri.query().and_then(|q| q.strip_prefix("k="));
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
     // Another account may have read the code in the list of processes; it is
     // not used up by that.
     let ours = || peer.is_some_and(|p| from_this_user(p.0, app.port));
     if key.is_some_and(|k| k == app.token || (ours() && app.codes.take(k, Instant::now()))) {
-        grant = Some(format!("{cookie}; HttpOnly; SameSite=Strict; Path=/"));
-    } else if path.starts_with("/api/")
-        && path != "/api/ping"
-        && !headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|c| c.to_str().ok())
-            .any(|c| c.split(';').any(|p| p.trim() == cookie))
-    {
-        return StatusCode::FORBIDDEN.into_response();
+        // After the #, which no request carries: the page keeps it for itself.
+        // A cookie would be sent to every other port of this computer.
+        return Some(Redirect::to(&format!("/#s={}", app.token)).into_response());
     }
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CSP),
-    );
-    if let Some(Ok(grant)) = grant.map(|g| HeaderValue::from_str(&g)) {
-        headers.insert(header::SET_COOKIE, grant);
+    // Other accounts on the same computer can reach the port, so the page also
+    // has to show the secret it was opened with.
+    let secret = says("x-vocalink") == Some(app.token.as_str());
+    let path = uri.path();
+    if path.starts_with("/api/") && path != "/api/ping" && !secret {
+        return forbidden();
     }
-    response
+    None
 }
 
 /// The page's own files, built into the program.
@@ -230,7 +259,7 @@ async fn asset(uri: Uri) -> Response {
 
 /// Each area of the API is a module with its own `routes()`.
 pub fn router(app: Arc<App>) -> Router {
-    settings::clean_recordings(app.clone());
+    recordings::clean(app.clone());
     Router::new()
         .route("/api/ping", get(|| async { "vocalink" }))
         .route("/api/quit", post(quit))
@@ -240,6 +269,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(docs::routes())
         .merge(files::routes())
         .merge(models::routes())
+        .merge(recordings::routes())
         .merge(settings::routes())
         .merge(speech::routes())
         .fallback(get(asset))
@@ -332,6 +362,8 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let app = Arc::new(App {
             store: Store::open(&dir).unwrap(),
+            recordings: Recordings::new(&dir),
+            window: false,
             models: Models::new(dir.join("models")),
             stt: worker::Stt::start(dir.join("models")),
             assistant: Assistant::new(None),
@@ -346,17 +378,20 @@ mod tests {
         });
         runtime.spawn(async move { axum::serve(listener, router(app)).await });
         let host = format!("Host: localhost:{port}\r\nx-vocalink: 1\r\n");
+        // A cookie is seen by every port, so it opens nothing.
         let cookie = format!("{host}Cookie: vocalink-{port}=secret\r\n");
+        let secret = format!("Host: 127.0.0.1:{port}\r\nx-vocalink: secret\r\n");
         for line in [
             "GET /api/engines",
             "DELETE /api/models/whisper-small",
             "POST /api/transcribe?doc=1&engine=local&lang=en",
         ] {
             assert_eq!(status(port, line, &host), "403", "{line}");
+            assert_eq!(status(port, line, &cookie), "403", "{line}");
         }
-        assert_eq!(status(port, "GET /api/engines", &cookie), "200");
+        assert_eq!(status(port, "GET /api/engines", &secret), "200");
         assert_eq!(
-            status(port, "DELETE /api/models/whisper-small", &cookie),
+            status(port, "DELETE /api/models/whisper-small", &secret),
             "200"
         );
         std::fs::remove_dir_all(dir).unwrap();

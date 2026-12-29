@@ -1,8 +1,9 @@
 //! Dictation and reading aloud.
 
-use super::{App, Reply, Shared};
+use super::{refusal, App, Reply, Shared};
 use crate::{
     cloud, languages, models, net,
+    recordings::State as Recording,
     speech::{
         commands::{self, Outcome},
         stt, tts,
@@ -11,7 +12,7 @@ use crate::{
 use anyhow::{anyhow, ensure};
 use axum::{
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{Query, State},
     http::header,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -24,7 +25,6 @@ use std::sync::Arc;
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/transcribe", post(transcribe))
-        .route("/api/docs/{id}/recordings", post(dealt_with))
         .route("/api/voices", get(voices))
         .route("/api/speak", post(speak))
 }
@@ -32,6 +32,8 @@ pub fn routes() -> Router<Arc<App>> {
 #[derive(Deserialize)]
 struct TranscribeQuery {
     doc: String,
+    /// The recording, stored before.
+    n: u64,
     engine: String,
     #[serde(default)]
     model: String,
@@ -52,21 +54,32 @@ struct TranscribeQuery {
     once: String,
 }
 
-async fn transcribe(
-    State(app): Shared,
-    Query(q): Query<TranscribeQuery>,
-    body: Bytes,
-) -> Reply<Json<Value>> {
-    // Stored before anything else can fail, so the words are never lost.
-    let wav = app.store.save_audio(&q.doc, &body)?;
+async fn transcribe(State(app): Shared, Query(q): Query<TranscribeQuery>) -> Response {
+    let wav = match app.recordings.file(&q.doc, q.n) {
+        Ok(wav) => wav,
+        Err(e) => return refusal(e, false),
+    };
+    match write_down(&app, &q, wav).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(e) => {
+            app.recordings.mark(&q.doc, q.n, Recording::Failed);
+            refusal(e, true)
+        }
+    }
+}
+
+/// What the recording says, ready for the page.
+async fn write_down(
+    app: &Arc<App>,
+    q: &TranscribeQuery,
+    wav: std::path::PathBuf,
+) -> anyhow::Result<Value> {
     let recording = wav.clone();
     // The page names it when its words are safe; until then it stays longer.
-    let number = recording
-        .file_stem()
-        .and_then(|n| n.to_str()?.parse::<u64>().ok());
+    let number = q.n;
     let language = languages::get(&q.lang);
     if language.code != q.lang {
-        return Err(anyhow!("this language is not known").into());
+        return Err(anyhow!("this language is not known"));
     }
     let lang = language.code.to_string();
     let names: Vec<String> = q
@@ -80,7 +93,7 @@ async fn transcribe(
     let mut judge = None;
     let mut warning = None;
     if commands && !q.smart.is_empty() {
-        match command_model(&app, &q.smart) {
+        match command_model(app, &q.smart) {
             Ok(model) => judge = Some(model),
             Err(why) => warning = Some(format!("{why}; only the simple rules were used")),
         }
@@ -103,16 +116,19 @@ async fn transcribe(
                         let why = leave
                             .err()
                             .unwrap_or_else(|| anyhow!("Apple's language data is missing"));
-                        return Err(why.into());
+                        return Err(why);
                     }
                 }
             } else {
                 String::new()
             }
         }
-        "cloud" => cloud_text(&app, q.once == "1", wav, body, &lang, names).await?,
+        "cloud" => {
+            let audio = Bytes::from(std::fs::read(&wav)?);
+            cloud_text(app, q.once == "1", wav, audio, &lang, names).await?
+        }
         _ => {
-            let model = local_model(&app, &q.model, &lang)?;
+            let model = local_model(app, &q.model, &lang)?;
             app.stt.transcribe(model, wav, lang.clone(), names).await?
         }
     };
@@ -121,20 +137,27 @@ async fn transcribe(
     if text.is_empty() {
         // Speech of which nothing was written down (too quiet, another
         // language) is only in the recording.
-        if let Ok(false) = app.stt.has_speech(recording.clone()).await {
-            app.store.delivered(&recording);
-        }
-        return Ok(Json(
-            json!({ "text": text, "raw": text, "action": null, "warning": warning }),
-        ));
+        let silence = matches!(app.stt.has_speech(recording).await, Ok(false));
+        let state = if silence {
+            Recording::Done
+        } else {
+            Recording::Empty
+        };
+        app.recordings.mark(&q.doc, q.n, state);
+        return Ok(json!({
+            "text": text, "raw": text, "action": null, "warning": warning, "empty": true
+        }));
     }
+    // It may have failed before.
+    app.recordings.mark(&q.doc, q.n, Recording::Waiting);
     if !commands {
-        return Ok(Json(json!({
+        return Ok(json!({
             "text": text, "raw": text, "action": null, "warning": warning, "recording": number
-        })));
+        }));
     }
     let raw = text.clone();
     let quote_open = q.quote == "1";
+    let app = app.clone();
     let reply = tokio::task::spawn_blocking(move || {
         let outcome = commands::apply(&text, &lang, quote_open, &mut |doubt| {
             let model = judge.as_ref()?;
@@ -159,23 +182,7 @@ async fn transcribe(
         json!({ "text": text, "raw": raw, "action": action, "warning": warning, "recording": number })
     })
     .await?;
-    Ok(Json(reply))
-}
-
-#[derive(Deserialize)]
-struct DealtWith {
-    done: Vec<u64>,
-}
-
-/// The page has written these recordings down, or done what they said, and the
-/// document is stored.
-async fn dealt_with(
-    State(app): Shared,
-    Path(id): Path<String>,
-    Json(body): Json<DealtWith>,
-) -> Reply<Json<Value>> {
-    app.store.dealt_with(&id, &body.done)?;
-    Ok(Json(json!({})))
+    Ok(reply)
 }
 
 /// The passage written down by the user's service on the internet. Silence is

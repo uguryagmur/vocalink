@@ -11,6 +11,8 @@ pub enum Order {
         url: String,
     },
     Show,
+    /// Close as if the user had asked to: the page saves first.
+    Close,
     /// The program is ending: close, and remember the size.
     Quit,
     Open {

@@ -13,6 +13,7 @@ pub mod languages;
 pub mod models;
 pub mod net;
 pub mod prompts;
+pub mod recordings;
 pub mod sandbox;
 pub mod settings;
 pub mod speech;

@@ -143,9 +143,9 @@ fn the_page_is_opened_at_the_address_the_program_has_to_itself() {
         );
     }
     let page = get("127.0.0.1", &format!("/?k={secret}"));
-    assert_eq!(page.status, 200);
+    assert_eq!(page.status, 303);
     let head = page.head.to_lowercase();
-    assert!(head.contains("set-cookie: vocalink-") && head.contains("samesite=strict"));
+    assert!(head.contains(&format!("location: /#s={secret}")) && !head.contains("set-cookie"));
 }
 
 /// The watcher itself: an open socket to anywhere else is noticed.

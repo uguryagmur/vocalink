@@ -12,11 +12,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeMap,
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -67,17 +63,6 @@ async fn change_prefs(
 ) -> Reply<Json<Value>> {
     app.settings.change_prefs(part)?;
     Ok(Json(json!({})))
-}
-
-/// Clears away old recordings, now and every hour.
-pub fn clean_recordings(app: Arc<App>) {
-    std::thread::spawn(move || loop {
-        let days = app.settings.get().recordings;
-        if let Err(e) = app.store.clean_recordings(days, SystemTime::now()) {
-            eprintln!("old recordings: {e:#}");
-        }
-        std::thread::sleep(Duration::from_secs(60 * 60));
-    });
 }
 
 /// The most voice commands of the user's own, and how long each side may be.
@@ -212,6 +197,9 @@ fn shown(app: &App) -> Value {
         "setup_done": values.setup_done,
         "recordings": values.recordings,
         "phrases": values.phrases,
+        // A browser may check spelling on the internet; our own window cannot.
+        "window": app.window,
+        "version": env!("CARGO_PKG_VERSION"),
         "cloud": { "speech": service("speech"), "assistant": service("assistant") },
         "services": SERVICES,
     })

@@ -1,6 +1,8 @@
 // No black window next to the app on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod single;
+
 // The window: part of the program on a Mac and on Windows, another program on
 // Linux.
 #[cfg(windows)]
@@ -19,16 +21,18 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
 };
+use single::{already_running, claim, join_running, older_runs, Claim};
+use single::{HAS_WINDOW, PORT, RUNNING, SESSION, STARTING};
 use std::{
-    fs::{File, TryLockError},
-    io::{Read, Write},
-    net::TcpStream,
+    future::IntoFuture as _,
+    io::IsTerminal as _,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio::sync::Notify;
 use vocalink::{
-    assistant, dialogs, models, net, sandbox, settings, speech::stt, store, web, worker,
+    assistant, dialogs, models, net, recordings, sandbox, settings, speech::stt, store, web, worker,
 };
 
 const USAGE: &str = "usage:
@@ -37,27 +41,13 @@ const USAGE: &str = "usage:
   vocalink models                                (every model on offer, as JSON)
   vocalink stt-worker [--models DIR] [--probe]   (used by the app itself)";
 
-/// The longest a running program may take over files handed to it; a converted
-/// one is slow.
-const OPENING: Duration = Duration::from_secs(600);
+/// Once asked to quit, how long requests are waited for, and then what still
+/// works for them: a model or a converter may take minutes.
+const GRACE: Duration = Duration::from_secs(5);
+const WIND_DOWN: Duration = Duration::from_secs(2);
 
-/// The file with the running program's secret, in the data folder.
-const SESSION: &str = "session";
-
-/// Locked as long as a VocalInk of this user works in the data folder. Only
-/// that one is handed files and our secret: whoever else has the port, another
-/// account's VocalInk or a stranger's program, is left alone.
-const RUNNING: &str = "running";
-
-/// The file with the port of the program that holds the lock.
-const PORT: &str = "port";
-
-/// How long a second start waits for the first, which answers only once its
-/// window is there.
-const STARTING: Duration = Duration::from_secs(90);
-
-/// In the answer to files handed over, when the running program has a window.
-const HAS_WINDOW: &str = "x-vocalink-window";
+/// How long the page has to write down the last words when the system ends us.
+const LAST_WORDS: Duration = Duration::from_secs(8);
 
 struct Args {
     port: u16,
@@ -200,31 +190,6 @@ fn source_checkout(folder: &Path, program: &Path) -> bool {
             .is_ok_and(|target| program.starts_with(target))
 }
 
-/// One request to the program that has the port; its whole answer.
-fn ask_running(
-    port: u16,
-    line: &str,
-    headers: &str,
-    body: &str,
-    patience: Duration,
-) -> std::io::Result<String> {
-    let mut s = TcpStream::connect(("127.0.0.1", port))?;
-    s.set_read_timeout(Some(patience))?;
-    write!(
-        s,
-        "{line} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )?;
-    let mut out = String::new();
-    s.read_to_string(&mut out)?;
-    Ok(out)
-}
-
-fn already_running(port: u16) -> bool {
-    ask_running(port, "GET /api/ping", "", "", Duration::from_secs(2))
-        .is_ok_and(|r| r.ends_with("vocalink"))
-}
-
 /// Where the program is opened: the address it listens on. A browser takes
 /// `localhost` for `::1` first, where any program on the computer can listen.
 fn address(port: u16) -> String {
@@ -239,93 +204,6 @@ fn moved(host: Option<&HeaderValue>, path: &str, port: u16) -> Option<Response> 
         .then(|| Redirect::temporary(&format!("{}/", address(port))).into_response())
 }
 
-/// Whether a VocalInk that takes no lock, from before there was one, still works
-/// in this folder: it has the usual port and knows the secret kept here. Another
-/// account's does not, and one that lets anybody in is no VocalInk.
-fn older_runs(a: &Args) -> bool {
-    let Ok(key) = std::fs::read_to_string(a.data.join(SESSION)) else {
-        return false;
-    };
-    let lets_in = |key: &str| {
-        let cookie = format!("Cookie: vocalink-{}={}\r\n", a.port, key.trim());
-        let wait = Duration::from_secs(2);
-        ask_running(a.port, "GET /api/settings", &cookie, "", wait)
-            .is_ok_and(|r| r.starts_with("HTTP/1.1 200"))
-    };
-    already_running(a.port) && !lets_in("nobody") && lets_in(&key)
-}
-
-/// The data folder is ours, or a VocalInk that answers at this port has it.
-enum Claim {
-    Ours(File),
-    Running(u16),
-}
-
-#[cfg(not(windows))]
-fn try_lock(file: &File) -> Result<(), TryLockError> {
-    file.try_lock()
-}
-
-/// Windows keeps others from reading what is locked, and a backup or a search
-/// reads the whole folder: so one byte far behind the end of the file is.
-#[cfg(windows)]
-fn try_lock(file: &File) -> Result<(), TryLockError> {
-    use std::os::windows::io::AsRawHandle as _;
-    use windows_sys::Win32::{
-        Foundation::ERROR_LOCK_VIOLATION,
-        Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY},
-        System::IO::OVERLAPPED,
-    };
-    // SAFETY: all zeros is a valid OVERLAPPED; the handle is open, and the
-    // call does not wait, so `at` outlives it.
-    let done = unsafe {
-        let mut at: OVERLAPPED = std::mem::zeroed();
-        at.Anonymous.Anonymous.OffsetHigh = 1;
-        let how = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
-        LockFileEx(file.as_raw_handle(), how, 0, 1, 0, &mut at)
-    };
-    let error = std::io::Error::last_os_error();
-    match done {
-        0 if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) => {
-            Err(TryLockError::WouldBlock)
-        }
-        0 => Err(TryLockError::Error(error)),
-        _ => Ok(()),
-    }
-}
-
-fn claim(data: &Path, patience: Duration) -> Result<Claim> {
-    std::fs::create_dir_all(data).with_context(|| format!("cannot create {}", data.display()))?;
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(data.join(RUNNING))
-        .with_context(|| format!("cannot write in {}", data.display()))?;
-    let start = Instant::now();
-    loop {
-        match try_lock(&lock) {
-            // Some network folders cannot lock: they are used as if alone.
-            Ok(()) | Err(TryLockError::Error(_)) => {
-                // What an earlier run left is of no use to a second start.
-                let _ = std::fs::remove_file(data.join(PORT));
-                return Ok(Claim::Ours(lock));
-            }
-            Err(TryLockError::WouldBlock) => {}
-        }
-        let port = std::fs::read_to_string(data.join(PORT)).unwrap_or_default();
-        if let Ok(port) = port.trim().parse() {
-            if already_running(port) {
-                return Ok(Claim::Running(port));
-            }
-        }
-        if start.elapsed() > patience {
-            bail!("VocalInk is already open but does not answer; close it and try again");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
 /// The usual port, or one of the next when another program has it.
 async fn listen(port: u16, fixed: bool) -> Result<tokio::net::TcpListener> {
     let last = if fixed { port } else { port.saturating_add(20) };
@@ -337,61 +215,6 @@ async fn listen(port: u16, fixed: bool) -> Result<tokio::net::TcpListener> {
         }
     }
     Err(taken.context("no port")?).context(format!("port {port} is taken"))
-}
-
-/// A POST to the running VocalInk, showing the secret it left for us: the
-/// head of its answer and the answer.
-fn tell_running(a: &Args, path: &str, body: &str) -> Result<(String, serde_json::Value)> {
-    let key = std::fs::read_to_string(a.data.join(SESSION)).unwrap_or_default();
-    let headers = format!(
-        "x-vocalink: 1\r\nCookie: vocalink-{}={}\r\nContent-Type: application/json\r\n",
-        a.port,
-        key.trim()
-    );
-    let reply = ask_running(a.port, &format!("POST {path}"), &headers, body, OPENING)?;
-    let (head, body) = reply.split_once("\r\n\r\n").context("no answer")?;
-    if !head.starts_with("HTTP/1.1 200") {
-        bail!("the running VocalInk refused; is it using another folder?");
-    }
-    Ok((head.to_lowercase(), serde_json::from_str(body)?))
-}
-
-/// What a second start does: the running program opens the files and shows its
-/// window; without one, a browser is opened at it. Nothing is written here.
-fn join_running(a: &Args, url: &str) -> Result<()> {
-    // Windows lets only the program just started bring a window to the front,
-    // unless it says who else may.
-    #[cfg(windows)]
-    // SAFETY: takes a number only.
-    unsafe {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
-        AllowSetForegroundWindow(ASFW_ANY);
-    }
-    // It runs in another folder, so it needs whole paths.
-    let paths: std::io::Result<Vec<_>> = a.rest.iter().map(std::path::absolute).collect();
-    let handed = serde_json::to_string(&paths?)
-        .map_err(anyhow::Error::from)
-        .and_then(|body| tell_running(a, "/api/files/hand", &body));
-    let has_window = matches!(&handed, Ok((head, _)) if head.contains(HAS_WINDOW));
-    if a.open && !has_window {
-        match tell_running(a, "/api/code", "") {
-            Ok((_, reply)) => {
-                let code = reply["code"].as_str().unwrap_or_default();
-                open_browser(&format!("{url}/?k={code}"));
-            }
-            // A browser that was here before still gets in.
-            Err(e) => {
-                eprintln!("{e:#}");
-                open_browser(url);
-            }
-        }
-    }
-    match handed {
-        Err(e) if !a.rest.is_empty() => {
-            Err(e.context("the running VocalInk did not take the file; open it from there"))
-        }
-        _ => Ok(()),
-    }
 }
 
 #[cfg(windows)]
@@ -454,6 +277,52 @@ fn find_somewhere_to_write() {
         if let Ok(log) = log {
             SetStdHandle(STD_ERROR_HANDLE, log.into_raw_handle());
         }
+    }
+}
+
+/// Started by a click, a Mac app has nowhere to write: into a log file, a new
+/// one each time.
+#[cfg(target_os = "macos")]
+fn find_somewhere_to_write() {
+    use std::os::fd::AsRawFd as _;
+    // `launchd` starts what is clicked.
+    if std::os::unix::process::parent_id() != 1 {
+        return;
+    }
+    let Ok(home) = folder("HOME") else { return };
+    let path = home.join("Library/Logs/VocalInk.log");
+    let log = std::fs::create_dir_all(home.join("Library/Logs"))
+        .and_then(|()| std::fs::File::create(&path))
+        .and_then(|_| std::fs::File::options().append(true).open(&path));
+    if let Ok(log) = log {
+        // SAFETY: both numbers are open files; the copies outlive `log`.
+        unsafe {
+            libc::dup2(log.as_raw_fd(), 1);
+            libc::dup2(log.as_raw_fd(), 2);
+        }
+    }
+}
+
+/// What a crash would write to disk holds pieces of the manuscript and of the
+/// voice: nothing is. The helpers and the window inherit this.
+fn no_core_dumps() {
+    #[cfg(unix)]
+    // SAFETY: the limit is a value of this function.
+    unsafe {
+        let none = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        libc::setrlimit(libc::RLIMIT_CORE, &none);
+    }
+    // Windows does not hand this on: each program of ours says it.
+    #[cfg(windows)]
+    // SAFETY: takes a number only.
+    unsafe {
+        use windows_sys::Win32::System::ErrorReporting::{
+            WerSetFlags, WER_FAULT_REPORTING_FLAG_NOHEAP,
+        };
+        WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP);
     }
 }
 
@@ -560,11 +429,11 @@ fn write_page(message: &str) -> Result<PathBuf> {
     );
     let write = |dir: PathBuf| -> Result<PathBuf> {
         let path = dir.join(&name);
-        let mut options = File::options();
+        let mut options = std::fs::File::options();
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(&path)?.write_all(page.as_bytes())?;
+        std::io::Write::write_all(&mut options.open(&path)?, page.as_bytes())?;
         Ok(path)
     };
     // A full disk often leaves the folder in memory.
@@ -587,7 +456,8 @@ fn start(a: Args) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    #[cfg(windows)]
+    no_core_dumps();
+    #[cfg(any(windows, target_os = "macos"))]
     find_somewhere_to_write();
     if !processor_will_do() {
         tell_user(OLD_PROCESSOR);
@@ -756,6 +626,8 @@ fn serve(mut a: Args) -> Result<()> {
     };
     let app = Arc::new(web::App {
         store,
+        recordings: recordings::Recordings::new(&a.data),
+        window: window.is_some(),
         net: net::Net::new(settings.get().network),
         settings,
         dialogs,
@@ -768,10 +640,13 @@ fn serve(mut a: Args) -> Result<()> {
         codes: Default::default(),
         quit: Default::default(),
     });
-    println!(
-        "VocalInk: {url}/?k={token}   (documents in {})",
-        a.data.display()
-    );
+    // The key opens the page: it is for a terminal or a script that asked for
+    // nothing to be opened, never for a log that may be sent to others.
+    let key = match !a.open || std::io::stdout().is_terminal() {
+        true => format!("/?k={token}"),
+        false => String::new(),
+    };
+    println!("VocalInk: {url}{key}   (documents in {})", a.data.display());
     // The browser's address can be read by others: a code that works once.
     let page = format!("{url}/?k={}", app.codes.issue()?);
     let (quit, closed, opener) = (app.clone(), app.clone(), app.clone());
@@ -786,7 +661,10 @@ fn serve(mut a: Args) -> Result<()> {
             let away = moved(host, request.uri().path(), port);
             async move {
                 match away {
-                    Some(away) => away,
+                    Some(mut away) => {
+                        web::harden(away.headers_mut());
+                        away
+                    }
                     None => next.run(request).await,
                 }
             }
@@ -795,15 +673,23 @@ fn serve(mut a: Args) -> Result<()> {
             shown(show.clone(), request, next)
         }))
         .into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let close = window.as_ref().map(|w| w.closer());
     let server = async move {
-        axum::serve(listener, router)
+        let (stopping, stopped) = tokio::sync::oneshot::channel();
+        let serving = axum::serve(listener, router)
             .with_graceful_shutdown(async move {
-                tokio::select! {
-                    _ = quit.quit.notified() => {}
-                    _ = tokio::signal::ctrl_c() => {}
-                }
+                asked_to_stop(&quit.quit, close).await;
+                let _ = stopping.send(());
             })
-            .await
+            .into_future();
+        let patience = async {
+            let _ = stopped.await;
+            tokio::time::sleep(GRACE).await;
+        };
+        tokio::select! {
+            served = serving => served,
+            () = patience => Ok(()),
+        }
     };
     if let Some(window) = window {
         let open = move |files: Vec<PathBuf>| opener.store.open_pending(&files);
@@ -813,8 +699,38 @@ fn serve(mut a: Args) -> Result<()> {
     if a.open {
         open_browser(&page);
     }
-    runtime.block_on(server)?;
-    Ok(())
+    let served = runtime.block_on(server);
+    // Dropping it would wait for a model or a converter, however long.
+    runtime.shutdown_timeout(WIND_DOWN);
+    Ok(served?)
+}
+
+/// Returns when the server is to stop: Quit, Ctrl-C, or the system ending us.
+async fn asked_to_stop(quit: &Notify, close: Option<Arc<dyn Fn() + Send + Sync>>) {
+    tokio::select! {
+        _ = quit.notified() => return,
+        _ = tokio::signal::ctrl_c() => return,
+        () = terminated() => {}
+    }
+    // Logging out or `kill`: the page first writes down the last words, and
+    // then asks to quit.
+    if let Some(close) = close {
+        close();
+        let _ = tokio::time::timeout(LAST_WORDS, quit.notified()).await;
+    }
+}
+
+/// SIGTERM, on the systems that have it.
+async fn terminated() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            term.recv().await;
+            return;
+        }
+    }
+    std::future::pending().await
 }
 
 /// Files handed over by a second start: the window comes to the front, and the
@@ -837,38 +753,6 @@ async fn shown(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("vocalink-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn a_second_start_waits_for_a_slow_first_one() {
-        let dir = folder("second");
-        let Ok(Claim::Ours(first)) = claim(&dir, Duration::ZERO) else {
-            panic!("an unused folder is ours");
-        };
-        assert!(claim(&dir, Duration::ZERO).is_err(), "no answer yet");
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::fs::write(dir.join(PORT), port.to_string()).unwrap();
-        // Answers only after more than the patience of one try.
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(3));
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let _ = stream.read(&mut [0; 512]);
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nvocalink");
-            }
-        });
-        let joined = claim(&dir, STARTING).unwrap();
-        assert!(matches!(joined, Claim::Running(p) if p == port));
-        drop(first);
-        assert!(matches!(claim(&dir, Duration::ZERO), Ok(Claim::Ours(_))));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     #[test]
     fn a_failed_start_is_shown_by_whatever_can() {
@@ -900,44 +784,6 @@ mod tests {
         let html = std::fs::read_to_string(&page).unwrap();
         assert!(html.contains("&lt;b&gt; &amp; more") && !html.contains("<b>"));
         std::fs::remove_file(page).unwrap();
-    }
-
-    #[test]
-    fn an_older_program_in_the_same_folder_is_noticed() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let lines = std::io::BufRead::lines(std::io::BufReader::new(&stream));
-                let head = lines.map_while(Result::ok).take_while(|l| !l.is_empty());
-                let asked = head.collect::<Vec<_>>().join("\n");
-                let status = if asked.contains("/api/ping") || asked.contains("=ours\n") {
-                    "200 OK"
-                } else {
-                    "403 Forbidden"
-                };
-                let _ = write!(stream, "HTTP/1.1 {status}\r\n\r\nvocalink");
-            }
-        });
-        let dir = folder("older");
-        let a = Args {
-            port,
-            fixed_port: false,
-            data: dir.clone(),
-            models: dir.clone(),
-            exports: dir.clone(),
-            window: dir.clone(),
-            browser: true,
-            open: false,
-            rest: Vec::new(),
-        };
-        assert!(!older_runs(&a), "no secret here");
-        std::fs::write(dir.join(SESSION), "another folder's").unwrap();
-        assert!(!older_runs(&a));
-        std::fs::write(dir.join(SESSION), "ours").unwrap();
-        assert!(older_runs(&a));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

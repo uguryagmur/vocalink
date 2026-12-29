@@ -1,12 +1,12 @@
 //! Speech to text. Two engines: a local model (transcribe.cpp) and, on a Mac,
 //! Apple's own dictation through a small Swift helper.
 
+use super::run_within;
 use crate::{languages, threads, worker::offline_command};
 use anyhow::{bail, Context, Result};
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use transcribe_cpp::{
     Feature, Model, RunOptions, Session, SessionOptions, VadOptions, VadSession, VadSessionOptions,
@@ -145,26 +145,17 @@ pub fn apple_transcribe(
 ) -> Result<Option<String>> {
     let helper = apple_helper().context("Apple dictation is not available here")?;
     let locale = languages::get(lang).locale;
-    let mut child = offline_command(helper)
+    let mut command = offline_command(helper);
+    command
         .args(download.then_some("--download"))
         .arg(wav)
-        .arg(locale)
-        .args(names)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    // A stalled helper would hold up every later passage. The first use may
-    // have to download Apple's language data, hence the generous limit.
-    let start = Instant::now();
-    while child.try_wait()?.is_none() {
-        if start.elapsed() > Duration::from_secs(180) {
-            child.kill()?;
-            child.wait()?;
-            bail!("Apple dictation did not answer; choose a local model");
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let out = child.wait_with_output()?;
+        .arg(locale);
+    // Names on stdin, one a line: every account can read a command line.
+    let names: String = names.iter().map(|n| n.replace('\n', " ") + "\n").collect();
+    // The first use may have to download Apple's language data, hence the
+    // generous limit.
+    let out = run_within(&mut command, names.as_bytes(), Duration::from_secs(180))?
+        .context("Apple dictation did not answer; choose a local model")?;
     if out.status.code() == Some(DATA_MISSING) {
         return Ok(None);
     }

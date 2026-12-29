@@ -527,7 +527,7 @@ fn through_the_program() {
         .to_string();
     let transcribe = |query: &str, audio: &[u8]| {
         let path = format!("/api/transcribe?doc={doc}&engine=cloud&{query}");
-        server.request("POST", &path, audio)
+        server.transcribe(&path, audio)
     };
 
     // Unknown languages are refused; silence is never sent.

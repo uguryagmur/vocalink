@@ -49,6 +49,8 @@ impl Server {
         let port = listener.local_addr().unwrap().port();
         let app = Arc::new(web::App {
             store: vocalink::store::Store::open(&dir.0).unwrap(),
+            recordings: vocalink::recordings::Recordings::new(&dir.0),
+            window: false,
             models,
             stt: vocalink::worker::Stt::start(dir.0.join("models")),
             assistant: Assistant::new(Some("/bin/sh".into())),
@@ -71,11 +73,9 @@ impl Server {
 
     fn post(&self, path: &str, body: &Value) -> (u16, Value) {
         let host = format!("Host: localhost:{}", self.port);
-        let cookie = format!("Cookie: vocalink-{}=secret", self.port);
         let headers = [
             host.as_str(),
-            cookie.as_str(),
-            "x-vocalink: 1",
+            "x-vocalink: secret",
             "Content-Type: application/json",
         ];
         let reply = send(

@@ -7,6 +7,7 @@ use anyhow::Result;
 use serde::Serialize;
 #[cfg(not(windows))]
 use {
+    super::run_within,
     crate::{store::now_ms, worker::offline_command},
     anyhow::{bail, Context},
     std::{
@@ -15,6 +16,7 @@ use {
         path::PathBuf,
         process::Command,
         sync::atomic::{AtomicU64, Ordering},
+        time::Duration,
     },
 };
 
@@ -123,7 +125,9 @@ pub fn voices(lang: &str) -> Result<Vec<Voice>> {
     if !cfg!(target_os = "macos") {
         return Ok(Vec::new());
     }
-    let out = offline_command("/usr/bin/say").args(["-v", "?"]).output()?;
+    let mut list = offline_command("/usr/bin/say");
+    let out =
+        run_within(list.args(["-v", "?"]), b"", LIMIT)?.context("the voices did not answer")?;
     let text = String::from_utf8_lossy(&out.stdout);
     Ok(choose(&text, languages::get(lang)))
 }
@@ -207,10 +211,16 @@ impl Drop for Scratch {
     }
 }
 
+/// The longest a speech program may take over one passage.
+#[cfg(not(windows))]
+const LIMIT: Duration = Duration::from_secs(120);
+
 #[cfg(not(windows))]
 /// Runs the speech program and returns the sound it wrote to `output`.
 fn record(mut cmd: Command, output: &std::path::Path) -> Result<Vec<u8>> {
-    let status = cmd.output().context("the speech program is missing")?;
+    let status = run_within(&mut cmd, b"", LIMIT)
+        .context("the speech program is missing")?
+        .context("reading aloud took too long")?;
     if !status.status.success() {
         bail!(
             "reading aloud failed: {}",
@@ -256,7 +266,7 @@ pub fn speak(text: &str, lang: &str, voice: Option<&str>, rate: f32) -> Result<V
             .arg("-f")
             .arg(&input);
     } else {
-        cmd = Command::new("espeak-ng");
+        cmd = offline_command("espeak-ng");
         cmd.args([
             "-v",
             language.espeak,

@@ -25,10 +25,6 @@ use std::{
 
 const VERSION_EVERY: Duration = Duration::from_secs(10 * 60);
 
-/// A recording whose words were never delivered may be the only copy of them,
-/// so it stays this long whatever the setting says.
-const UNDELIVERED: u32 = 30;
-
 /// Larger than any book; reading more would only exhaust the memory.
 const FILE_LIMIT: u64 = 100 << 20;
 
@@ -41,9 +37,6 @@ pub struct Store {
     /// Held while files elsewhere are read or written, which may take long;
     /// autosave must not wait for that. Taken before `lock`.
     files: Mutex<()>,
-    /// Held while recordings are added or cleared away, so that a new one never
-    /// loses its folder.
-    audio: Mutex<()>,
     /// What the list shows, so that it does not read every book every time;
     /// valid while the document's file has this time and size.
     listed: Mutex<HashMap<PathBuf, (SystemTime, u64, DocInfo)>>,
@@ -315,7 +308,7 @@ pub fn now_ms() -> u128 {
 }
 
 /// Ids become file names, so only digits are accepted.
-fn check_id(id: &str) -> Result<()> {
+pub(crate) fn check_id(id: &str) -> Result<()> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         bail!("bad id");
     }
@@ -349,7 +342,6 @@ impl Store {
             root: root.to_path_buf(),
             lock: Mutex::new(()),
             files: Mutex::new(()),
-            audio: Mutex::new(()),
             listed: Mutex::new(HashMap::new()),
             pending: Mutex::default(),
         })
@@ -862,88 +854,6 @@ impl Store {
     pub fn take_pending(&self) -> Pending {
         std::mem::take(&mut lock(&self.pending))
     }
-
-    /// Keeps the original recording, so no dictation is lost if recognition fails.
-    pub fn save_audio(&self, id: &str, wav: &[u8]) -> Result<PathBuf> {
-        check_id(id)?;
-        let dir = self.root.join("audio").join(id);
-        let _guard = lock(&self.audio);
-        fs::create_dir_all(&dir)?;
-        let mut n = now_ms();
-        while dir.join(format!("{n}.wav")).exists() || dir.join(format!("{n}.done.wav")).exists() {
-            n += 1;
-        }
-        let path = dir.join(format!("{n}.wav"));
-        fs::write(&path, wav)?;
-        Ok(path)
-    }
-
-    /// The page has dealt with these recordings of a document and stored what
-    /// came of them. One that is not named stays as long as an undelivered one.
-    pub fn dealt_with(&self, id: &str, recordings: &[u64]) -> Result<()> {
-        check_id(id)?;
-        let _guard = lock(&self.audio);
-        for n in recordings {
-            let recording = self.root.join("audio").join(id).join(format!("{n}.wav"));
-            if recording.is_file() {
-                self.delivered(&recording);
-            }
-        }
-        Ok(())
-    }
-
-    /// Nothing of this recording is still needed: it may go soon.
-    pub fn delivered(&self, recording: &Path) {
-        // Under the old name it is only kept longer.
-        if let Err(e) = fs::rename(recording, recording.with_extension("done.wav")) {
-            eprintln!("cannot mark {} as written: {e}", recording.display());
-        }
-    }
-
-    /// Deletes recordings that are old enough: `days` after their words were
-    /// delivered, never if 0. Only `.wav` files in the folders of `audio/`, and
-    /// folders that are then empty; links are neither followed nor removed.
-    pub fn clean_recordings(&self, days: u32, now: SystemTime) -> Result<()> {
-        if days == 0 {
-            return Ok(());
-        }
-        let _guard = lock(&self.audio);
-        let older = |file: &fs::DirEntry, days: u32| {
-            let limit = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
-            // A time in the future, after the clock was set back, is not old.
-            let age = file.metadata().and_then(|m| m.modified()).ok();
-            age.and_then(|t| now.duration_since(t).ok())
-                .is_some_and(|age| age > limit)
-        };
-        let mut failed = None;
-        for folder in fs::read_dir(self.root.join("audio"))? {
-            let folder = folder?;
-            if !folder.file_type()?.is_dir() {
-                continue;
-            }
-            for file in fs::read_dir(folder.path())? {
-                let file = file?;
-                let name = file.file_name();
-                let name = name.to_string_lossy();
-                if !file.file_type()?.is_file() || !name.ends_with(".wav") {
-                    continue;
-                }
-                let keep = if name.ends_with(".done.wav") {
-                    days
-                } else {
-                    UNDELIVERED
-                };
-                if older(&file, keep) {
-                    if let Err(e) = fs::remove_file(file.path()) {
-                        failed = Some(anyhow!("cannot delete {}: {e}", file.path().display()));
-                    }
-                }
-            }
-            // Fails, as it should, when something is left in it.
-            let _ = fs::remove_dir(folder.path());
-        }
-        failed.map_or(Ok(()), Err)
-    }
 }
 
 fn read(path: &Path) -> Result<Doc> {
@@ -1172,62 +1082,6 @@ mod tests {
         let said = String::from_utf8_lossy(&ran.stdout);
         assert!(ran.status.success() && said.contains("1 passed"), "{said}");
         assert_eq!(fs::read(&file).unwrap(), b"the old words");
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn old_recordings_go_and_nothing_else_does() {
-        let (store, dir) = temp();
-        let now = SystemTime::now();
-        let day = Duration::from_secs(24 * 60 * 60);
-        let audio = dir.join("audio");
-        let put = |name: &str, days: u32| {
-            let path = audio.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let file = fs::File::create(&path).unwrap();
-            file.set_modified(now - day * days - Duration::from_secs(60))
-                .unwrap();
-            path
-        };
-        let gone = |p: &Path| fs::symlink_metadata(p).is_err();
-        let done = put("1/10.done.wav", 1);
-        let fresh = put("1/11.done.wav", 0);
-        // Failed, or from a version that did not rename.
-        let failed = put("1/12.wav", 29);
-        let old = put("1/13.wav", 30);
-        let other = put("1/notes.txt", 400);
-        let loose = put("14.wav", 400);
-        let alone = put("2/15.done.wav", 8);
-        fs::create_dir_all(audio.join("3")).unwrap();
-        let outside = dir.join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        let precious = outside.join("16.done.wav");
-        fs::File::create(&precious)
-            .unwrap()
-            .set_modified(now - day * 400)
-            .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-            symlink(&outside, audio.join("4")).unwrap();
-            symlink(&precious, audio.join("1/17.done.wav")).unwrap();
-        }
-
-        // Never: nothing at all.
-        store.clean_recordings(0, now).unwrap();
-        assert!(done.exists() && old.exists() && alone.exists());
-        // The clock was set back: everything looks as if from the future.
-        store.clean_recordings(1, now - day * 1000).unwrap();
-        assert!(done.exists() && old.exists() && alone.exists());
-
-        store.clean_recordings(7, now).unwrap();
-        assert!(done.exists() && gone(&old) && gone(&alone) && gone(&audio.join("2")));
-        store.clean_recordings(1, now).unwrap();
-        assert!(gone(&done) && gone(&audio.join("3")));
-        assert!(fresh.exists() && failed.exists() && other.exists() && loose.exists());
-        assert!(precious.exists());
-        #[cfg(unix)]
-        assert!(audio.join("4").exists() && !gone(&audio.join("1/17.done.wav")));
         fs::remove_dir_all(dir).unwrap();
     }
 

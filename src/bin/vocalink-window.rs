@@ -48,7 +48,31 @@ mod linux {
         println!("{}", serde_json::json!({ "ready": true }));
         let proxy = window.proxy();
         std::thread::spawn(move || obey(&proxy));
+        let proxy = window.proxy();
+        std::thread::spawn(move || close_when_terminated(&proxy));
         window.show_until_closed(window::show_dialog, |_| {})
+    }
+
+    /// Logging out ends every program: the page saves first, rather than die
+    /// with the window.
+    fn close_when_terminated(proxy: &EventLoopProxy<Signal>) {
+        use tokio::signal::unix::{signal, SignalKind};
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        runtime.block_on(async {
+            let Ok(mut term) = signal(SignalKind::terminate()) else {
+                return;
+            };
+            while term.recv().await.is_some() {
+                if proxy.send_event(Signal::Close).is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// Passes the orders on to the window, and its answers back. Ends the window
@@ -62,6 +86,7 @@ mod linux {
             let signal = match order {
                 Order::Load { url } => Signal::Load(url),
                 Order::Show => Signal::Show,
+                Order::Close => Signal::Close,
                 Order::Quit => Signal::Exit,
                 Order::Open { extensions } => {
                     let (reply, answer) = mpsc::channel();
