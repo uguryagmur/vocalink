@@ -23,6 +23,7 @@ jobs:
     env:
       # Short: the engines' builds pass Windows' limit for the length of paths.
       CARGO_TARGET_DIR: 'C:\t'
+      CARGO_HOME: 'C:\c'
     defaults:
       run:
         shell: bash
@@ -34,6 +35,8 @@ jobs:
         run: |
           git init -q --object-format=sha256 .
           git config core.autocrlf false
+          # Cargo reads it too, for the source of the engine.
+          git config --global core.longpaths true
           git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$REF"
           git checkout -q FETCH_HEAD
 

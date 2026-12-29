@@ -48,8 +48,8 @@ const MARGINS: &[(&str, f64, Margins)] = &[
     ("qwen35", 3.0, limits(-4.0, 0.5, 1.0)),
     // Careful: hardly an instruction gets less than -1, but stories got up to 2.9.
     ("qwen35", 6.0, limits(-3.0, -1.0, 3.0)),
-    // More careful still: no story of the tuning cases got more than -1.4.
-    ("qwen35", 10.0, limits(-3.0, -1.0, 0.0)),
+    // One story of the tuning cases got more than 3, all others less than 0.5.
+    ("qwen35", 10.0, limits(-3.0, -1.0, 2.0)),
 ];
 
 /// For a model nobody measured: it offers much and carries out little.
