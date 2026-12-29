@@ -78,13 +78,26 @@ fn both_ai_helpers_are_shut_in() {
     let text = home.0.join("VocalInk/text.json");
     std::fs::create_dir_all(text.parent().unwrap()).unwrap();
     std::fs::write(&text, "The secret chapter.").unwrap();
-    for (program, args) in helpers {
-        let out = command(program, args)
+    // Also when it is not the usual folder but the one of `--data`, which the
+    // assistant is told; the speech helper is told where the recordings are.
+    let elsewhere = home.0.join("elsewhere/text.json");
+    std::fs::create_dir_all(home.0.join("elsewhere/audio")).unwrap();
+    std::fs::write(&elsewhere, "The secret chapter.").unwrap();
+    let cases = helpers.iter().flat_map(|h| [(h, &text), (h, &elsewhere)]);
+    for ((program, args), text) in cases {
+        let folder = text.parent().unwrap();
+        let mut command = command(program, args);
+        command
             .env("HOME", &home.0)
             .env("USERPROFILE", &home.0)
-            .env("VOCALINK_PROBE", &text)
-            .output()
-            .unwrap();
+            .env("VOCALINK_PROBE", text);
+        if text == &elsewhere {
+            match args.contains(&"stt-worker") {
+                true => command.env("VOCALINK_RECORDINGS", folder.join("audio")),
+                false => command.env("VOCALINK_DATA", folder),
+            };
+        }
+        let out = command.output().unwrap();
         assert!(
             out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "blocked",
             "{} is not shut in: {}{}",

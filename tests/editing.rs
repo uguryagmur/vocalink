@@ -30,6 +30,8 @@ while read -r line; do
     *'"op":"edit"'*'"note"'*) echo '{"value":{"note":"Something happens."}}' ;;
     *'"op":"edit"'*Nonsense*) echo '{"value":{"changes":"none"}}' ;;
     *'"op":"edit"'*Deadly*) exit 1 ;;
+    *'"op":"edit"'*'[1] He had a dog'*)
+        echo '{"value":{"changes":[{"at":1,"is":"He had a dog, a cat,  nad a","kind":"grammar","should":"He had a dog, a cat, and a horse.","why":"A slip."}]}}' ;;
     *'"op":"edit"'*)
         if [ -e "$here/hold" ]; then
             read -r stop
@@ -455,6 +457,115 @@ fn no_answer_costs_one_piece_and_a_dead_helper_stops_the_job() {
     for word in ["Nonsense", "Deadly", "teh", "went on along"] {
         assert!(!log.contains(word), "{word}");
     }
+}
+
+#[test]
+fn several_mistakes_in_one_sentence_do_not_end_the_editing() {
+    let app = App::start();
+    let doc = app.document("rich", &["He had a dog, a cat,  nad a"]);
+    let other = app.document("rich", &["It was teh sea."]);
+    app.edit(&doc, "careful");
+    app.edit(&other, "careful");
+    let done = app.ended(&doc, "done");
+    assert_eq!(done["notes"], json!([]), "{done}");
+    let new: Vec<&str> = done["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["new"].as_str().unwrap())
+        .collect();
+    assert!(new.join(" ").contains("and a horse."), "{done}");
+    app.ended(&other, "done");
+}
+
+/// The jobs are given places that cannot be, as a fault in our own code would.
+#[test]
+fn a_fault_costs_a_piece_or_a_job_and_never_the_others() {
+    let mut app = App::start();
+    let blocks = [long("First."), long("Second."), long("It was teh third.")];
+    let blocks = blocks.each_ref().map(String::as_str);
+    let (piece, whole) = (app.document("rich", &blocks), app.document("rich", &blocks));
+    let sound = app.document("rich", &["It was teh sea."]);
+    fs::write(app.file("hold"), "").unwrap();
+    for doc in [&piece, &whole, &sound] {
+        app.edit(doc, "careful");
+    }
+    app.wait_for_question();
+    app.child.kill().unwrap();
+    let file = |doc: &str| {
+        let id = doc.rsplit('/').next().unwrap();
+        app.file(&format!("data/editing/{id}/progress.json"))
+    };
+    let read =
+        |doc: &str| -> Value { serde_json::from_slice(&fs::read(file(doc)).unwrap()).unwrap() };
+    let mut job = read(&piece);
+    let change = |id: u64, at: u64, old: &str| {
+        json!({ "id": id, "p": 0, "at": at, "old": old, "new": "x", "kind": "spelling",
+            "why": "", "state": "open" })
+    };
+    // The second piece is asked about with the end of the first one.
+    job["changes"] = json!([change(1, 0, "First. He"), change(2, 7, "He went")]);
+    job["next"] = json!(1);
+    fs::write(file(&piece), job.to_string()).unwrap();
+    let mut job = read(&whole);
+    job["pieces"][1][0]["to"] = json!(1_000_000);
+    fs::write(file(&whole), job.to_string()).unwrap();
+    fs::remove_file(app.file("hold")).unwrap();
+    app.kill_and_start();
+
+    let done = app.ended(&piece, "done");
+    assert_eq!(done["changes"].as_array().unwrap().len(), 3, "{done}");
+    let note = done["notes"][0].as_str().unwrap();
+    assert!(note.contains("paragraph 2") && note.contains("not checked"));
+    app.ended(&sound, "done");
+    let states = |app: &App| {
+        let jobs = app.get("/api/editing")["jobs"].clone();
+        let states = jobs.as_array().unwrap().iter();
+        states
+            .map(|j| j["state"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(states(&app), ["done", "failed", "done"]);
+    let id = whole.rsplit('/').next().unwrap();
+    let job = fs::read(app.file(&format!("data/editing/{id}/progress.json"))).unwrap();
+    let job: Value = serde_json::from_slice(&job).unwrap();
+    assert!(is_text(&job["error"]));
+    // It does not begin again by itself.
+    app.kill_and_start();
+    assert_eq!(states(&app), ["done", "failed", "done"]);
+    app.send("DELETE", &format!("{whole}/editing"), json!({}));
+}
+
+#[test]
+fn a_decision_reaches_only_its_own_job() {
+    let app = App::start();
+    let doc = app.document("rich", &["It was teh end."]);
+    let editing = format!("{doc}/editing");
+    let none = app.get(&editing);
+    assert!(none["began"].is_null() && none.as_object().unwrap().contains_key("began"));
+    let first = app.edit(&doc, "careful")["began"].clone();
+    assert!(first.is_u64());
+    assert_eq!(app.ended(&doc, "done")["began"], first);
+    app.send("DELETE", &editing, json!({}));
+    let reject = |began: &Value| {
+        let body = json!({ "began": began, "changes": [{ "id": 1, "state": "rejected" }] });
+        app.try_send("POST", &format!("{editing}/decide"), &body)
+    };
+    // None is there any more.
+    let (status, reply) = reject(&first);
+    assert_eq!((status, &reply["code"]), (409, &json!("other_job")));
+    let second = app.edit(&doc, "careful")["began"].clone();
+    assert_ne!(first, second);
+    app.ended(&doc, "done");
+    let (status, reply) = reject(&first);
+    assert_eq!((status, &reply["code"]), (409, &json!("other_job")));
+    assert!(is_text(&reply["error"]));
+    assert_eq!(app.get(&editing)["changes"][0]["state"], "open");
+    let (status, reply) = reject(&second);
+    assert_eq!((status, &reply["began"]), (200, &second), "{reply}");
+    assert_eq!(reply["changes"][0]["state"], "rejected");
+    // Without it, as before.
+    assert_eq!(app.decide(&doc, 1, "open")["changes"][0]["state"], "open");
 }
 
 #[test]

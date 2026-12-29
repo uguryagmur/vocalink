@@ -313,7 +313,7 @@ def app(args):
     states, last = [], None
     # The piece in hand is waited for, or its time would be lost.
     where = lambda: [d["job"] and (d["job"]["round"], d["job"]["next"], d["job"]["state"] == "done") for d in docs]
-    while states.count("done") < len(docs) and (time.time() < end or (last == where() and time.time() < end + 90)):
+    while states.count("done") + states.count("failed") < len(docs) and (time.time() < end or (last == where() and time.time() < end + 90)):
         time.sleep(0.5)
         states = [program.ask("GET", f"docs/{d['doc']}/editing?after=1000000")["state"] for d in docs]
         for d in docs:

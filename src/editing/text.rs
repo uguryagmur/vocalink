@@ -4,7 +4,6 @@
 
 use crate::doc::{Doc, Mode};
 use serde::{Deserialize, Serialize};
-use similar::{capture_diff_slices, Algorithm, DiffTag};
 use std::ops::Range;
 
 /// About how much is asked at once, in words.
@@ -221,26 +220,56 @@ fn is_mark(c: char) -> bool {
     matches!(c, '\u{0300}'..='\u{036f}' | '\u{0591}'..='\u{05c7}' | '\u{064b}'..='\u{065f}' | '\u{0900}'..='\u{0dff}')
 }
 
+/// More pairs of words than this are not compared: it would take long.
+const PAIRS: usize = 1 << 20;
+
 /// The places where `new` differs from `old`: what is there, and what comes
-/// instead. Two that have only a space between them are one.
+/// instead. Two that have only a space between them are one. Put in place, in
+/// order, they always give `new`: each word of both is passed exactly once.
 pub fn differences(old: &str, new: &str) -> Vec<(Range<usize>, String)> {
     let (a, b) = (tokens(old), tokens(new));
-    let mut out: Vec<(Range<usize>, String)> = Vec::new();
-    let place = |n: usize| a[..n].iter().map(|t| t.len()).sum::<usize>();
-    for op in capture_diff_slices(Algorithm::Myers, &a, &b) {
-        if op.tag() == DiffTag::Equal {
-            continue;
+    let equal = |(x, y): &(&&str, &&str)| x == y;
+    let start = a.iter().zip(&b).take_while(equal).count();
+    let mut at = a[..start].concat().len();
+    let (a, b) = (&a[start..], &b[start..]);
+    let end = a.iter().rev().zip(b.iter().rev()).take_while(equal).count();
+    let (a, b) = (&a[..a.len() - end], &b[..b.len() - end]);
+    if a.len() * b.len() > PAIRS {
+        return vec![(at..at + a.concat().len(), b.concat())];
+    }
+    // How many words can stay from `i` and `j` on.
+    let row = b.len() + 1;
+    let mut stay = vec![0u32; (a.len() + 1) * row];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            stay[i * row + j] = match a[i] == b[j] {
+                true => stay[(i + 1) * row + j + 1] + 1,
+                false => stay[(i + 1) * row + j].max(stay[i * row + j + 1]),
+            };
         }
-        let (from, to) = (op.old_range(), op.new_range());
-        let (start, end) = (place(from.start), place(from.end));
-        let fresh = b[to].concat();
-        match out.last_mut() {
-            Some((range, words)) if old[range.end..start].trim().is_empty() => {
-                words.push_str(&old[range.end..start]);
-                words.push_str(&fresh);
-                range.end = end;
-            }
-            _ => out.push((start..end, fresh)),
+    }
+    let mut out: Vec<(Range<usize>, String)> = Vec::new();
+    let mut put = |place: Range<usize>, fresh: &str| match out.last_mut() {
+        Some((range, words)) if old[range.end..place.start].trim().is_empty() => {
+            words.push_str(&old[range.end..place.start]);
+            words.push_str(fresh);
+            range.end = place.end;
+        }
+        _ => out.push((place, fresh.to_string())),
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            at += a[i].len();
+            (i, j) = (i + 1, j + 1);
+        } else if j == b.len() || (i < a.len() && stay[(i + 1) * row + j] >= stay[i * row + j + 1])
+        {
+            put(at..at + a[i].len(), "");
+            at += a[i].len();
+            i += 1;
+        } else {
+            put(at..at, b[j]);
+            j += 1;
         }
     }
     out
@@ -373,6 +402,81 @@ mod tests {
         // An Arabic word with its marks is one word.
         assert_eq!(tokens("كَتَبَ الولد").len(), 3);
         assert_eq!(differences("same", "same"), []);
+    }
+
+    /// `old` with the changes made.
+    fn applied(old: &str, changes: &[(Range<usize>, String)]) -> String {
+        let (mut out, mut at) = (String::new(), 0);
+        for (place, new) in changes {
+            out += &old[at..place.start];
+            out += new;
+            at = place.end;
+        }
+        out + &old[at..]
+    }
+
+    #[test]
+    fn the_changes_always_give_the_new_text() {
+        for (old, new) in [
+            (
+                "He had a dog, a cat,  nad a",
+                "He had a dog, a cat, and a horse.",
+            ),
+            (
+                "He had, dog, a cat, and a",
+                "He had a dog, a cat, and a horse.",
+            ),
+            ("", "He left."),
+            ("He left.", ""),
+            ("the the the", "the"),
+        ] {
+            assert_eq!(applied(old, &differences(old, new)), new);
+        }
+        // Too long to be compared word by word.
+        let (old, new) = ("a b ".repeat(1500), "c a ".repeat(1500));
+        assert_eq!(applied(&old, &differences(&old, &new)), new);
+
+        // Typing mistakes, the same ones in every run.
+        const RIGHT: [&str; 4] = [
+            "He had a dog, a cat, and a horse.",
+            "It was the end of the day, and the sea, the grey sea, was calm.",
+            "“Çok iyi,” dedi. Işık söndü; o da gitti.",
+            "كَتَبَ الولدُ الدرسَ، ثم ذهب إلى البيت 👩‍🚀 e\u{301}t",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = move |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for n in 0..200_000 {
+            let new = RIGHT[n % RIGHT.len()];
+            let mut old = tokens(new);
+            for _ in 0..1 + random(5) {
+                let (i, other) = (random(old.len()), random(old.len()));
+                match random(6) {
+                    0 if old.len() > 1 => drop(old.remove(i)),
+                    1 => old.insert(i, old[other]),
+                    2 => old.swap(i, other),
+                    3 => old.insert(i, " "),
+                    4 => old.insert(i, ","),
+                    _ => {
+                        // A letter is missing at the end.
+                        let word = old[i];
+                        let last = word.chars().next_back().map_or(0, char::len_utf8);
+                        old[i] = &word[..word.len() - last];
+                    }
+                }
+            }
+            let old = old.concat();
+            for (from, to) in [(old.as_str(), new), (new, old.as_str())] {
+                let found = differences(from, to);
+                let apart = |w: &[(Range<usize>, String)]| w[0].0.end < w[1].0.start;
+                assert!(found.windows(2).all(apart), "{from:?} -> {to:?}: {found:?}");
+                assert_eq!(applied(from, &found), to, "{from:?}: {found:?}");
+            }
+        }
     }
 
     #[test]
