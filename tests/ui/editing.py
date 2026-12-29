@@ -204,7 +204,10 @@ def test_start(open_page):
     equal("what is asked for", p.server.started, [{"ruleset": "proofreading", "strategy": "careful", "wish": "keep it short",
                                                   "model": "helper-small", "from": 0}])
     equal("shown in the text", p.shown(), {"old": ["colour", "very ", "answerd"], "new": ["color", "answered"]})
-    p.js("void app.editing.stop()")
+    # Finished: there is nothing left to stop, and what is open is asked about.
+    controls = p.locator("#changes .controls button, #changes [data-is] > button")
+    check("a finished job is closed, not stopped", "Close" in controls.all_inner_texts() and "Stop" not in controls.all_inner_texts(), controls.all_inner_texts())
+    p.locator("#changes").get_by_role("button", name="Close").click()
     p.wait_for_selector("dialog[open]")
     p.button("Stop and remove")
     p.wait("document.querySelector('#changes').hidden")

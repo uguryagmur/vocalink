@@ -405,7 +405,7 @@ export function createEditing(app) {
 
     // Buttons are only made anew when others are wanted: one may have the keyboard.
     const wanted = entry.state === "paused" ? ["Resume", "Stop"] : MOVING.includes(entry.state) ? ["Pause", "Stop"]
-      : entry.state === "failed" ? ["Try again", "Stop"] : every.length ? ["Stop"] : ["Close"];
+      : entry.state === "failed" ? ["Try again", "Stop"] : ["Close"];
     if (controls.dataset.is !== wanted.join()) {
       controls.dataset.is = wanted.join();
       const run = { Pause: () => steer("pause"), Resume: () => steer("resume"), "Try again": () => steer("resume"), Stop: () => stop(), Close: () => stop() };
