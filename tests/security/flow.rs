@@ -73,7 +73,8 @@ impl App {
 
     pub fn request(&self, method: &str, path: &str, body: &[u8]) -> Response {
         let host = format!("Host: 127.0.0.1:{}", self.port);
-        let mut headers = vec![host.as_str(), "x-vocalink: 1", &self.cookie];
+        let secret = format!("x-vocalink: {}", self.cookie.rsplit('=').next().unwrap());
+        let mut headers = vec![host.as_str(), &secret];
         if body.first() == Some(&b'{') {
             headers.push("Content-Type: application/json");
         }
@@ -173,11 +174,14 @@ pub fn full_flow(app: &App, check: &mut dyn FnMut(&Done)) -> Done {
     let id = doc["id"].as_str().unwrap();
 
     // Dictate, with the command check.
+    let stored = app
+        .ok("POST", &format!("/api/docs/{id}/recordings"), &audio)
+        .json();
     let path = format!(
-        "/api/transcribe?doc={id}&engine=local&lang=en&model={}&smart={smart}&quote=0",
-        model.id
+        "/api/transcribe?doc={id}&n={}&engine=local&lang=en&model={}&smart={smart}&quote=0",
+        stored["n"], model.id
     );
-    let heard = app.ok("POST", &path, &audio).json();
+    let heard = app.ok("POST", &path, b"").json();
     let text = heard["text"].as_str().unwrap().to_string();
     if speech {
         assert!(text.to_lowercase().contains("time"), "heard {text:?}");

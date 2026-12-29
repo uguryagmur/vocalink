@@ -11,6 +11,9 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import session  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from run import BINARY, SCREENS, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
@@ -40,6 +43,7 @@ SETTINGS = {"font": "Times New Roman", "size": 12, "page": "a4", "landscape": Fa
 class Page:
     def __init__(self, browser, url):
         self.context = browser.new_context(viewport={"width": 1100, "height": 900})
+        session.sign_in(self.context, url)
         self.context.grant_permissions(["clipboard-read", "clipboard-write"])
         self.context.route("**/editor-test.html", lambda r: r.fulfill(body=PAGE, content_type="text/html"))
         self.errors, self.requests = [], []
@@ -1402,7 +1406,7 @@ def test_two_windows(open_page):
     p = app_page(open_page)
     id = p.js("app.docs.create({blocks: [{style: 'p', runs: [{text: 'one'}]}]})")
     other = p.context.new_page()
-    other.goto(p.base + "/")
+    other.goto(p.base + "/#s=" + p.js("sessionStorage.getItem('vocalink.secret')"))
     until(p, "document.body.dataset.ready", pg=other)
     other.evaluate("(id) => app.docs.open(id)", id)
     p.js("app.editor.edit((tr) => tr.insertText(' two'))")

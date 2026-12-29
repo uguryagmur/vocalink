@@ -202,7 +202,12 @@ fn nothing_else_uses_the_network() {
             let allowed: &[&str] = match word {
                 // The one door: every connection needs a permit.
                 "ureq" => &["src/net.rs"],
-                "TcpStream" => &["src/main.rs", "src/sandbox.rs", "src/sandbox/windows.rs"],
+                "TcpStream" => &[
+                    "src/main.rs",
+                    "src/single.rs",
+                    "src/sandbox.rs",
+                    "src/sandbox/windows.rs",
+                ],
                 "UdpSocket" => &["src/sandbox.rs", "src/sandbox/windows.rs"],
                 // On Windows the helper's own proof: something to be refused.
                 "TcpListener" => &["src/main.rs", "src/sandbox/windows.rs"],
@@ -217,12 +222,14 @@ fn nothing_else_uses_the_network() {
             );
         }
         // The server connects to and listens on this computer only.
-        if name == "src/main.rs" || name == "src/sandbox/windows.rs" {
+        let listed = ["src/main.rs", "src/single.rs", "src/sandbox/windows.rs"];
+        if listed.contains(&name.as_str()) {
             for call in ["TcpStream::connect", "TcpListener::bind"] {
                 for (at, _) in code.match_indices(call) {
                     let rest = &code[at + call.len()..];
                     assert!(
                         rest.starts_with("((\"127.0.0.1\"")
+                            || rest.starts_with("_timeout(&([127, 0, 0, 1]")
                             || rest.starts_with("(\"127.0.0.1:0\")"),
                         "{call} in {name}"
                     );
@@ -253,6 +260,9 @@ fn no_unreviewed_dependency() {
         "muda",
         // macOS and Windows: the system's own open and save panels.
         "rfd",
+        // Windows: the web view's environment, which wry would else make; the
+        // same crate that wry is built on.
+        "webview2-com",
         // Linux window: the toolkit under wry and tao, for the microphone and
         // the file dialogs.
         "gtk",

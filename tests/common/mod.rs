@@ -41,7 +41,7 @@ impl Drop for Temp {
 pub struct Server {
     pub child: Child,
     pub port: u16,
-    /// The cookie of a page that was opened by the user.
+    /// `vocalink-PORT=SECRET`, as `cookie` wrote it; only the secret is used.
     pub cookie: String,
     pub dir: Temp,
 }
@@ -154,11 +154,30 @@ impl Server {
     /// A request as the page makes it.
     pub fn request(&self, method: &str, path: &str, body: &[u8]) -> Response {
         let host = format!("Host: localhost:{}", self.port);
-        let mut headers = vec![host.as_str(), "x-vocalink: 1", &self.cookie];
+        let secret = self.secret();
+        let mut headers = vec![host.as_str(), &secret];
         if matches!(body.first(), Some(b'{' | b'[')) {
             headers.push("Content-Type: application/json");
         }
         send(self.port, method, path, &headers, body)
+    }
+
+    /// The header by which the page shows the secret.
+    pub fn secret(&self) -> String {
+        format!("x-vocalink: {}", self.cookie.rsplit('=').next().unwrap())
+    }
+
+    /// As the page does it: the recording is stored, then written down. `path`
+    /// is `/api/transcribe?doc=ID&...`.
+    pub fn transcribe(&self, path: &str, audio: &[u8]) -> Response {
+        let id = path.split_once("doc=").unwrap().1;
+        let id = id.split('&').next().unwrap();
+        let stored = self.request("POST", &format!("/api/docs/{id}/recordings"), audio);
+        if stored.status != 200 {
+            return stored;
+        }
+        let n = stored.json()["n"].as_u64().unwrap();
+        self.request("POST", &format!("{path}&n={n}"), b"")
     }
 
     pub fn get(&self, path: &str) -> Response {

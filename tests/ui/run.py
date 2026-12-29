@@ -11,6 +11,9 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import session  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 BINARY = ROOT / "target" / "release" / "vocalink"
@@ -70,7 +73,7 @@ def reset_prefs(port, key):
     def ask(data=None):
         request = urllib.request.Request(
             address(port) + "/api/prefs", data and json.dumps(data).encode(),
-            {"Cookie": f"vocalink-{port}={key}", **WRITE, "content-type": "application/json"},
+            {**session.headers(key), "content-type": "application/json"},
             method="PATCH" if data else "GET")
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with direct.open(request, timeout=10) as answer:
@@ -166,6 +169,7 @@ class Page:
         self.fake = Fake()
         self.fake.voice = voice
         self.context = browser.new_context(viewport={"width": width, "height": height}, **options)
+        session.sign_in(self.context, url)
         self.context.add_init_script("""window.violations = [];
             addEventListener('securitypolicyviolation', (e) => violations.push(e.violatedDirective + ' ' + e.blockedURI));""")
         if mac:
@@ -1873,7 +1877,7 @@ def test_prefs_survive_a_quick_reload(open_page):
     equal("what did not reach the server is not forgotten", p.js("['theme', 'selbar'].map(app.prefs.get)"), ["dark", "0"])
     p.context.unroute("**/api/prefs", refuse)
     p.reload()
-    p.wait("fetch('/api/prefs').then(r => r.json()).then(({ prefs }) => prefs?.theme === 'dark' && prefs.selbar === '0')")
+    p.wait("fetch('/api/prefs', {headers: {'x-vocalink': sessionStorage.getItem('vocalink.secret')}}).then(r => r.json()).then(({ prefs }) => prefs?.theme === 'dark' && prefs.selbar === '0')")
     check("and reaches it the next time", True)
     p.close()
 
@@ -1899,6 +1903,7 @@ def test_prefs(open_page):
     server, port = start_server(tmp)
     try:
         context = p.context.browser.new_context()
+        session.sign_in(context, f"{address(port)}/?k={(tmp / 'data' / 'session').read_text()}")
         context.add_init_script("if (!sessionStorage.seen) { localStorage.setItem('vocalink.theme', 'sepia'); sessionStorage.seen = 1; }")
         page = context.new_page()
         page.goto(f"{address(port)}/?k={(tmp / 'data' / 'session').read_text()}")

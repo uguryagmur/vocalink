@@ -12,6 +12,9 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import session  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from run import BINARY, SCREENS, address, check, equal, failed, reset_prefs, start_server  # noqa: E402
@@ -33,6 +36,7 @@ flowchart TD
 class Page:
     def __init__(self, browser, url):
         self.context = browser.new_context(viewport={"width": 1100, "height": 900}, accept_downloads=True)
+        session.sign_in(self.context, url)
         self.context.grant_permissions(["clipboard-read", "clipboard-write"])
         self.errors, self.requests, self.asked = [], [], []
         self.answers = []

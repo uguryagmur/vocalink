@@ -100,6 +100,14 @@ impl Window {
         })
     }
 
+    /// Asks the page to save and close, from any thread.
+    pub fn closer(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let orders = self.orders.clone();
+        Arc::new(move || {
+            let _ = send(&orders, &Order::Close);
+        })
+    }
+
     /// Shows `url` and serves until the server stops or the window is gone,
     /// which `quit` then tells the server. Files are handed over by a second
     /// start, so nothing is ever given to the last argument.
@@ -122,6 +130,8 @@ impl Window {
         });
         let served = runtime.block_on(server);
         end(&mut self.child, &self.orders);
+        // Not dropped: that would wait for a model or a converter.
+        runtime.shutdown_timeout(Duration::from_secs(2));
         Ok(served?)
     }
 }

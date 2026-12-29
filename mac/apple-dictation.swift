@@ -1,5 +1,6 @@
 // Transcribes one WAV file with Apple's on-device dictation (macOS 26 or later).
-// usage: apple-dictation [--download] FILE.wav LOCALE [NAME...]   — prints the text.
+// usage: apple-dictation [--download] FILE.wav LOCALE   — prints the text.
+// Names to listen for come on stdin, one a line: others can read a command line.
 // Without --download it never fetches anything: it exits with 3 when Apple's
 // language data is missing, and the app asks the user.
 import AVFoundation
@@ -24,7 +25,7 @@ struct AppleDictation {
         var args = Array(CommandLine.arguments.dropFirst())
         let download = args.first == "--download"
         if download { args.removeFirst() }
-        guard args.count >= 2 else { throw Problem(description: "usage: apple-dictation [--download] FILE LOCALE [NAME...]") }
+        guard args.count >= 2 else { throw Problem(description: "usage: apple-dictation [--download] FILE LOCALE") }
         let wanted = Locale(identifier: args[1])
         guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: wanted) else {
             throw Problem(description: "Apple dictation does not support \(args[1]) on this Mac")
@@ -43,7 +44,8 @@ struct AppleDictation {
             try await request.downloadAndInstall()
         }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
-        let names = Array(args.dropFirst(2))
+        var names: [String] = []
+        while let name = readLine() { names.append(name) }
         if !names.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = names

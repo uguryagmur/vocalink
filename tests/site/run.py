@@ -268,7 +268,7 @@ def recommended(gb, lang, tmp):
         answers = {}
         for code in lang:
             request = urllib.request.Request(f"http://127.0.0.1:{port}/api/engines?lang={code}",
-                                             headers={"Host": f"localhost:{port}", "Cookie": f"vocalink-{port}={key}"})
+                                             headers={"Host": f"localhost:{port}", "x-vocalink": key})
             with urllib.request.urlopen(request) as answer:
                 got = json.load(answer)["recommended"]
             answers[code] = [got["speech"], got["assistant"]]

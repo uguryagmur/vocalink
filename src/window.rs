@@ -38,7 +38,6 @@ pub enum Signal {
     /// Another start of the program: come to the front.
     Show,
     /// Close as if the user had asked to.
-    #[cfg(windows)]
     Close,
     /// The page to show, once the program that serves it is ready.
     Load(String),
@@ -215,13 +214,13 @@ impl Window {
                 if to == "about:blank" || own(&to, &own_origin) {
                     return true;
                 }
-                if !cfg!(target_os = "macos") && outside(&to) {
+                if outside(&to) {
                     browser(&to);
                 }
                 false
             })
             .with_new_window_req_handler(move |to, _| {
-                if !cfg!(target_os = "macos") && outside(&to) && !own(&to, &new_origin) {
+                if outside(&to) && !own(&to, &new_origin) {
                     browser(&to);
                 }
                 NewWindowResponse::Deny
@@ -247,7 +246,7 @@ impl Window {
                 });
         }
         #[cfg(not(target_os = "linux"))]
-        let webview = native::build(builder, &window)?;
+        let webview = native::build(builder, &window, folder)?;
         #[cfg(target_os = "linux")]
         let webview = linux::build(builder, &window, event_loop.create_proxy())?;
         #[cfg(windows)]
@@ -305,7 +304,6 @@ impl Window {
                     native::end_if_the_page_is_gone(&webview, proxy.clone());
                     ask_to_quit(&webview)
                 }
-                #[cfg(windows)]
                 Event::UserEvent(Signal::Close) => ask_to_quit(&webview),
                 Event::WindowEvent {
                     event: WindowEvent::Resized(to),

@@ -65,6 +65,8 @@ wry = { version = "0.58", optional = true }
 wry = "0.58"
 tao = "0.38"
 rfd = { version = "0.17", default-features = false }
+# The window's environment, made by us (the version wry has).
+webview2-com = "0.39"
 # The voices of Windows.
 windows = { version = "0.62", features = ["Foundation_Collections", "Media_Core", "Media_SpeechSynthesis", "Storage_Streams"] }
 windows-sys = { version = "0.61", features = [
@@ -75,6 +77,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_ErrorReporting",
     "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_Registry",

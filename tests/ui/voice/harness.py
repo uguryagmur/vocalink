@@ -37,7 +37,7 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Voice test</title>
     on: (event, fn) => (listeners[event] ||= []).push(fn),
     emit(event, detail) { log.events.push([event, detail]); for (const fn of listeners[event] || []) fn(detail); },
     async api(path, { method = "GET", json, body } = {}) {
-      const headers = { "x-vocalink": "1", ...(json === undefined ? {} : { "content-type": "application/json" }) };
+      const headers = { "x-vocalink": sessionStorage.getItem("vocalink.secret"), ...(json === undefined ? {} : { "content-type": "application/json" }) };
       const res = await fetch(path, { method, headers, body: json === undefined ? body : JSON.stringify(json) });
       const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.arrayBuffer();
       if (!res.ok) throw Object.assign(new Error(data.error || "request failed"), { status: res.status, code: data.code });

@@ -57,7 +57,7 @@ fn downloaded(server: &Server, id: &str) -> bool {
 fn transcribe(server: &Server, doc: &Value, query: &str, audio: &[u8]) -> Response {
     let doc = doc["id"].as_str().unwrap();
     let path = format!("/api/transcribe?doc={doc}&engine=local&lang=en&{query}");
-    server.request("POST", &path, audio)
+    server.transcribe(&path, audio)
 }
 
 fn saved_recordings(server: &Server, doc: &Value) -> usize {
@@ -77,7 +77,8 @@ fn only_the_local_page_may_ask() {
 
     // Another account on this computer reaches the port, but has no secret.
     assert_eq!(status("GET", "/api/docs", &[&good]), 403);
-    let good = format!("{good}\r\n{}", server.cookie);
+    let cookie = format!("{good}\r\n{}", server.cookie);
+    let good = format!("{good}\r\n{}", server.secret());
     let page = send(port, "GET", "/api/engines", &[&good], b"");
     assert_eq!(page.status, 200);
     assert!(page
@@ -97,7 +98,7 @@ fn only_the_local_page_may_ask() {
         ("POST", "/api/transcribe?doc=1&engine=local&lang=en"),
         ("POST", "/api/quit"),
     ] {
-        assert_eq!(status(method, path, &[&good]), 403, "{method} {path}");
+        assert_eq!(status(method, path, &[&cookie]), 403, "{method} {path}");
     }
     assert!(file.exists());
 }
@@ -235,7 +236,7 @@ fn a_missing_model_is_refused_after_the_recording_is_kept() {
     assert_eq!(r.status, 400);
     assert_eq!(r.json()["error"], "download this model first");
     // Even a request that makes no sense keeps the recording.
-    let r = transcribe(&server, &doc, "model=nope&commands=x&quote=y", b"junk");
+    let r = transcribe(&server, &doc, "model=nope&commands=x&quote=y", b"RIFFjunk");
     assert_eq!(r.status, 400);
     assert_eq!(saved_recordings(&server, &doc), 2);
 }
@@ -299,7 +300,7 @@ fn a_recording_is_renamed_once_its_words_are_handed_back() {
         "{:?}",
         names()
     );
-    let r = transcribe(&server, &doc, "model=whisper-small", b"junk");
+    let r = transcribe(&server, &doc, "model=whisper-small", b"RIFFjunk");
     assert_eq!(r.status, 400);
     assert_eq!(names().len(), 3);
     assert!(!names()[2].ends_with(".done.wav"), "{:?}", names());
@@ -362,13 +363,13 @@ fn a_recording_is_marked_only_when_the_page_has_dealt_with_it() {
     };
     let say = || {
         let path = format!("/api/transcribe?doc={id}&engine=cloud&lang=en");
-        let r = server.request("POST", &path, &audio);
+        let r = server.transcribe(&path, &audio);
         assert_eq!(r.status, 200, "{}", r.json());
         r.json()
     };
     let done = |id: &str, numbers: Value| {
         let body = json!({ "done": numbers }).to_string();
-        let path = format!("/api/docs/{id}/recordings");
+        let path = format!("/api/docs/{id}/recordings/done");
         server.request("POST", &path, body.as_bytes()).status
     };
 
@@ -522,6 +523,8 @@ impl Inside {
         let port = listener.local_addr().unwrap().port();
         let app = std::sync::Arc::new(vocalink::web::App {
             store: vocalink::store::Store::open(&dir.0).unwrap(),
+            recordings: vocalink::recordings::Recordings::new(&dir.0),
+            window: false,
             models,
             stt: vocalink::worker::Stt::start(dir.0.join("models")),
             assistant: vocalink::assistant::Assistant::new(Some("/bin/sh".into())),
@@ -544,11 +547,9 @@ impl Inside {
 
     fn post(&self, path: &str, body: &[u8]) -> Response {
         let host = format!("Host: localhost:{}", self.port);
-        let cookie = format!("Cookie: vocalink-{}=secret", self.port);
         let headers = [
             host.as_str(),
-            cookie.as_str(),
-            "x-vocalink: 1",
+            "x-vocalink: secret",
             "Content-Type: application/json",
         ];
         send(self.port, "POST", path, &headers, body)
@@ -573,14 +574,21 @@ fn old_recordings_are_cleared_away_at_the_start() {
     let written = put("1.done.wav", 1);
     // From a version that did not rename.
     let older = put("2.wav", 29);
-    let oldest = put("3.wav", 31);
+    // Not written down, and seen for the first time: it stays, however old.
+    let unseen = put("3.wav", 4000);
     let _server = Inside::start(dir, "exit 0");
     let start = Instant::now();
-    while written.exists() || oldest.exists() {
+    while written.exists() || !dir_of(&unseen).join("seen.json").exists() {
         assert!(start.elapsed() < Duration::from_secs(10), "still there");
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(older.exists());
+    assert!(older.exists() && unseen.exists());
+}
+
+/// `audio/` of a recording.
+#[cfg(unix)]
+fn dir_of(recording: &Path) -> &Path {
+    recording.parent().unwrap().parent().unwrap()
 }
 
 /// Answers each question with `value`, and remembers what was asked.
@@ -639,11 +647,9 @@ fn a_diagram_is_written_from_the_form_the_model_fills() {
     let settings = json!({ "cloud": { "assistant": {
         "kind": "openai", "url": "https://words.example/v1", "model": "m" } } });
     let host = format!("Host: localhost:{}", server.port);
-    let cookie = format!("Cookie: vocalink-{}=secret", server.port);
     let headers = [
         host.as_str(),
-        cookie.as_str(),
-        "x-vocalink: 1",
+        "x-vocalink: secret",
         "Content-Type: application/json",
     ];
     let changed = send(
@@ -692,7 +698,7 @@ fn the_worker_starts_on_demand_recovers_and_leaves_with_the_server() {
             (r.status, r.json()),
             (
                 200,
-                json!({ "text": "", "raw": "", "action": null, "warning": null })
+                json!({ "text": "", "raw": "", "action": null, "warning": null, "empty": true })
             )
         );
     };
@@ -854,12 +860,12 @@ fn a_browser_is_started_with_a_code_that_works_once() {
             .strip_prefix(&format!("http://127.0.0.1:{port}"))
             .unwrap();
         let get = || send(port, "GET", path, &[&host], b"").head;
-        assert!(get().contains(&format!("vocalink-{port}={secret}")));
-        assert!(!get().contains("set-cookie"), "good only once");
+        assert!(get().contains(&format!("location: /#s={secret}")));
+        assert!(!get().contains("location:"), "good only once");
     }
     // The lasting secret still opens the page, for scripts.
     let page = send(port, "GET", &format!("/?k={secret}"), &[&host], b"");
-    assert!(page.head.contains("set-cookie"));
+    assert!(page.head.contains("location: /#s="));
     // Asking for a code takes the secret.
     let headers = [host.as_str(), "x-vocalink: 1"];
     assert_eq!(send(port, "POST", "/api/code", &headers, b"").status, 403);
@@ -934,7 +940,7 @@ fn apples_language_data_is_downloaded_only_with_leave() {
 
     let id = doc["id"].as_str().unwrap();
     let query = format!("/api/transcribe?doc={id}&engine=apple&lang=en&commands=0");
-    let ask = |path: &str| server.request("POST", path, &audio);
+    let ask = |path: &str| server.transcribe(path, &audio);
     let refused = ask(&query);
     let body = refused.json();
     assert_eq!((refused.status, &body["code"]), (403, &json!("offline")));
