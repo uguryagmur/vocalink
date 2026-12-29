@@ -71,8 +71,12 @@ fn removes_much(old: &Doc, new: &Doc) -> bool {
     let same = |a: &mut dyn Iterator<Item = (&char, &char)>| a.take_while(|(a, b)| a == b).count();
     let start = same(&mut old.iter().zip(&new));
     let end = same(&mut old[start..].iter().rev().zip(new[start..].iter().rev()));
-    let removed = old.len() - start - end;
-    removed >= 1000 || (removed >= 100 && removed * 4 >= old.len())
+    much(old.len() - start - end, old.len())
+}
+
+/// Whether losing `removed` of `all` characters is a large loss.
+pub(super) fn much(removed: usize, all: usize) -> bool {
+    removed >= 1000 || (removed >= 100 && removed * 4 >= all)
 }
 
 impl Store {

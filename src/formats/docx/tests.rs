@@ -1380,3 +1380,35 @@ fn typed_words_are_not_part_of_somebodys_formatting_change() {
     assert!(!typed.contains("rPrChange"), "{xml}");
     assert_eq!(xml.matches("<w:rPrChange").count(), 2, "{xml}");
 }
+
+#[test]
+fn of_a_list_of_fonts_the_first_counts_and_old_names_change_nothing() {
+    let list = "Liberation Serif;Times New Roman";
+    let para = |text: &str| {
+        format!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="{list}" w:eastAsia="X"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let original = package(&(para("one") + &para("two") + &para("three")));
+    let mut doc = read(&original, "t").unwrap().0;
+    assert_eq!(
+        doc.blocks[0].runs[0].font.as_deref(),
+        Some("Liberation Serif")
+    );
+    // As 0.2.0 stored it.
+    for block in &mut doc.blocks {
+        block.runs[0].font = Some(list.into());
+    }
+    doc.blocks[1].runs[0].text = "2".into();
+    let (bytes, _) = write(&doc, Some(&original)).unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+    let xml = read_part(&mut zip, "word/document.xml").unwrap();
+    assert!(
+        xml.contains(&para("one")) && xml.contains(&para("three")),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"w:eastAsia="X"/></w:rPr><w:t xml:space="preserve">2<"#),
+        "{xml}"
+    );
+}

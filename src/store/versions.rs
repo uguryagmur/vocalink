@@ -1,18 +1,22 @@
 //! Older states of a document.
 
-use super::{check_id, lock, now_ms, read, write_atomic, Store, VERSION_EVERY};
-use crate::doc::{Doc, FIELDS};
+use super::{check_id, documents::much, lock, now_ms, read, write_atomic, Store, VERSION_EVERY};
+use crate::doc::{Block, Doc, FIELDS};
 use anyhow::{Context, Result};
-use std::{fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 const HOUR: u128 = 60 * 60 * 1000;
 const DAY: u128 = 24 * HOUR;
 
 /// Which of the versions (newest first) are one too many: all of the last day
 /// stay, then one an hour for a week, one a day for three months and one a week
-/// after that. The first and the last always stay.
+/// after that. The first and the last always stay; `thin` keeps more.
 fn too_many(versions: &[u128], now: u128) -> Vec<u128> {
-    let mut kept = std::collections::HashSet::new();
+    let mut kept = HashSet::new();
     let inner = versions.len().saturating_sub(1);
     let spare = |&v: &u128| {
         let age = now.saturating_sub(v);
@@ -28,6 +32,36 @@ fn too_many(versions: &[u128], now: u128) -> Vec<u128> {
     let mut out: Vec<u128> = versions.iter().copied().filter(spare).collect();
     out.retain(|v| Some(v) != versions.first() && Some(v) != versions.get(inner));
     out
+}
+
+/// Whether much of `old` is not in `new`, counted in whole sentences: edits far
+/// apart count for what they touch, and moved text is not missed.
+fn misses_much(old: &Doc, new: &Doc) -> bool {
+    let sentences = |doc: &Doc| -> Vec<String> {
+        let text = |b: &Block| -> String { b.runs.iter().map(|r| r.text.as_str()).collect() };
+        let blocks = doc.blocks.iter().map(text);
+        blocks
+            .flat_map(|t| {
+                t.split_inclusive(['.', '!', '?', '…', '。', '\n'])
+                    .map(|s| s.trim().to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let mut there: HashMap<String, usize> = HashMap::new();
+    for sentence in sentences(new) {
+        *there.entry(sentence).or_default() += 1;
+    }
+    let (mut all, mut gone) = (0, 0);
+    for sentence in sentences(old) {
+        let length = sentence.chars().count();
+        all += length;
+        match there.get_mut(&sentence) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => gone += length,
+        }
+    }
+    much(gone, all)
 }
 
 impl Store {
@@ -57,18 +91,44 @@ impl Store {
         Ok(())
     }
 
+    /// Removes those that are one too many by their age, except where the user
+    /// may miss something: a version stays when sentences of it, together much,
+    /// are not in the next newer version that is kept.
     fn thin(&self, id: &str, now: u128) -> Result<()> {
-        for version in too_many(&self.versions(id)?, now) {
-            let path = self.version_path(id, version);
-            // What a newer program wrote may be nowhere else.
-            if read(&path).is_ok_and(|doc| doc.fields > FIELDS) {
-                continue;
-            }
-            if let Err(e) = fs::remove_file(&path) {
-                eprintln!("cannot delete {}: {e}", path.display());
+        let all = self.versions(id)?;
+        let spare: HashSet<u128> = too_many(&all, now).into_iter().collect();
+        let mut newer = now;
+        for &version in &all {
+            if spare.contains(&version) && !self.holds_more(id, version, newer) {
+                let path = self.version_path(id, version);
+                if let Err(e) = fs::remove_file(&path) {
+                    eprintln!("cannot delete {}: {e}", path.display());
+                }
+            } else {
+                newer = version;
             }
         }
         Ok(())
+    }
+
+    /// Whether `version` has to stay beside the `newer` one. What cannot be
+    /// read cannot be judged, and what a newer program wrote may be nowhere
+    /// else.
+    fn holds_more(&self, id: &str, version: u128, newer: u128) -> bool {
+        // Versions never change: each pair is read once, not at every save.
+        let pair = (id.to_string(), version, newer);
+        if lock(&self.held).contains(&pair) {
+            return true;
+        }
+        let open = |v| read(&self.version_path(id, v));
+        let holds = match (open(version), open(newer)) {
+            (Ok(old), Ok(new)) => old.fields > FIELDS || misses_much(&old, &new),
+            _ => true,
+        };
+        if holds {
+            lock(&self.held).insert(pair);
+        }
+        holds
     }
 
     /// Version timestamps (ms), newest first.

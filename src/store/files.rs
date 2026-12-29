@@ -505,6 +505,16 @@ impl Store {
         fs::create_dir_all(dir)?;
         let name = file_name(&doc.title);
         let extension = format.extensions[0];
+        // Written whole before it gets its name: a full disk leaves no half file.
+        let tmp = dir.join(format!(".vocalink-{}-{}.tmp", std::process::id(), now_ms()));
+        let written = fs::File::create_new(&tmp).and_then(|mut file| {
+            file.write_all(&saved.bytes)?;
+            file.sync_all()
+        });
+        if let Err(e) = written {
+            let _ = fs::remove_file(&tmp);
+            return Err(e).with_context(|| format!("cannot write into {}", dir.display()));
+        }
         for n in 1.. {
             let suffix = if n == 1 {
                 String::new()
@@ -512,13 +522,22 @@ impl Store {
                 format!(" ({n})")
             };
             let path = dir.join(format!("{name}{suffix}.{extension}"));
-            match fs::File::create_new(&path) {
-                Ok(mut file) => {
-                    file.write_all(&saved.bytes)?;
+            // The empty file only takes the name, so nothing is written over.
+            match fs::File::create_new(&path).map(drop) {
+                Ok(()) => {
+                    if let Err(e) = fs::rename(&tmp, &path) {
+                        let _ = fs::remove_file(&path);
+                        let _ = fs::remove_file(&tmp);
+                        return Err(e.into());
+                    }
+                    sync_folder(&path);
                     return Ok((path, saved.notes));
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e.into());
+                }
             }
         }
         unreachable!()

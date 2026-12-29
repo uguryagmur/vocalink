@@ -18,7 +18,10 @@ use super::{
 use crate::doc::{page_twips, safe_link, Block, Doc, Mode, Run, Settings, FIELDS};
 use anyhow::{Context, Result};
 use roxmltree::Node;
-use similar::{capture_diff_slices_deadline, Algorithm, DiffOp, DiffTag};
+use similar::{
+    algorithms::{diff_deadline, Capture, Replace},
+    capture_diff_slices_deadline, Algorithm, DiffOp, DiffTag,
+};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::{
     borrow::Cow,
@@ -34,6 +37,8 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 mod comparing;
 mod parts;
 mod props;
+#[cfg(test)]
+mod random;
 mod reading;
 #[cfg(test)]
 mod tests;
@@ -45,7 +50,7 @@ use props::*;
 use reading::*;
 use writing::*;
 
-pub(super) use comparing::{diff, LONGEST_COMPARISON};
+pub(super) use comparing::{diff, sound_diff, LONGEST_COMPARISON};
 pub(super) use props::Props;
 pub use reading::read;
 pub(super) use reading::{child, val};

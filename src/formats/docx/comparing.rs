@@ -66,7 +66,9 @@ pub(super) fn key(r: &Run) -> Marks {
         hash.finish()
     });
     let size = r.size.map(f32::to_bits);
-    (r.b, r.i, r.u, r.s, script, size, r.font.clone(), link)
+    // Documents stored by 0.2.0 hold names as the file had them.
+    let font = r.font.as_deref().and_then(font_name);
+    (r.b, r.i, r.u, r.s, script, size, font, link)
 }
 
 // ------------------------------------------------------- saving on the original
@@ -88,7 +90,7 @@ pub(super) enum Token {
 /// font or size is left out.
 pub(super) fn shown(run: &Run, style: &str, s: &Settings) -> Look {
     let mut look = key(run);
-    if look.6.as_deref() == Some(s.font.as_str()) {
+    if look.6.is_some() && look.6 == font_name(&s.font) {
         look.6 = None;
     }
     if style == "p" && run.size == Some(s.size) {
@@ -155,8 +157,37 @@ pub(in crate::formats) fn diff<T: Eq + Hash + Ord>(
     limit: Duration,
 ) -> Option<Vec<DiffOp>> {
     let end = Instant::now() + limit;
-    let ops = capture_diff_slices_deadline(Algorithm::Myers, old, new, Some(end));
+    let ops = sound_diff(old, new, end)?;
     (Instant::now() < end).then_some(ops)
+}
+
+/// Steps that rebuild both texts, in order and without gaps. `similar` 2.7.0
+/// can report stale positions once it has tidied up what it found, so that is
+/// checked, and else its untidied steps are taken.
+pub(in crate::formats) fn sound_diff<T: Eq + Hash + Ord>(
+    old: &[T],
+    new: &[T],
+    end: Instant,
+) -> Option<Vec<DiffOp>> {
+    let tidy = capture_diff_slices_deadline(Algorithm::Myers, old, new, Some(end));
+    if sound(&tidy, old, new) {
+        return Some(tidy);
+    }
+    let mut untidy = Replace::new(Capture::new());
+    let (a, b) = (0..old.len(), 0..new.len());
+    diff_deadline(Algorithm::Myers, &mut untidy, old, a, new, b, Some(end)).ok()?;
+    let untidy = untidy.into_inner().into_ops();
+    sound(&untidy, old, new).then_some(untidy)
+}
+
+fn sound<T: PartialEq>(ops: &[DiffOp], old: &[T], new: &[T]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    ops.iter().all(|op| {
+        let (o, n) = (op.old_range(), op.new_range());
+        let follows = o.start == i && n.start == j && o.end <= old.len() && n.end <= new.len();
+        (i, j) = (o.end, n.end);
+        follows && (op.tag() != DiffTag::Equal || old[o] == new[n])
+    }) && (i, j) == (old.len(), new.len())
 }
 
 /// Letters and paragraph ends are compared first, then what stayed is split by
