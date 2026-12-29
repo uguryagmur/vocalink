@@ -1,0 +1,150 @@
+//! How fast each language model reads and writes on this computer: what was
+//! measured last, kept in `speeds.json` in the data folder, and before that a
+//! cautious guess. Stored in tokens, told in words of the user's language.
+
+use super::{ModelSpec, CONTEXT};
+use crate::{hardware::Hardware, store::write_atomic};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+/// The cores of the laptop the speeds in the catalog are from (8 threads).
+const REFERENCE_CORES: usize = 8;
+
+/// Also the lock under which the file is changed.
+static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Tokens per second.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Measured {
+    read: f64,
+    write: f64,
+}
+
+/// Words per second (characters for Chinese and Japanese), `None` when unknown.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Speed {
+    pub read: Option<f64>,
+    pub write: Option<f64>,
+    pub measured: bool,
+}
+
+/// Where to keep them; without this call nothing is kept.
+pub fn open(data: &Path) {
+    *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(data.join("speeds.json"));
+}
+
+/// After an answer or a measurement, in tokens per second. A speed that says
+/// nothing is left out, and a file that cannot be written only costs a guess.
+pub fn note(id: &str, read: f64, write: f64) {
+    let file = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(file) = file.as_deref() {
+        if let Err(e) = keep(file, id, Measured { read, write }) {
+            eprintln!("keeping the speed of {id}: {e:#}");
+        }
+    }
+}
+
+fn all(file: &Path) -> BTreeMap<String, Measured> {
+    let text = fs::read(file).unwrap_or_default();
+    serde_json::from_slice(&text).unwrap_or_default()
+}
+
+fn keep(file: &Path, id: &str, speed: Measured) -> anyhow::Result<()> {
+    let sound = |n: f64| n.is_finite() && n > 0.0;
+    if !sound(speed.read) || !sound(speed.write) {
+        return Ok(());
+    }
+    let mut all = all(file);
+    all.insert(id.to_string(), speed);
+    write_atomic(file, &serde_json::to_vec_pretty(&all)?)
+}
+
+/// One factor per script: how many of a model's tokens a word takes (a
+/// character for Chinese and Japanese). Rough, from how such tokenizers split.
+fn tokens_per_word(lang: &str) -> f64 {
+    match lang {
+        "zh" | "ja" => 0.8,
+        "ko" => 2.0,
+        "ru" | "uk" | "ar" => 2.2,
+        "el" | "hi" => 2.5,
+        // The Latin script.
+        _ => 1.5,
+    }
+}
+
+/// About how many words the model reads at once, in the app.
+pub fn words(lang: &str) -> u64 {
+    (f64::from(CONTEXT) / tokens_per_word(lang) / 100.0).round() as u64 * 100
+}
+
+/// Tokens per second in words, to one decimal.
+pub fn in_words(tokens: f64, lang: &str) -> f64 {
+    (tokens / tokens_per_word(lang) * 10.0).round() / 10.0
+}
+
+/// What is known about a model's speed on this computer.
+pub fn of(model: &ModelSpec, hardware: &Hardware, lang: &str) -> Speed {
+    let file = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let found = file.as_deref().and_then(|f| all(f).remove(model.id));
+    speed(model, hardware, lang, found)
+}
+
+fn speed(model: &ModelSpec, hardware: &Hardware, lang: &str, found: Option<Measured>) -> Speed {
+    // Fewer cores than ours are slower; more are not counted on.
+    let share = hardware.cores.min(REFERENCE_CORES) as f64 / REFERENCE_CORES as f64;
+    let guess = model.lm.map(|lm| Measured {
+        read: f64::from(lm.read) * share,
+        write: f64::from(lm.write) * share,
+    });
+    let tokens = found.or(guess);
+    Speed {
+        read: tokens.map(|s| in_words(s.read, lang)),
+        write: tokens.map(|s| in_words(s.write, lang)),
+        measured: found.is_some(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_measurement_takes_the_place_of_the_guess() {
+        let dir = std::env::temp_dir().join(format!("vocalink-speeds-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("speeds.json");
+        let model = crate::models::spec("gemma-4-e4b").unwrap();
+        let four = Hardware::new(16 << 30, "x".into(), 4, None, String::new());
+        // Half the cores of our laptop: half its speed, in English words.
+        let guess = speed(model, &four, "en", all(&file).remove(model.id));
+        assert_eq!(
+            (guess.read, guess.write, guess.measured),
+            (Some(40.0), Some(6.0), false)
+        );
+        let measured = Measured {
+            read: 150.0,
+            write: 30.0,
+        };
+        keep(&file, model.id, measured).unwrap();
+        // Nonsense does not replace it.
+        let nonsense = Measured {
+            read: 0.0,
+            write: f64::NAN,
+        };
+        keep(&file, model.id, nonsense).unwrap();
+        let found = speed(model, &four, "en", all(&file).remove(model.id));
+        assert_eq!(
+            (found.read, found.write, found.measured),
+            (Some(100.0), Some(20.0), true)
+        );
+        let speech = crate::models::spec("whisper-large-v3").unwrap();
+        assert_eq!(speed(speech, &four, "en", None).write, None);
+        assert_eq!((words("en"), words("ru"), words("zh")), (2700, 1900, 5100));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

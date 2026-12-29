@@ -4,7 +4,7 @@ use super::{App, Reply, Shared};
 use crate::{
     hardware::{self, Hardware},
     languages::LANGUAGES,
-    models::{self, download::HOST, fit, ModelSpec, Progress, Purpose, CATALOG},
+    models::{self, download::HOST, fit, speeds, ModelSpec, Progress, Purpose, CATALOG, CONTEXT},
     speech::stt,
 };
 use axum::{
@@ -14,7 +14,11 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+
+/// A measurement takes about ten seconds; a slow disk may need most of a minute
+/// more for what the model reads first.
+const MEASURE: Duration = Duration::from_secs(180);
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -25,6 +29,7 @@ pub fn routes() -> Router<Arc<App>> {
             "/api/models/{id}",
             post(download_model).delete(delete_model),
         )
+        .route("/api/models/{id}/measure", post(measure))
 }
 
 async fn computer() -> Json<&'static Hardware> {
@@ -46,7 +51,15 @@ async fn languages() -> Json<Value> {
     Json(json!(list))
 }
 
-fn entry(app: &App, m: &ModelSpec) -> Value {
+/// `partner`: the recommended model of the other purpose.
+fn entry(app: &App, m: &ModelSpec, lang: &str, partner: Option<&ModelSpec>) -> Value {
+    let hardware = hardware::get();
+    let fit = fit::fit(m, hardware, partner);
+    // Only the speech model stands beside an assistant in the reason: it is
+    // chosen first.
+    let beside = partner.filter(|p| p.purpose == Purpose::Speech);
+    let reason = (fit == fit::Fit::TooBig).then(|| fit::reason(m, hardware, beside));
+    let rate = m.error_rate(lang).filter(|_| m.purpose == Purpose::Speech);
     let (done, error) = match app.models.progress(m) {
         Some(Progress::Running(n)) => (Some(n), None),
         Some(Progress::Failed(e)) => (None, Some(e)),
@@ -56,7 +69,15 @@ fn entry(app: &App, m: &ModelSpec) -> Value {
     // What a download that did not finish left behind.
     let partial = if downloaded { 0 } else { app.models.kept(m) };
     json!({
-        "id": m.id, "name": m.name, "bytes": m.bytes(), "memory": m.memory,
+        "id": m.id, "name": m.name, "bytes": m.bytes(), "memory": m.memory(),
+        "own": m.own, "cached": m.cached, "fit": fit, "reason": reason,
+        "purpose": if m.purpose == Purpose::Speech { "speech" } else { "assistant" },
+        // Shortest form: 3.27 as an f32 would be sent as 3.2699999809.
+        "error_rate": rate.map(|r| (f64::from(r) * 100.0).round() / 100.0),
+        "context": m.lm.map(|_| CONTEXT), "context_max": m.lm.map(|lm| lm.context_max),
+        "words": m.lm.map(|_| speeds::words(lang)),
+        "speed": speeds::of(m, hardware, lang),
+        "quality": m.lm.and_then(|lm| lm.quality),
         "licence": m.licence, "names": m.names, "note": m.note,
         "right": m.right, "retired": m.retired,
         "downloaded": downloaded, "partial": partial, "progress": done, "error": error,
@@ -76,15 +97,23 @@ fn offers(app: &App, purpose: Purpose, lang: &str, partner: Option<&ModelSpec>) 
     let others: Vec<_> = CATALOG.iter().filter(here).collect();
     list.extend(others);
     list.into_iter()
-        .map(|m| {
-            let mut value = entry(app, m);
-            let rate = m.error_rate(lang).filter(|_| purpose == Purpose::Speech);
-            // Shortest form: 3.27 as an f32 would be sent as 3.2699999809.
-            value["error_rate"] = json!(rate.map(|r| (f64::from(r) * 100.0).round() / 100.0));
-            value["fit"] = json!(fit::fit(m, hardware, partner));
-            value
-        })
+        .map(|m| entry(app, m, lang, partner))
         .collect()
+}
+
+/// Models that know the language and are too big for this computer, without
+/// those already `listed` because they are here.
+fn others(app: &App, lang: &str, speech: Option<&ModelSpec>, listed: &[&Value]) -> Vec<Value> {
+    let hardware = hardware::get();
+    let too_big = |m: &&ModelSpec| {
+        !m.retired
+            && m.knows(lang)
+            && fit::fit(m, hardware, None) == fit::Fit::TooBig
+            && listed.iter().all(|v| v["id"] != m.id)
+    };
+    let beside = |m: &ModelSpec| speech.filter(|_| m.purpose == Purpose::Assistant);
+    let found = CATALOG.iter().filter(too_big);
+    found.map(|m| entry(app, m, lang, beside(m))).collect()
 }
 
 #[derive(Deserialize)]
@@ -94,12 +123,17 @@ struct EnginesQuery {
     lang: String,
 }
 
-async fn engines(State(app): Shared, Query(q): Query<EnginesQuery>) -> Json<Value> {
-    let lang = match q.lang {
+/// The one asked for; without it, the language in the settings.
+fn language(app: &App, asked: String) -> &'static str {
+    let lang = match asked {
         lang if lang.is_empty() => app.settings.get().language,
         lang => lang,
     };
-    let lang = crate::languages::get(&lang).code;
+    crate::languages::get(&lang).code
+}
+
+async fn engines(State(app): Shared, Query(q): Query<EnginesQuery>) -> Json<Value> {
+    let lang = language(&app, q.lang);
     let (speech, assistant) = fit::recommended(lang, hardware::get());
     let speech_list = offers(&app, Purpose::Speech, lang, assistant);
     let assistant_list = offers(&app, Purpose::Assistant, lang, speech);
@@ -113,6 +147,8 @@ async fn engines(State(app): Shared, Query(q): Query<EnginesQuery>) -> Json<Valu
                 .is_some_and(|id| models::spec(id).is_ok_and(|m| !m.retired))
         })
         .count();
+    let here: Vec<&Value> = speech_list.iter().chain(&assistant_list).collect();
+    let others = others(&app, lang, speech, &here);
     let apple = stt::apple_status();
     let helper = app.assistant.available();
     let helper = json!({
@@ -126,6 +162,7 @@ async fn engines(State(app): Shared, Query(q): Query<EnginesQuery>) -> Json<Valu
         "apple": { "available": apple.is_ok(), "reason": apple.err() },
         "helper": helper,
         "hidden": offered - listed,
+        "others": others,
     }))
 }
 
@@ -148,12 +185,45 @@ async fn download_model(
 
 async fn delete_model(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
     let spec = models::spec(&id)?;
-    app.models.delete(spec)?;
     let path = app.models.path(spec);
+    // Unloaded first: a file that is in use cannot be deleted everywhere.
     // A worker that fails here is gone, and the model with it.
     if let Err(e) = app.stt.unload(path.clone()).await {
         eprintln!("unloading {id}: {e:#}");
     }
-    tokio::task::spawn_blocking(move || app.assistant.unload(&path)).await?;
+    let helper = app.clone();
+    tokio::task::spawn_blocking(move || helper.assistant.unload(&path)).await?;
+    app.models.delete(spec)?;
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Language {
+    #[serde(default)]
+    lang: String,
+}
+
+/// Asks the assistant how fast it is here, and keeps the answer. Words per
+/// second.
+async fn measure(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Query(q): Query<Language>,
+) -> Reply<Json<Value>> {
+    let spec = models::spec(&id)?;
+    if spec.purpose != Purpose::Assistant || !app.models.downloaded(spec) {
+        return Err(anyhow::anyhow!("Download this command helper first.").into());
+    }
+    let path = app.models.path(spec);
+    let lang = language(&app, q.lang);
+    let (read, write) = tokio::task::spawn_blocking(move || {
+        app.assistant
+            .ask(&path, &json!({ "op": "measure" }), MEASURE, |reply| {
+                Some((reply["read"].as_f64()?, reply["write"].as_f64()?))
+            })
+    })
+    .await??;
+    speeds::note(spec.id, read, write);
+    let words = |tokens| speeds::in_words(tokens, lang);
+    Ok(Json(json!({ "read": words(read), "write": words(write) })))
 }

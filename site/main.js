@@ -206,7 +206,11 @@ const LIGHT = 1.5e9;
 function recommend(models, lang, gb, mac) {
   const memory = gb * GB;
   const budget = !mac ? memory / 2 : memory > 36 * GB ? (memory / 4) * 3 : (memory / 3) * 2;
-  const fits = (model) => model.memory <= budget && (mac || !model.needs_gpu);
+  // A Mac's graphics chip needs everything in its share. Else what is held goes
+  // in half of the memory, and with the file pages in 85 % (3/4 to be good).
+  const share = (own, all) =>
+    mac ? (all <= budget ? "good" : "no") : own > budget || all > (memory / 100) * 85 ? "no" : all > (memory / 4) * 3 ? "tight" : "good";
+  const fits = (model) => (mac || !model.needs_gpu) && share(model.own, model.own + model.cached) !== "no";
   const left = models.filter((m) => m.purpose === "speech" && m.languages?.[lang] !== undefined && fits(m));
   // By error rate; among about equal ones the smaller first.
   const ranked = [];
@@ -214,12 +218,13 @@ function recommend(models, lang, gb, mac) {
     const best = Math.min(...left.map((m) => m.languages[lang]));
     const next = left
       .filter((m) => m.languages[lang] - best < SAME - 0.001)
-      .reduce((a, b) => (b.memory < a.memory ? b : a));
+      .reduce((a, b) => (b.own + b.cached < a.own + a.cached ? b : a));
     ranked.push(...left.splice(left.indexOf(next), 1));
   }
-  const speech = (gb < ROOMY_GB && ranked.find((m) => m.memory <= LIGHT)) || ranked[0];
+  const speech = (gb < ROOMY_GB && ranked.find((m) => m.own + m.cached <= LIGHT)) || ranked[0];
   const assistant = models.find(
-    (m) => m.purpose === "assistant" && m.from_gb <= gb && fits(m) && m.memory + (speech?.memory ?? 0) <= budget,
+    (m) => m.purpose === "assistant" && (mac ? m.from_gb : m.from_gb_cpu) <= gb && fits(m) &&
+      share(m.own + (speech?.own ?? 0), m.own + m.cached + (speech ? speech.own + speech.cached : 0)) === "good",
   );
   return { speech, assistant };
 }

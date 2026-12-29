@@ -7,7 +7,7 @@ use sha2::{Digest as _, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -213,6 +213,7 @@ impl Job {
             let _guard = self.live()?;
             fs::OpenOptions::new()
                 .create(true)
+                .read(true)
                 .write(true)
                 .append(have > 0)
                 .truncate(have == 0)
@@ -239,7 +240,11 @@ impl Job {
             bail!("download incomplete ({done} of {all} bytes), try again");
         }
         out.sync_all()?;
-        if sha256(&part)? != file.sha256 {
+        // Through our own handle: after a cancel the name may be the `.part` of
+        // the next download, which is not ours to judge or remove.
+        out.rewind()?;
+        if sha256(&out)? != file.sha256 {
+            let _guard = self.live()?;
             fs::remove_file(&part)?;
             bail!("the file is not the one VocalInk was tested with, so it was thrown away");
         }
@@ -309,9 +314,9 @@ fn size(bytes: u64) -> String {
     }
 }
 
-fn sha256(path: &Path) -> Result<String> {
+fn sha256(mut file: &fs::File) -> Result<String> {
     let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    std::io::copy(&mut file, &mut hash)?;
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -338,13 +343,16 @@ mod tests {
         languages: Languages::Measured(&[("en", 1.0)]),
         names: false,
         licence: "MIT",
-        memory: 8,
+        own: 8,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     };
 
     /// A download of `TINY` into an empty folder that has just begun.
@@ -411,6 +419,31 @@ mod tests {
         assert_eq!(files(&models), 0);
         job.receive(&TINY.files[0], &[1u8; 8][..], 0).unwrap();
         assert!(models.downloaded(&TINY));
+        fs::remove_dir_all(&models.dir).unwrap();
+    }
+
+    /// Sends the wrong eight bytes; before the end of them the model is deleted
+    /// and the next download has begun its own `.part`.
+    struct Restarted<'a>(&'a Models, u32);
+    impl Read for Restarted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.1 += 1;
+            if self.1 == 1 {
+                buf[..8].fill(2);
+                return Ok(8);
+            }
+            self.0.delete(&TINY).unwrap();
+            fs::write(self.0.dir.join("tiny.part"), [1; 3]).unwrap();
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_cancelled_download_leaves_its_successors_file_alone() {
+        let (models, mut job, _net) = begin("successor");
+        let reader = Restarted(&models, 0);
+        assert!(job.receive(&TINY.files[0], reader, 0).is_err());
+        assert_eq!(fs::read(models.dir.join("tiny.part")).unwrap(), [1; 3]);
         fs::remove_dir_all(&models.dir).unwrap();
     }
 

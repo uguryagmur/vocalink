@@ -11,12 +11,15 @@ pub const GB: u64 = 1 << 30;
 pub struct Hardware {
     /// All of the computer's memory, in bytes.
     pub memory: u64,
+    /// Memory the system does not see: what an integrated graphics chip keeps
+    /// for itself. Counted only for the size of the computer.
+    pub reserved: u64,
     pub cpu: String,
     /// Cores worth using for AI: the fast ones where there are two kinds.
     pub cores: usize,
     /// The graphics chip the models run on; empty when they run on the processor.
     pub gpu: String,
-    /// Memory that the models may use together, in bytes.
+    /// Memory that the models may hold together, in bytes.
     pub budget: u64,
     /// One line for people.
     pub summary: String,
@@ -32,25 +35,37 @@ impl Hardware {
         fast: Option<usize>,
         gpu: String,
     ) -> Hardware {
-        let mut parts = vec![cpu.clone(), format!("{cores} cores")];
-        parts.retain(|p| !p.is_empty());
         let mut hardware = Hardware {
             memory,
+            reserved: 0,
             budget: budget(memory, !gpu.is_empty()),
             cores: fast.unwrap_or(cores),
             summary: String::new(),
             cpu,
             gpu,
         };
+        let mut parts = vec![hardware.cpu.clone(), format!("{cores} cores")];
+        parts.retain(|p| !p.is_empty());
         parts.push(format!("{} GB memory", hardware.size_gb()));
         hardware.summary = parts.join(" · ");
         hardware
     }
 
+    /// With `bytes` that the system does not see.
+    pub fn with_reserved(mut self, bytes: u64) -> Hardware {
+        self.reserved = bytes;
+        // The line ends with the size.
+        let end = self.summary.rfind(" · ").unwrap_or(0);
+        self.summary.truncate(end);
+        let size = format!(" · {} GB memory", self.size_gb());
+        self.summary.push_str(&size);
+        self
+    }
+
     /// The size the computer is sold as. A Mac names it; others keep a little of
     /// the memory back: a 16 GB computer shows some 15.4, one with 48 GB 46.9.
     pub fn size_gb(&self) -> u64 {
-        let gb = self.memory.div_ceil(GB);
+        let gb = (self.memory + self.reserved).div_ceil(GB);
         match self.gpu.is_empty() && gb > 8 {
             true => gb.next_multiple_of(4),
             false => gb,
@@ -82,6 +97,7 @@ pub fn get() -> &'static Hardware {
         let mut found = found();
         if let Some(memory) = told(std::env::var("VOCALINK_MEMORY_GB").ok()) {
             found.memory = memory;
+            found.reserved = 0;
         }
         Hardware::new(
             found.memory,
@@ -90,6 +106,7 @@ pub fn get() -> &'static Hardware {
             threads::fast_cores(),
             found.gpu,
         )
+        .with_reserved(found.reserved)
     })
 }
 
@@ -128,6 +145,7 @@ fn free(dir: &Path) -> Option<u64> {
 
 struct Found {
     memory: u64,
+    reserved: u64,
     cpu: String,
     cores: usize,
     gpu: String,
@@ -154,6 +172,7 @@ fn found() -> Found {
         .and_then(|b| Some(u32::from_ne_bytes(b.try_into().ok()?) as usize));
     Found {
         memory: number(c"hw.memsize").unwrap_or(UNKNOWN_MEMORY),
+        reserved: 0,
         // The models use Metal; on an Intel Mac they have no chip to count on.
         gpu: if cpu.starts_with("Apple") {
             cpu.clone()
@@ -199,6 +218,7 @@ fn found() -> Found {
     };
     let cores = threads::core_strengths().len();
     Found {
+        reserved: 0,
         memory: if told {
             status.ullTotalPhys
         } else {
@@ -221,8 +241,16 @@ fn found() -> Found {
         read("/sys/fs/cgroup/memory.max"),
         read("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
     ];
+    let memory = linux::memory(&read("/proc/meminfo"), &limits).unwrap_or(UNKNOWN_MEMORY);
+    // A container with a share of the memory has that and no more.
+    let whole = linux::memory(&read("/proc/meminfo"), &[]) == Some(memory);
     Found {
-        memory: linux::memory(&read("/proc/meminfo"), &limits).unwrap_or(UNKNOWN_MEMORY),
+        memory,
+        reserved: if whole {
+            linux::reserved(Path::new("/sys/class/drm"))
+        } else {
+            0
+        },
         cpu: linux::cpu_name(&cpuinfo),
         cores: linux::cores(&cpuinfo).unwrap_or_else(logical_cores),
         // Built without GPU support: everything runs on the processor.
@@ -240,6 +268,37 @@ mod linux {
         // "max", or a number beyond any computer, means no limit.
         let limit = limits.iter().filter_map(|l| l.trim().parse::<u64>().ok());
         limit.chain([total * 1024]).min()
+    }
+
+    /// What integrated AMD graphics chips keep of the memory for themselves.
+    /// Only such a chip measures `vddnb`, the voltage of the processor's memory
+    /// controller side; a graphics card has memory of its own.
+    pub fn reserved(drm: &std::path::Path) -> u64 {
+        let entries = |dir: std::path::PathBuf| {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+        };
+        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+        let integrated = |device: &std::path::PathBuf| {
+            entries(device.join("hwmon")).any(|h| read(h.join("in1_label")).trim() == "vddnb")
+        };
+        entries(drm.into())
+            // Not the connectors, "card1-DP-1".
+            .filter(|p| {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                name.starts_with("card") && !name.contains('-')
+            })
+            .map(|card| card.join("device"))
+            .filter(integrated)
+            .filter_map(|d| {
+                read(d.join("mem_info_vram_total"))
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+            .sum()
     }
 
     /// The value of the first `key : value` line.
@@ -299,6 +358,30 @@ mod tests {
         }
         assert_eq!(size(180, "Apple M3"), 18);
         assert_eq!(size(360, "Apple M4"), 36);
+    }
+
+    #[test]
+    fn what_the_graphics_chip_keeps_is_part_of_the_size() {
+        let drm = std::env::temp_dir().join(format!("vocalink-drm-{}", std::process::id()));
+        let card = |name: &str, label: &str| {
+            let device = drm.join(name).join("device");
+            std::fs::create_dir_all(device.join("hwmon/hwmon3")).unwrap();
+            std::fs::write(device.join("hwmon/hwmon3/in1_label"), label).unwrap();
+            std::fs::write(device.join("mem_info_vram_total"), "4294967296\n").unwrap();
+        };
+        card("card0", "vddgfx2\n"); // a graphics card
+        assert_eq!(linux::reserved(&drm), 0);
+        card("card1", "vddnb\n");
+        card("card1-DP-1", "vddnb\n");
+        assert_eq!(linux::reserved(&drm), 4 * GB);
+        std::fs::remove_dir_all(&drm).unwrap();
+
+        let owner = Hardware::new(29_028_519_936, "x86".into(), 8, None, String::new());
+        assert_eq!(owner.size_gb(), 28);
+        let owner = owner.with_reserved(4 * GB);
+        assert_eq!(owner.summary, "x86 · 8 cores · 32 GB memory");
+        // The models get what the system has.
+        assert_eq!(owner.budget, 29_028_519_936 / 2);
     }
 
     #[test]
