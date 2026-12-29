@@ -769,6 +769,100 @@ def test_review(open_page):
     p.close()
 
 
+def test_places_survive(open_page):
+    p = open_page()
+    p.open()
+    p.hear("First words here.")
+    bold = lambda: [(r["text"], bool(r.get("b")), bool(r.get("i"))) for r in p.blocks()[0]["runs"]]
+    p.hear("Please make it plain.", [call("format", target=target("dictated", "last"), mark="plain")])
+    p.hear("VocalInk, give it more weight.", [call("format", target=target("dictated", "last"), mark="bold")])
+    equal("after 'plain', 'that' is still the dictated words", bold(), [("First words here.", True, False)])
+    p.hear("Please make it italic and plain again.", [call("format", target=target("dictated", "last"), mark="italic"),
+                                                     call("format", target=target("dictated", "last"), mark="underline")])
+    p.js("editor.undo()")
+    equal("two instructions of one breath are one Undo step", bold(), [("First words here.", True, False)])
+    p.hear("VocalInk, let it lean.", [call("format", target=target("dictated", "last"), mark="italic")])
+    equal("and the words are still known", bold(), [("First words here.", True, True)])
+
+    friendlier = [call("rewrite", target=target("paragraph", "final"), instruction="friendlier")]
+    typed_above = "app.editor.edit((tr) => { tr.insertText('New ', 1) })"
+    p.open("Top.", "Send me the file.")
+    p.fake.new_text.append("Please send me the file.")
+    p.fake.hold.add("write")
+    p.fake.calls.append(list(friendlier))
+    p.js("() => void (window.job = app.assistant.handle({docId: editor.current, lang: 'en', text: 'Friendlier', raw: 'Make this friendlier, please.'}))")
+    p.wait(lambda: p.fake.held)
+    p.js(typed_above)
+    p.fake.hold.clear()
+    p.fake.held.pop().fulfill(json={"text": p.fake.new_text.pop(0)})
+    p.js("job")
+    equal("typing elsewhere while it is written keeps the rewrite", p.js("document.querySelectorAll('.review').length"), 1)
+    p.js(typed_above)
+    p.click(".review button:has-text('Use it')")
+    equal("and typing while it is looked at", p.texts(), ["New New Top.", "Please send me the file."])
+
+    # A name it can be cancelled by, the next attempt, and what is too long.
+    p.open("Send me the file.")
+    p.fake.new_text.append("Please send it.")
+    p.hear("Make this friendlier, please.", list(friendlier))
+    check("asked under a name", p.fake.written[-1].get("job") and "attempt" not in p.fake.written[-1], p.fake.written[-1])
+    for n in (2, 3):
+        p.fake.new_text.append(f"Attempt {n}.")
+        p.click(".review button:has-text('Try again')")
+        p.wait(f"document.querySelector('.review-text').textContent.includes('{n}')")
+        equal("Try again says which attempt", p.fake.written[-1]["attempt"], n)
+    p.fake.hold.add("write")
+    p.click(".review button:has-text('Try again')")
+    p.wait(lambda: p.fake.held)
+    p.fake.held.pop().fulfill(status=400, json={"error": "stopped", "code": "cancelled"})
+    p.wait("!document.querySelector('.review button.primary').disabled")
+    equal("cancelled elsewhere is no error", [m for m in p.messages() if "stopped" in m], [])
+    p.click(".review button:has-text('Keep the old')")
+
+    p.open("Send me the file.")
+    p.fake.calls.append(list(friendlier))
+    p.js("() => void (window.job = app.assistant.handle({docId: editor.current, lang: 'en', text: 'Friendlier', raw: 'Make this friendlier, please.'}))")
+    p.fake.new_text.append("never")
+    p.wait(lambda: p.fake.held)
+    p.press("Cancel")
+    p.js("job")
+    equal("the server is told which", p.fake.cancelled, [("DELETE", p.fake.written[-1]["job"])])
+    equal("Cancel changes nothing and is no error", [p.texts(), p.js("log.messages.filter(m => m.kind === 'error').length"), "Cancelled" in p.messages()[-1]],
+          [["Send me the file."], 0, True])
+    p.fake.hold.clear()
+    p.fake.held.clear()
+    p.fake.new_text[:] = [{"error": "context", "code": "too_long"}]
+    p.hear("Make this friendlier, please.", list(friendlier))
+    check("too long is said plainly", "too much text" in p.messages()[-1], p.messages()[-1])
+    p.close()
+
+
+def test_right_to_left_by_voice(open_page):
+    p = open_page()
+    p.js("app.prefs.set('review', '0')")
+    p.open("مرحبا بكم.", lang="ar")
+    for to, want in (("left", "left"), ("right", None)):
+        p.hear(f"Please align it {to}.", [call("align", target=target("paragraph", "first"), to=to)])
+        equal(f"align {to} in Arabic", p.blocks()[0].get("align"), want)
+    p.js("app.prefs.set('review', '1')")
+    p.fake.new_text.append("أهلا بكم.")
+    p.hear("Please rewrite it.", [call("rewrite", target=target("paragraph", "first"), instruction="warmer")])
+    equal("a rewrite in Arabic is shown from the right", p.js("(() => { const e = document.querySelector('.review-text'); return [getComputedStyle(e).direction, e.lang] })()"),
+          ["rtl", "ar"])
+    p.close()
+
+
+def test_assistant_in_use(open_page):
+    p = open_page()
+    used = """async () => (await import('/js/voice/assistant.js')).assistantInUse(app)"""
+    p.js("""() => { app.engines.assistant = [{id: 'first', downloaded: true}, {id: 'best', downloaded: true}];
+        app.engines.recommended.assistant = 'best' }""")
+    equal("two downloaded, none chosen: the recommended one", [p.js(used), p.js("app.assistant.model")], ["best", "best"])
+    p.js("app.prefs.set('assistant', 'first')")
+    equal("the chosen one", p.js(used), "first")
+    p.close()
+
+
 def test_rewrite_keeps_looks(open_page):
     p = open_page()
     link = {"text": "our page", "link": "https://example.com/"}

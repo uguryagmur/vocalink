@@ -37,6 +37,7 @@ class Page:
         self.errors, self.requests, self.asked = [], [], []
         self.answers = []
         self.context.route("**/api/assistant/diagram", self.diagram)
+        self.context.route("**/api/assistant/jobs/*", self.cancel)
         self.pg = self.context.new_page()
         self.pg.on("pageerror", lambda e: self.errors.append(str(e)))
         self.pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and self.errors.append(m.text))
@@ -47,9 +48,6 @@ class Page:
         self.js("document.querySelector('dialog[open]')?.close()")
 
     def diagram(self, route):
-        if route.request.method == "DELETE":
-            self.asked.append("cancel")
-            return route.fulfill(json={})
         self.asked.append(route.request.post_data_json)
         answer = self.answers.pop(0)
         if answer is None:  # never answered
@@ -57,6 +55,10 @@ class Page:
         if isinstance(answer, str):
             return route.fulfill(status=400, json={"error": answer, "code": None})
         route.fulfill(json={"title": "Characters of Story", "mermaid": BLOCK, "note": None, **answer})
+
+    def cancel(self, route):
+        self.asked.append("cancel " + route.request.url.rsplit("/", 1)[1])
+        route.fulfill(json={})
 
     def js(self, expr, arg=None):
         return self.pg.evaluate(expr, arg)
@@ -160,6 +162,37 @@ def test_pictures(open_page):
         p.pg.keyboard.press(key)
         p.wait("document.querySelector('.md-diagram-line.md-source')")
         equal(f"{key} goes into the diagram", p.lines(), 4)
+    p.close()
+
+
+def test_old_pictures_are_let_go(open_page):
+    p = open_page()
+    p.open(f"```mermaid\n{BLOCK}\n```\n")
+    p.wait("document.querySelector('.vi-diagram[data-state=drawn]')")
+    cdp = p.context.new_cdp_session(p.pg)
+
+    def evaluate(method, **params):
+        result = cdp.send(method, params)
+        assert "exceptionDetails" not in result, result
+        return result
+
+    def kept():
+        cdp.send("HeapProfiler.collectGarbage")
+        proto = evaluate("Runtime.evaluate", expression="HTMLElement.prototype")["result"]["objectId"]
+        found = evaluate("Runtime.queryObjects", prototypeObjectId=proto)["objects"]["objectId"]
+        return evaluate("Runtime.callFunctionOn", objectId=found, returnByValue=True, functionDeclaration="""function() {
+            // The prototypes of elements are found too; they have no tag.
+            return this.filter((e) => !Object.hasOwn(e, 'constructor') && e.classList?.contains('vi-diagram')).length }""")["result"]["value"]
+
+    # Each change of the first line makes a new picture.
+    p.js("app.editor.select({from: 11}); app.editor.focus()")
+    for c in " abcdefgh":
+        p.pg.keyboard.type(c)
+        p.wait("document.querySelector('.vi-diagram[data-state=drawn]')")
+    end = time.time() + 20
+    while kept() > 2 and time.time() < end:
+        p.pg.wait_for_timeout(100)
+    check("old pictures are let go", kept() <= 2, kept())
     p.close()
 
 
@@ -271,7 +304,7 @@ def test_commands(open_page):
     p.pg.click(".toast button:text-is('Cancel')")
     p.wait("window.result")
     equal("cancelled", p.js("window.result"), "Cancelled, so nothing was changed.")
-    check("the server is told", p.asked[-1] == "cancel", p.asked[-1])
+    equal("the server is told which job", p.asked[-1], "cancel " + p.asked[-2]["job"])
 
     # A Word or text document gets a new Markdown document.
     p.open("Ann met Bo.", mode="text")

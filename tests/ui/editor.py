@@ -1089,6 +1089,71 @@ def test_screens(open_page):
     p.close()
 
 
+def test_highlights_stay(open_page):
+    p = open_page()
+    p.open([block("a cat and a cat"), block("no"), block("the cat")])
+    p.js("editor.highlight('find', editor.find('cat'))")
+    lit = lambda: p.js("[...document.querySelectorAll('.vi-hl-find')].map(e => e.textContent)")
+    p.cursor(0, 6)
+    p.key("Enter")
+    equal("after a paragraph is split", lit(), ["cat"] * 3)
+    p.key("Backspace")
+    p.cursor(1, 0)
+    p.type("new ")
+    equal("after joining and typing", lit(), ["cat"] * 3)
+    p.cursor(0, 2, (2, 4))
+    p.key("Delete")
+    equal("what is deleted loses its highlight", [p.texts(), lit()], [["a cat"], ["cat"]])
+    p.close()
+
+
+def test_drop(open_page):
+    p = open_page()
+    for mode in ("markdown", "text"):
+        p.open("start", mode)
+        p.js("""() => { const data = new DataTransfer(); data.setData('text/html', '<h1><b>A</b></h1><p>B</p>'); data.setData('text/plain', 'A\\n\\nB');
+            const box = document.querySelector('.vi-page > p').getBoundingClientRect();
+            document.querySelector('.vi-page > p').dispatchEvent(new DragEvent('drop', {dataTransfer: data, bubbles: true, cancelable: true,
+                clientX: box.right - 2, clientY: box.top + box.height / 2})) }""")
+        equal(f"{mode}: dropped like pasted", p.blocks(), [block("startA"), block(), block("B")])
+    p.close()
+
+
+def test_hostile_font_names(open_page):
+    p = open_page()
+    bad = '";position:fixed;inset:0;z-index:9999;background:#fff;{}<>\\'
+    p.open([block({"text": "from a file", "font": bad}), block("x")])
+    p.js(PASTE, "<p><font face='a&#10;\";position:fixed;top:0'>pasted</font></p>")
+    check("the words are there", "pasted" in "".join(p.texts()), p.texts())
+    equal("no span leaves its place", p.js("[...document.querySelectorAll('.vi-page span')].map(e => getComputedStyle(e).position).filter(x => x !== 'static')"), [])
+    check("names are short and clean", p.js("""[...document.querySelectorAll('.vi-page span[style]')].every(e =>
+        e.style.length === 1 && e.style.fontFamily.length <= 66)"""), p.js("document.querySelector('.vi-page').innerHTML"))
+    p.close()
+
+
+def test_long_markdown_line(open_page):
+    p = open_page()
+    line = "*a " * 50000 + "b_ " * 50000
+    took = p.js("""async (line) => { const { parseInline } = await import('/js/editor/markdown.js');
+        const start = performance.now(); parseInline(line); return performance.now() - start }""", line)
+    check("a line of 300 KB parses in under 200 ms", took < 200, took)
+    p.open("**b** " * 5000 + "\nshort **b**", "markdown", focus=False)
+    equal("shown as plain source", p.js("[...document.querySelectorAll('.vi-page > p')].map(e => e.querySelectorAll('.md-hide').length > 0)"), [False, True])
+    p.close()
+
+
+def test_markdown_drag_ends(open_page):
+    p = open_page()
+    p.open("**one**\n\n**two**", "markdown")
+    p.js("""() => { const line = document.querySelector('.vi-page > p');
+        line.dispatchEvent(new MouseEvent('mousedown', {button: 0, bubbles: true}));
+        line.dispatchEvent(new DragEvent('dragend', {bubbles: true})) }""")
+    p.wait_for_timeout(50)
+    p.cursor(0, 3)
+    check("lines move again after a drag", p.js("document.querySelector('.vi-page > p').classList.contains('md-source')"), p.shown())
+    p.close()
+
+
 # ------------------------------------------------------------------ speed
 
 NOVEL = """() => {
@@ -1439,6 +1504,18 @@ def share(p):
         editor.edit(tr => tr.insertText('x')); return performance.now() - start })"""))
 
 
+# The find bar of the program on the bare page, so that its own work is timed.
+FIND = """async () => {
+  document.body.insertAdjacentHTML('beforeend', '<div id="findbar" hidden><input id="find-text"><input id="replace-text">' +
+    '<input id="find-case" type="checkbox"><span id="find-count"></span>' +
+    ['find-next', 'find-prev', 'replace-one', 'replace-all', 'find-close'].map((id) => `<button id="${id}"></button>`).join('') + '</div>');
+  const { createFind } = await import('/js/shell/find.js');
+  const heard = {};
+  log.changes.push = () => heard.changed?.();
+  window.find = createFind({ editor, docs: { current: true }, on: (event, fn) => (heard[event] = fn), message() {} });
+}"""
+
+
 def test_speed(open_page):
     p = open_page()
     novel = p.js(NOVEL)
@@ -1450,6 +1527,20 @@ def test_speed(open_page):
     p.js("document.querySelector('.vi-page > :nth-child(1501)').scrollIntoView()")
     numbers["typing"] = type_timed(p)
     numbers["editor's share"] = share(p)
+    p.js(FIND)
+    p.js("find.open()")
+    numbers["find a common letter"] = round(p.js(TIMED, """(async () => {
+        const box = document.querySelector('#find-text'); box.value = 'e'; box.dispatchEvent(new Event('input'));
+        while (!document.querySelector('#find-count').textContent) await new Promise(requestAnimationFrame) })()"""))
+    p.cursor(1500, 20)
+    p.js("editor.focus()")
+    check("of very many places those nearby are marked", 0 < p.js("document.querySelectorAll('.vi-hl-find').length") <= 2000)
+    length = p.js("editor.stats().characters")
+    numbers["typing, find open"] = type_timed(p)
+    check("the keys went into the text", p.js("editor.stats().characters") > length + 20)
+    numbers["editor's share, find open"] = share(p)
+    p.js("find.close()")
+    p.cursor(1500, 20)
     numbers["blocks"] = round(p.js(TIMED, "editor.blocks()"), 1)
     p.type("q")
     numbers["blocks after a key"] = round(p.js(TIMED, "editor.blocks()"), 1)
@@ -1477,6 +1568,8 @@ def test_speed(open_page):
     # catch work that grows with the square of the length. The browser's own
     # editing of 10000 paragraphs alone takes longer than 16 ms.
     check("typing in a novel is quick", numbers["typing"][0] < 33, numbers)
+    check("a key with find open costs under 16 ms", numbers["editor's share, find open"][0] < 16
+          and numbers["typing, find open"][0] < numbers["typing"][0] + 16, numbers)
     check("the editor's part of a key in 10000 lines is bounded", numbers["markdown editor's share"][0] < 60, numbers)
     p.close()
 

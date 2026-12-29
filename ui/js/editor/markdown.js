@@ -11,11 +11,16 @@ import { picture } from "./diagram.js";
 
 const PUNCTUATION = /[!-/:-@[-`{-~\p{P}\p{S}]/u;
 
+// Matching marks takes the square of a line's length, so a longer line is shown
+// as plain source.
+const LONGEST = 20000;
+
 // The emphasis, code and links of one piece of a line, after CommonMark's rules.
 // hide: ranges of marks that are not shown. spans: {from, to, cls}, the content.
 // pairs: {cls, open: [a, b], close: [c, d]}, for taking marks along or away.
 export function parseInline(text, from = 0) {
   const hide = [], spans = [], pairs = [], delimiters = [], brackets = [];
+  if (text.length > LONGEST) return { hide, spans, pairs };
   const pair = (cls, a, b, c, d) => {
     hide.push([a, b], [c, d]);
     spans.push({ from: b, to: c, cls });
@@ -158,7 +163,7 @@ function inlineOf(node, line) {
   if (!found) {
     found = parseInline(line.text, line.prefix);
     // The closing #s of a heading are marks too.
-    const tail = line.kind === "heading" && /(^|[ \t]+)#+[ \t]*$/.exec(line.text.slice(line.prefix));
+    const tail = line.kind === "heading" && line.text.length <= LONGEST && /(^|[ \t]+)#+[ \t]*$/.exec(line.text.slice(line.prefix));
     if (tail) found.hide.push([line.prefix + tail.index, line.text.length]);
     inlined.set(node, found);
   }
@@ -325,7 +330,7 @@ function lineAttrs(entry, active) {
   const classes = ["md", "md-" + kind];
   if (kind === "heading") classes.push("md-h" + line.level);
   if (line.quote && !["code", "fence", "fence-end"].includes(kind)) classes.push("md-quote");
-  if (active) classes.push("md-source");
+  if (active || line.text.length > LONGEST) classes.push("md-source");
   const attrs = { class: classes.join(" ") };
   // The "x" of a ticked box is not a letter of the line.
   if (kind === "task") attrs.dir = startsRtl(line.text.slice(line.prefix)) ? "rtl" : "ltr";
@@ -337,7 +342,7 @@ function lineAttrs(entry, active) {
 function decorate(entry, active, lit, out) {
   const { node, line, kind } = entry;
   const start = 0, end = node.content.size;
-  if (active || kind === "code") return;
+  if (active || kind === "code" || line.text.length > LONGEST) return;
   const hide = (a, b) => a < b && out.push(Decoration.inline(start + a, start + b, { class: "md-hide" }));
   if (kind === "row" || kind === "head") {
     hide(0, line.text.length);
@@ -413,12 +418,7 @@ function draw(state, previous, focused, frozen, lit) {
     // With the cursor anywhere in a diagram, all its lines show.
     const editing = diagram && diagram.first <= last && diagram.last >= first;
     const active = editing || (i >= first && i <= last);
-    let marks = [];
-    if (table && lit.length) {
-      const start = pos + 1, end = start + node.content.size;
-      marks = lit.filter((l) => l.from < end && l.to > start)
-        .map((l) => ({ from: Math.max(0, l.from - start), to: Math.min(end, l.to) - start, cls: l.cls }));
-    }
+    const marks = (table && lit(i)) || [];
     // Most lines are in no table: nothing to put together for those.
     let key = entry.kind;
     if (active) key += "!";
@@ -491,7 +491,8 @@ function toggleTask(view, index) {
   view.dispatch(view.state.tr.insertText(entry.line.checked ? " " : "x", at, at + 1));
 }
 
-// lit: the highlighted ranges of a state, which table rows draw themselves.
+// litRanges: of a state, the highlighted ranges by line, which table rows draw
+// themselves.
 export function markdownPlugin(litRanges) {
   return new Plugin({
     key: markdownKey,
@@ -530,11 +531,18 @@ export function markdownPlugin(litRanges) {
           // Marks appearing under the pointer would move the text being
           // clicked, so the lines stay as they are until the button is let go.
           view.dispatch(view.state.tr.setMeta(markdownKey, { frozen: true }));
-          addEventListener("mouseup", () => setTimeout(() => {
-            if (!view.isDestroyed && markdownKey.getState(view.state)?.frozen) {
-              view.dispatch(view.state.tr.setMeta(markdownKey, { frozen: false }));
-            }
-          }), { once: true, capture: true });
+          // A drag ends without a "mouseup".
+          const letGo = new AbortController();
+          for (const type of ["mouseup", "dragend", "drop"]) {
+            addEventListener(type, () => {
+              letGo.abort();
+              setTimeout(() => {
+                if (!view.isDestroyed && markdownKey.getState(view.state)?.frozen) {
+                  view.dispatch(view.state.tr.setMeta(markdownKey, { frozen: false }));
+                }
+              });
+            }, { capture: true, signal: letGo.signal });
+          }
           return false;
         },
         // Links are never opened.

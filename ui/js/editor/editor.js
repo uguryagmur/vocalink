@@ -2,70 +2,22 @@
 // for each open document. It knows nothing of the server.
 
 import {
-  Decoration, DecorationSet, EditorState, EditorView, Plugin, PluginKey, TextSelection, Selection,
+  EditorState, EditorView, TextSelection, Selection,
   closeHistory, history, redo, undo,
 } from "../../vendor/prosemirror.js";
 import { schema } from "./schema.js";
 import { cleanPasted, tidyHtml, clipboardSerializer, clipboardText, textSlice, toBlocks, toDoc } from "./convert.js";
-import { lines, markdownKey, markdownPlugin } from "./markdown.js";
+import { markdownKey, markdownPlugin } from "./markdown.js";
 import { keys } from "./keys.js";
-import { LineDecorations, startsOf } from "./decorations.js";
+import { highlighting, highlights, litIn } from "./highlights.js";
 import * as format from "./format.js";
 import * as dictated from "./dictated.js";
 import * as targets from "./targets.js";
-import { search, toRead, units } from "./sentences.js";
+import { WORDS, search, toRead, units } from "./sentences.js";
 
 // Portrait page sizes in inches, the same as the Word export uses.
 const PAGES = { a4: [8.27, 11.69], letter: [8.5, 11], a5: [5.83, 8.27], b5: [6.93, 9.84], "6x9": [6, 9] };
 const DEFAULTS = { font: "Times New Roman", size: 12, page: "a4", landscape: false, lang: "en" };
-const WORDS = /[\p{L}\p{N}]+(['’][\p{L}]+)*/gu;
-
-const highlightKey = new PluginKey("highlight");
-const lit = (state) => Object.values(highlightKey.getState(state)).flatMap((h) => h.ranges);
-
-// Highlighted ranges by name ("reading", "find"), kept in place while editing.
-const highlights = () => new Plugin({
-  key: highlightKey,
-  state: {
-    init: () => ({}),
-    apply(tr, value) {
-      const set = tr.getMeta(highlightKey);
-      if (!set && !tr.docChanged) return value;
-      const next = {};
-      for (const [name, { ranges }] of Object.entries(value)) next[name] = { ranges: mapped(ranges, tr.mapping) };
-      if (set) next[set.name] = { ranges: set.ranges.map(({ from, to }) => ({ from, to, cls: "vi-hl-" + set.name })) };
-      for (const [name, h] of Object.entries(next)) {
-        if (h.ranges.length) h.set = highlighted(tr.doc, h.ranges);
-        else delete next[name];
-      }
-      return next;
-    },
-  },
-  props: {
-    decorations(state) {
-      const all = Object.values(highlightKey.getState(state));
-      return all.length < 2 ? all[0]?.set : highlighted(state.doc, all.flatMap((h) => h.ranges));
-    },
-  },
-});
-
-function highlighted(doc, ranges) {
-  const starts = startsOf(doc);
-  const found = [];
-  for (const { from, to, cls } of ranges) {
-    // The paragraph the range starts in, then the others it reaches.
-    for (let i = doc.resolve(from).index(0); i < starts.length && starts[i] + 1 < to; i++) {
-      const size = doc.child(i).content.size;
-      const a = Math.max(0, from - starts[i] - 1), b = Math.min(size, to - starts[i] - 1);
-      if (a < b) (found[i] ||= []).push(Decoration.inline(a, b, { class: cls }));
-    }
-  }
-  return new LineDecorations(starts, found.map((list, i) => DecorationSet.create(doc.child(i), list)));
-}
-
-const mapped = (ranges, mapping) => ranges
-  .map((r) => ({ ...r, from: mapping.map(r.from, 1), to: mapping.map(r.to, -1) }))
-  .filter((r) => r.from < r.to);
 
 export class Editor {
   #sessions = new Map();
@@ -79,6 +31,8 @@ export class Editor {
   // The last formatting, to be done again, and the format that was copied.
   #again = null;
   #copied = null;
+  // The changes that are being made into one Undo step.
+  #group = null;
 
   constructor(mount, events = {}) {
     this.#mount = mount;
@@ -115,6 +69,18 @@ export class Editor {
         if (text) view.dispatch(view.state.tr.replaceSelection(textSlice(text)).scrollIntoView());
         return true;
       },
+      // What is dropped from elsewhere follows the rules of pasting.
+      handleDrop: (view, event) => {
+        if (this.#session.mode === "rich" || view.dragging) return false;
+        const text = event.dataTransfer?.getData("text/plain");
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        // Formatting without its characters is left out.
+        if (!text || !at) return Boolean(event.dataTransfer?.getData("text/html"));
+        const tr = view.state.tr.replace(at.pos, at.pos, textSlice(text));
+        view.dispatch(tr.setSelection(TextSelection.between(tr.doc.resolve(at.pos), tr.doc.resolve(tr.mapping.map(at.pos)))));
+        view.focus();
+        return true;
+      },
       handleDOMEvents: {
         focus: () => void this.#events.onFocus?.(),
         // A link only opens when the user says so.
@@ -132,6 +98,11 @@ export class Editor {
     return this.#current;
   }
 
+  // Of the shown document, in characters and paragraph edges.
+  get size() {
+    return this.#view.state.doc.content.size;
+  }
+
   // ---------------------------------------------------------------- sessions
 
   #makeState(doc) {
@@ -140,7 +111,7 @@ export class Editor {
     return EditorState.create({
       doc: content,
       selection: Selection.atEnd(content),
-      plugins: [history(), highlights(), ...keys(mode, (mark) => this.toggleMark(mark)), ...(mode === "markdown" ? [markdownPlugin(lit)] : [])],
+      plugins: [history(), highlights(), ...keys(mode, (mark) => this.toggleMark(mark)), ...(mode === "markdown" ? [markdownPlugin(litIn)] : [])],
     });
   }
 
@@ -150,7 +121,7 @@ export class Editor {
     const settings = { ...DEFAULTS, ...doc.settings };
     this.#sessions.set(doc.id, {
       id: doc.id, mode: doc.mode || "rich", settings, lang: settings.lang,
-      state: this.#makeState(doc), scroll: 0, placed: false, dictated: [], reading: [],
+      state: this.#makeState(doc), scroll: 0, placed: false, dictated: [], reading: [], followed: [],
     });
   }
 
@@ -185,7 +156,7 @@ export class Editor {
     const session = this.#sessions.get(doc.id);
     if (!session) return this.open(doc);
     Object.assign(session, {
-      mode: doc.mode || "rich", settings: { ...DEFAULTS, ...doc.settings }, dictated: [], reading: [],
+      mode: doc.mode || "rich", settings: { ...DEFAULTS, ...doc.settings }, dictated: [], reading: [], followed: [],
     });
     session.lang = session.settings.lang;
     session.state = this.#makeState(doc);
@@ -244,6 +215,8 @@ export class Editor {
     const steady = session?.mode === "markdown" && !tr.docChanged && view.hasFocus() && tr.selection.$head.depth > 0;
     const line = () => view.nodeDOM(tr.selection.$head.before(1)).getBoundingClientRect().top;
     const top = steady ? line() : 0;
+    // Typed while changes are gathered: not a part of their step.
+    if (this.#group && tr.docChanged && tr !== this.#group.mine) closeHistory(tr);
     view.updateState(before.apply(tr));
     if (!session) return;
     session.state = view.state;
@@ -257,8 +230,9 @@ export class Editor {
         passage.from = tr.mapping.map(passage.from, 1);
         passage.to = tr.mapping.map(passage.to, -1);
       }
-      // Sentences being read aloud stay on their words.
-      for (const item of session.reading) {
+      // Sentences being read aloud stay on their words, and so does what is
+      // being rewritten.
+      for (const item of [...session.reading, ...session.followed]) {
         item.from = tr.mapping.map(item.from, 1);
         item.to = Math.max(item.from, tr.mapping.map(item.to, -1));
       }
@@ -281,8 +255,47 @@ export class Editor {
       if (tr.selectionSet || tr.storedMarksSet) this.#view.dispatch(tr);
       return;
     }
-    this.#view.dispatch(closeHistory(tr));
-    this.#view.dispatch(closeHistory(this.#view.state.tr));
+    const group = this.#group;
+    if (!group) {
+      this.#view.dispatch(closeHistory(tr));
+      this.#view.dispatch(closeHistory(this.#view.state.tr));
+      return;
+    }
+    // The history takes what is "appended" into the step before it.
+    if (group.first && this.#view.state.doc === group.doc) tr.setMeta("appendedTransaction", group.first);
+    else {
+      group.first = closeHistory(tr);
+      group.steps++;
+    }
+    group.mine = tr;
+    this.#view.dispatch(tr);
+    group.doc = this.#view.state.doc;
+  }
+
+  // The changes made until the returned function is called are one Undo step,
+  // as long as nothing else changes the page in between. That function says how
+  // many steps they came to.
+  gather() {
+    if (this.#group) return () => 0;
+    const group = (this.#group = { first: null, mine: null, doc: null, steps: 0 });
+    return () => {
+      this.#group = null;
+      if (group.steps) this.#view.dispatch(closeHistory(this.#view.state.tr));
+      return group.steps;
+    };
+  }
+
+  // Makes the page what `doc` was, changing only what differs, so that what
+  // remembers a place keeps it.
+  restore(doc) {
+    this.edit((tr) => void dictated.restore(tr, doc));
+  }
+
+  // A range of the shown document that stays on its words while the text changes.
+  follow({ from, to }) {
+    const range = { from, to };
+    this.#session.followed = [...this.#session.followed.slice(-9), range];
+    return range;
   }
 
   #command(command) {
@@ -468,7 +481,7 @@ export class Editor {
   // ---------------------------------------------------------------- voice
 
   insertDictated(text) {
-    const why = dictated.insertDictated(this.#session, this.#view, text);
+    const why = dictated.insertDictated(this.#session, this.#view.state, text, (tr) => this.#commit(tr));
     if (!why) this.#reveal(this.#view.state.selection.head);
     return why;
   }
@@ -523,9 +536,14 @@ export class Editor {
   }
 
   highlight(name, ranges, { scroll = false } = {}) {
+    this.highlightAll({ [name]: ranges }, { scroll: scroll && name });
+  }
+
+  // Several names at once: {find: [...], current: [...]}. `scroll`: the name to show.
+  highlightAll(set, { scroll = "" } = {}) {
     if (!this.#session) return;
-    this.#view.dispatch(this.#view.state.tr.setMeta(highlightKey, { name, ranges }));
-    if (scroll && ranges.length) this.#reveal(ranges[0].from);
+    this.#view.dispatch(highlighting(this.#view.state.tr, set));
+    if (set[scroll]?.length) this.#reveal(set[scroll][0].from);
   }
 
   find(query, { matchCase = false } = {}) {

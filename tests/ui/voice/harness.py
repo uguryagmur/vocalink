@@ -126,6 +126,7 @@ class Fake:
         self.calls = []  # for the next /api/assistant: a list of calls, a whole answer, or an error status
         self.new_text = []
         self.hold, self.held = set(), []
+        self.cancelled = []
 
     def attach(self, context):
         context.route("**/api/transcribe?*", self.transcribe)
@@ -133,6 +134,7 @@ class Fake:
         context.route("**/api/assistant/write", self.write)
         context.route("**/api/assistant/prepare", lambda r: (self.prepared.append(r.request.post_data_json), r.fulfill(json={})))
         context.route("**/api/speak", self.speak)
+        context.route("**/api/assistant/jobs/*", self.cancel)
 
     def transcribe(self, route):
         self.queries.append({k: v[0] for k, v in parse_qs(urlparse(route.request.url).query, keep_blank_values=True).items()})
@@ -161,7 +163,14 @@ class Fake:
         self.written.append(route.request.post_data_json)
         if "write" in self.hold:
             return self.held.append(route)
-        route.fulfill(json={"text": self.new_text.pop(0)})
+        reply = self.new_text.pop(0)
+        if isinstance(reply, dict):  # a refusal
+            return route.fulfill(status=400, json=reply)
+        route.fulfill(json={"text": reply})
+
+    def cancel(self, route):
+        self.cancelled.append((route.request.method, route.request.url.rsplit("/", 1)[1]))
+        route.fulfill(json={})
 
     def speak(self, route):
         self.spoken.append(route.request.post_data_json)

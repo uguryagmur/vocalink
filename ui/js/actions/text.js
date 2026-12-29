@@ -1,5 +1,6 @@
 // Changing, finding and moving text.
 
+import { around } from "../editor/highlights.js";
 import { withMarks } from "../editor/sentences.js";
 import {
   TARGET, WORDS, asks, backFromNew, keepSelection, large, nothing, object, onTarget, oneOf, open, passage, quoted, span, stateOf, named, subject, text, times, whole, working,
@@ -41,9 +42,10 @@ action({
     const { target, instruction } = args;
     const id = app.docs.current.id;
     const found = span(app, target);
-    const marked = app.editor.edit((tr) => withMarks(tr.doc, app.docs.current.mode, found.from, found.to));
+    // Followed, as the author may write on elsewhere meanwhile.
+    const marked = app.editor.follow(app.editor.edit((tr) => withMarks(tr.doc, app.docs.current.mode, found.from, found.to)));
     const old = passage(app, marked.from, marked.to);
-    const written = await working(app, () => app.assistant.write(instruction, old));
+    const written = await working(app, (job) => app.assistant.write(instruction, old, { job }));
     if (app.docs.current?.id !== id || passage(app, marked.from, marked.to) !== old) {
       throw new Error("The text changed while I was working, so nothing was replaced. Please ask again.");
     }
@@ -63,7 +65,7 @@ action({
   voice: { description: "Write new text at the cursor because the user asks for it, e.g. \"write a short poem about rain\".", parameters: object({ instruction: text }, ["instruction"]) },
   run: async (app, { instruction }) => {
     const id = app.docs.current.id;
-    const written = await working(app, () => app.assistant.write(instruction, ""));
+    const written = await working(app, (job) => app.assistant.write(instruction, "", { job }));
     if (app.docs.current?.id !== id) throw new Error("You changed documents while I was working, so nothing was written.");
     const why = app.editor.insertDictated(written.trim().replace(/\n{2,}/g, "\u2029"));
     if (why) throw new Error(why);
@@ -176,8 +178,9 @@ action({
     const found = app.editor.find(args.text);
     if (!found.length) throw new Error(`${quoted(args.text)} is not in the text.`);
     const { from } = stateOf(app);
-    app.editor.highlight("find", found);
-    app.editor.select(found.find((r) => r.from >= from) || found[0]);
+    const at = Math.max(0, found.findIndex((r) => r.from >= from));
+    app.editor.highlight("find", around(found, at));
+    app.editor.select(found[at]);
     return `${quoted(args.text)} is there ${found.length === 1 ? "once" : found.length + " times"}`;
   },
 });
