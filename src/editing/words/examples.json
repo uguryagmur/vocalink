@@ -1,0 +1,21 @@
+[
+  {
+    "text": "Language: German. Write each \"why\" in German.\n\n[1] Am Montag kam der Brief. Er war nicht frankiert, und die Schrift kannte sie nicht.\n\n[2] Sie legte in auf den Tisch und wartete, das jemand etwas sagte.",
+    "changes": [
+      {"at": 2, "is": "Sie legte in auf den Tisch", "kind": "spelling", "should": "Sie legte ihn auf den Tisch", "why": "Gemeint ist der Brief, also „ihn“."},
+      {"at": 2, "is": "wartete, das jemand etwas", "kind": "spelling", "should": "wartete, dass jemand etwas", "why": "Die Konjunktion schreibt man „dass“."}
+    ]
+  },
+  {
+    "text": "Language: English. Write each \"why\" in English.\n\n[1] He was a small man, and a neat one, and he hated the sea. It was always there. It was there in the morning when he opened the shutters, and it was there at night, going on and on in the dark like somebody who would not leave.\n\n[2] \"Dunno,\" the girl said. \"Ask me dad.\"",
+    "changes": []
+  },
+  {
+    "text": "Language: English. Write each \"why\" in English.\n\n[1] The two brother's had not spoken since the funeral, and neither of them were going to begin now.\n\n[2] \"You was always her favourite,\" said Joe. He did not say it angry. He just said it.\n\n[3] Outside, the the snow had stopped. Nothing moved. Nothing would, till March.",
+    "changes": [
+      {"at": 1, "is": "The two brother's had not", "kind": "punctuation", "should": "The two brothers had not", "why": "A plural has no apostrophe."},
+      {"at": 1, "is": "neither of them were going", "kind": "grammar", "should": "neither of them was going", "why": "\"Neither\" takes a singular verb."},
+      {"at": 3, "is": "Outside, the the snow", "kind": "repetition", "should": "Outside, the snow", "why": "\"The\" stands there twice."}
+    ]
+  }
+]

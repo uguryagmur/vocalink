@@ -1,0 +1,584 @@
+//! AI Editing: a model on this computer proposes changes to a text of any
+//! length. Code leads, the model fills in: it is asked about one piece at a
+//! time and always starts fresh; `check` drops what could spoil the text, and a
+//! second, blind look throws out what is no clear improvement. Nothing here
+//! changes the document: the page shows the changes, the user decides.
+//!
+//! A job lives in `editing/DOC/` in the data folder until its last change is
+//! decided or it is thrown away: `prompt.md` (what the model is told),
+//! `memory.md` (the notes) and `progress.json`, written after each piece, from
+//! which it goes on after a crash.
+
+mod check;
+mod job;
+mod notes;
+mod questions;
+mod rules;
+mod text;
+
+pub use job::{Decision, Wish};
+pub use rules::{Level, Patch, Ruleset, Rulesets, Strategy};
+
+use crate::{
+    assistant::{Assistant, CANCELLED, TOO_LONG},
+    fault::Fault,
+    languages,
+    models::{self, Models, Purpose},
+    store::{write_atomic, Store},
+};
+use anyhow::{ensure, Context, Result};
+use check::{Against, Found};
+use job::{count, expected, placed_back, range, Change, Progress, Round, State};
+use notes::Told;
+use questions::{Piece, Reader};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    io::ErrorKind,
+    path::PathBuf,
+    sync::{Condvar, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use text::Part;
+
+/// The code of a document that has a job already.
+pub const OPEN: &str = "editing";
+
+/// The name of our questions, by which they are cancelled.
+const JOB: &str = "editing";
+/// Characters.
+const WISH: usize = 500;
+/// After dictation or an instruction the next question waits this long: more
+/// is likely to come.
+const QUIET: Duration = Duration::from_secs(5);
+/// Before the same is asked again.
+const AGAIN: Duration = Duration::from_millis(500);
+/// Pieces in a row without an answer before the job stops.
+const FAILURES: usize = 3;
+/// Words of the story so far: with the names an eighth of the context.
+const STORY: usize = 500;
+
+/// What a job needs of the program.
+#[derive(Clone, Copy)]
+pub struct Tools<'a> {
+    pub store: &'a Store,
+    pub models: &'a Models,
+    pub assistant: &'a Assistant,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Decided {
+    pub id: usize,
+    pub state: Decision,
+}
+
+#[derive(Default)]
+struct Jobs {
+    open: BTreeMap<String, Progress>,
+    /// Those with nothing left to decide. Their files are gone; they are
+    /// remembered while the program runs, so that the page can say how it
+    /// ended and Undo can bring a change back.
+    over: HashMap<String, Progress>,
+    /// Requests that go first, and when the last one ended.
+    ahead: usize,
+    quiet_since: Option<Instant>,
+    /// Pieces, or tries of one, that failed in a row.
+    failures: usize,
+    tries: usize,
+}
+
+pub struct Editing {
+    dir: PathBuf,
+    pub rulesets: Rulesets,
+    jobs: Mutex<Jobs>,
+    wake: Condvar,
+}
+
+fn spec(tools: Tools, id: &str) -> Result<&'static models::ModelSpec> {
+    ensure!(
+        id != "cloud",
+        "editing works with a model on this computer only"
+    );
+    let spec = models::spec(id)?;
+    ensure!(
+        spec.purpose == Purpose::Assistant,
+        "{} is not an assistant",
+        spec.name
+    );
+    ensure!(tools.models.downloaded(spec), "download this model first");
+    ensure!(tools.assistant.available(), "the assistant is missing");
+    Ok(spec)
+}
+
+/// While it is held, no new question is asked for a job, and the one in hand
+/// is given up.
+pub struct Ahead<'a>(&'a Editing);
+
+impl Drop for Ahead<'_> {
+    fn drop(&mut self) {
+        let mut jobs = self.0.jobs();
+        jobs.ahead -= 1;
+        jobs.quiet_since = Some(Instant::now());
+    }
+}
+
+/// What one look at a piece brought.
+enum Read {
+    /// What happens, and shorter notes in the place of the first so many.
+    Story(String, Option<(usize, String)>),
+    Changes(Vec<(Part, Vec<(Found, bool)>)>),
+}
+
+impl Editing {
+    /// Jobs that were not finished go on when `work` runs.
+    pub fn open(store: &Store) -> Editing {
+        let dir = store.editing();
+        let mut open = BTreeMap::new();
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let read = || -> Result<Progress> {
+                let data = fs::read(entry.path().join("progress.json"))?;
+                Ok(serde_json::from_slice(&data)?)
+            };
+            match read() {
+                Ok(job) if job.doc == id => {
+                    open.insert(id, job);
+                }
+                // The suggestions are lost, the text is not: it is not in there.
+                _ => {
+                    eprintln!("editing: the job of {id} is damaged and was thrown away");
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        Editing {
+            rulesets: Rulesets::new(dir.parent().unwrap_or(&dir)),
+            dir,
+            jobs: Mutex::new(Jobs {
+                open,
+                ..Jobs::default()
+            }),
+            wake: Condvar::new(),
+        }
+    }
+
+    fn jobs(&self) -> MutexGuard<'_, Jobs> {
+        self.jobs.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Dictation and spoken instructions go first.
+    pub fn go_ahead(&self, assistant: &Assistant) -> Ahead<'_> {
+        self.jobs().ahead += 1;
+        assistant.cancel(JOB);
+        Ahead(self)
+    }
+
+    fn save(&self, job: &Progress) -> Result<()> {
+        let dir = self.dir.join(&job.doc);
+        write_atomic(&dir.join("progress.json"), &serde_json::to_vec(job)?)
+    }
+
+    fn save_notes(&self, job: &Progress) -> Result<()> {
+        let dir = self.dir.join(&job.doc);
+        write_atomic(&dir.join("memory.md"), job.notes.markdown().as_bytes())
+    }
+
+    fn remove(&self, id: &str) -> Result<()> {
+        match fs::remove_dir_all(self.dir.join(id)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                Err(e).context("cannot delete the files of the editing job")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn jobs_shown(&self, store: &Store) -> Vec<Value> {
+        let jobs = self.jobs();
+        let here = |j: &&Progress| store.has(&j.doc);
+        let shown = |j: &Progress| json!({ "doc": j.doc, "title": j.title, "state": j.state, "open": j.open_changes() });
+        jobs.open.values().filter(here).map(shown).collect()
+    }
+
+    pub fn shown(&self, store: &Store, id: &str, after: usize) -> Value {
+        let jobs = self.jobs();
+        let job = jobs.open.get(id).or_else(|| jobs.over.get(id));
+        match job.filter(|_| store.has(id)) {
+            Some(job) => job.shown(after),
+            None => json!({
+                "state": "none", "ruleset": null, "strategy": null, "model": null, "words": 0,
+                "done": 0, "seconds_left": null, "notes": [], "error": null, "changes": [],
+            }),
+        }
+    }
+
+    pub fn estimate(&self, tools: Tools, id: &str, wish: &Wish) -> Result<Value> {
+        let doc = tools.store.load(id)?;
+        let texts: Vec<String> = doc.blocks.iter().map(text::block_text).collect();
+        let pieces = text::pieces(&doc, range(&doc, wish.from, wish.to), text::PIECE);
+        let words = count(&pieces, &texts);
+        let found = expected(&wish.model, &doc.settings.lang, words, wish.strategy);
+        Ok(json!({
+            "words": words,
+            "seconds": found.map(|(s, _)| s.ceil() as u64),
+            "measured": found.is_some_and(|(_, measured)| measured),
+        }))
+    }
+
+    pub fn start(&self, tools: Tools, id: &str, wish: Wish) -> Result<Value> {
+        ensure!(
+            wish.wish.trim().chars().count() <= WISH,
+            "your wish can have {WISH} characters at most"
+        );
+        spec(tools, &wish.model)?;
+        let rules = self.rulesets.get(&wish.ruleset)?;
+        let mut doc = tools.store.load(id)?;
+        doc.id = id.to_string();
+        let mut jobs = self.jobs();
+        ensure!(
+            !jobs.open.contains_key(id),
+            Fault::new(
+                OPEN,
+                "this document is being edited already; decide its changes or stop it first"
+            )
+        );
+        let job = Progress::begin(doc, wish, rules)?;
+        let write = || -> Result<()> {
+            let dir = self.dir.join(id);
+            fs::create_dir_all(&dir)?;
+            let brief = questions::brief(&job.rules, &job.wish);
+            write_atomic(&dir.join("prompt.md"), brief.as_bytes())?;
+            self.save_notes(&job)?;
+            self.save(&job)
+        };
+        if let Err(e) = write() {
+            let _ = self.remove(id);
+            return Err(e.context("cannot begin: the data folder cannot be written"));
+        }
+        let shown = job.shown(0);
+        jobs.over.remove(id);
+        jobs.open.insert(id.to_string(), job);
+        drop(jobs);
+        self.wake.notify_all();
+        Ok(shown)
+    }
+
+    pub fn decide(&self, store: &Store, id: &str, decided: &[Decided]) -> Result<Value> {
+        let mut jobs = self.jobs();
+        let was_over = !jobs.open.contains_key(id);
+        let found = jobs.open.get(id).or_else(|| jobs.over.get(id));
+        let mut job = found.context("this document is not being edited")?.clone();
+        for one in decided {
+            if let Some(change) = job.changes.iter_mut().find(|c| c.id == one.id) {
+                change.state = one.state;
+            }
+        }
+        let over = job.state == State::Done && job.open_changes() == 0;
+        if over {
+            self.remove(id)?;
+        } else {
+            if was_over {
+                // Undo brought one back.
+                ensure!(store.has(id), "this document is not there any more");
+                fs::create_dir_all(self.dir.join(id))?;
+            }
+            self.save(&job)?;
+        }
+        let shown = job.shown(0);
+        jobs.open.remove(id);
+        jobs.over.remove(id);
+        if over {
+            jobs.over.insert(id.to_string(), job);
+        } else {
+            jobs.open.insert(id.to_string(), job);
+        }
+        Ok(shown)
+    }
+
+    pub fn pause(&self, assistant: &Assistant, id: &str) -> Result<()> {
+        self.turn(id, &[State::Waiting, State::Running], State::Paused)?;
+        assistant.cancel(JOB);
+        Ok(())
+    }
+
+    pub fn resume(&self, id: &str) -> Result<()> {
+        self.turn(id, &[State::Paused, State::Failed], State::Waiting)?;
+        self.wake.notify_all();
+        Ok(())
+    }
+
+    /// From one of the states to another; from any other nothing happens.
+    fn turn(&self, id: &str, from: &[State], to: State) -> Result<()> {
+        let mut jobs = self.jobs();
+        let job = jobs
+            .open
+            .get_mut(id)
+            .context("this document is not being edited")?;
+        if from.contains(&job.state) {
+            job.state = to;
+            job.error = None;
+            self.save(job)?;
+            (jobs.failures, jobs.tries) = (0, 0);
+        }
+        Ok(())
+    }
+
+    /// Ends the job and removes its files.
+    pub fn stop(&self, assistant: &Assistant, id: &str) -> Result<()> {
+        let mut jobs = self.jobs();
+        jobs.over.remove(id);
+        if jobs.open.contains_key(id) {
+            self.remove(id)?;
+            jobs.open.remove(id);
+        }
+        drop(jobs);
+        assistant.cancel(JOB);
+        Ok(())
+    }
+
+    /// Waits for something to do, for a second at most.
+    pub fn wait(&self) {
+        let jobs = self.jobs();
+        let _ = self.wake.wait_timeout(jobs, Duration::from_secs(1));
+    }
+
+    /// The job whose turn it is, now running.
+    fn take(&self, store: &Store) -> Option<Progress> {
+        let mut jobs = self.jobs();
+        // Deleted for good.
+        jobs.open.retain(|id, _| self.dir.join(id).is_dir());
+        let soon = |since: Instant| since.elapsed() < QUIET;
+        if jobs.ahead > 0 || jobs.quiet_since.is_some_and(soon) {
+            return None;
+        }
+        // One whose document is in the trash waits for it to come back.
+        let active = |j: &&mut Progress| {
+            matches!(j.state, State::Running | State::Waiting) && store.has(&j.doc)
+        };
+        let ready = jobs.open.values_mut().filter(active);
+        let job = ready.min_by_key(|j| (j.state != State::Running, j.began))?;
+        job.state = State::Running;
+        Some(job.clone())
+    }
+
+    /// One question's worth of work; whether there was any.
+    pub fn work(&self, tools: Tools) -> bool {
+        let Some(job) = self.take(tools.store) else {
+            return false;
+        };
+        let began = Instant::now();
+        let read = self.read(tools, &job);
+        let mut jobs = self.jobs();
+        let Some(current) = jobs.open.get(&job.doc) else {
+            return true;
+        };
+        // Paused, stopped or begun anew meanwhile: this answer is not wanted.
+        if current.began != job.began || current.state != State::Running {
+            return true;
+        }
+        if !tools.store.has(&job.doc) {
+            return true;
+        }
+        let mut job = current.clone();
+        let share = job.share();
+        let went_on = match read {
+            Ok(Read::Story(text, shorter)) => {
+                let piece = job.next;
+                if let Some((count, short)) = shorter {
+                    job.notes.shorten(count, short);
+                }
+                job.notes.story.push(Told { piece, text });
+                true
+            }
+            Ok(Read::Changes(found)) => {
+                for (part, found) in found {
+                    job.add(&part, found);
+                }
+                true
+            }
+            Err(e) => {
+                if !Self::failed(&mut jobs, &mut job, &e) {
+                    drop(jobs);
+                    std::thread::sleep(AGAIN);
+                    return true;
+                }
+                false
+            }
+        };
+        if went_on {
+            (jobs.failures, jobs.tries) = (0, 0);
+            job.advance();
+            job.seconds += began.elapsed().as_secs_f64();
+            job.spent_on += (job.share() - share).max(0.0);
+        }
+        self.keep(&mut jobs, job);
+        true
+    }
+
+    /// Stores a job after a step.
+    fn keep(&self, jobs: &mut Jobs, mut job: Progress) {
+        let id = job.doc.clone();
+        if !self.dir.join(&id).is_dir() {
+            // Deleted for good.
+            jobs.open.remove(&id);
+            return;
+        }
+        if job.state == State::Done && job.open_changes() == 0 && self.remove(&id).is_ok() {
+            jobs.open.remove(&id);
+            jobs.over.insert(id, job);
+            return;
+        }
+        let notes = job.strategy == Strategy::Thorough && job.round == Round::Story;
+        let saved = self.save(&job).and_then(|()| match notes {
+            true => self.save_notes(&job),
+            false => Ok(()),
+        });
+        if let Err(e) = saved {
+            eprintln!("editing: {e:#}");
+            job.state = State::Failed;
+            job.error =
+                Some("the changes cannot be saved; make room on the disk, then go on".into());
+        }
+        jobs.open.insert(id, job);
+    }
+
+    /// What to do after an error. `false`: ask the same again, else the job was
+    /// changed.
+    fn failed(jobs: &mut Jobs, job: &mut Progress, error: &anyhow::Error) -> bool {
+        let code = error.downcast_ref::<Fault>().map(|f| f.code);
+        // Somebody went first, the model was let go or the program is ending:
+        // the piece is not to blame.
+        if code == Some(CANCELLED) {
+            return false;
+        }
+        if code == Some(TOO_LONG) {
+            if let Some(halves) = text::halve(&job.pieces[job.next], &job.texts) {
+                job.pieces.splice(job.next..=job.next, halves);
+                for told in job.notes.story.iter_mut().filter(|t| t.piece > job.next) {
+                    told.piece += 1;
+                }
+                return true;
+            }
+        }
+        // The message can only hold what the helper says, never the text.
+        eprintln!("editing: {error:#}");
+        jobs.tries += 1;
+        if jobs.tries < 2 {
+            return false;
+        }
+        jobs.tries = 0;
+        jobs.failures += 1;
+        job.skipped.push(job.next);
+        if jobs.failures < FAILURES.min(job.pieces.len()) {
+            job.advance();
+            return true;
+        }
+        // Not this piece: the helper. Those that failed come again.
+        jobs.failures = 0;
+        while job.skipped.last() == Some(&job.next) {
+            job.skipped.pop();
+            if job.next == 0 || job.skipped.last() != Some(&(job.next - 1)) {
+                break;
+            }
+            job.next -= 1;
+        }
+        job.state = State::Failed;
+        job.error = Some(format!("the assistant did not work: {error:#}"));
+        true
+    }
+
+    /// Asks about the next piece.
+    fn read(&self, tools: Tools, job: &Progress) -> Result<Read> {
+        let spec = spec(tools, &job.model)?;
+        let model = tools.models.path(spec);
+        let ticket = tools.assistant.job(JOB);
+        // Between taking the job and here somebody may have gone ahead.
+        ensure!(self.jobs().ahead == 0, Fault::new(CANCELLED, "cancelled"));
+        let reader = Reader {
+            assistant: tools.assistant,
+            model: &model,
+            job: &ticket,
+        };
+        let language = languages::get(&job.lang).name;
+        let parts = &job.pieces[job.next];
+        if job.round == Round::Story {
+            return story(&reader, job, parts, language);
+        }
+        // The first time the text as it is, then as it would become.
+        let again = job.round == Round::Again;
+        let now: Vec<_> = parts
+            .iter()
+            .map(|part| match again {
+                true => job.edited(part),
+                false => (
+                    job.texts[part.block][part.from..part.to].to_string(),
+                    Vec::new(),
+                ),
+            })
+            .collect();
+        let all: Vec<&str> = now.iter().map(|(text, _)| text.as_str()).collect();
+        let previous = job.next.checked_sub(1).and_then(|n| job.pieces[n].last());
+        let previous = previous.map(|part| job.edited(part).0).unwrap_or_default();
+        let piece = Piece {
+            language,
+            notes: job.notes.told(&all.join("\n")),
+            story: job.notes.told_before(job.next),
+            before: &previous,
+            paragraphs: all,
+        };
+        let asked = reader.propose(&questions::brief(&job.rules, &job.wish), &piece)?;
+        let whole = job.texts.join("\n").to_lowercase();
+        let refused: HashSet<(String, String)> = job
+            .changes
+            .iter()
+            .filter(|c| c.state == Decision::Rejected)
+            .map(|c| (c.old.clone(), c.new.clone()))
+            .collect();
+        let mut out = Vec::new();
+        for (i, (part, (text, places))) in parts.iter().zip(&now).enumerate() {
+            let against = Against {
+                text,
+                whole: &whole,
+                notes: &job.notes,
+                level: job.rules.level,
+                refused: &refused,
+            };
+            let mut found = Vec::new();
+            for one in asked.iter().filter(|a| a.at == i + 1) {
+                for mut change in check::check(one, &against).unwrap_or_default() {
+                    let Some(place) = placed_back(&change.place, places) else {
+                        continue;
+                    };
+                    let at = part.from + place.start;
+                    let known = |c: &Change| (c.p, c.at, &c.new) == (part.block, at, &change.new);
+                    if job.doubted.iter().any(known) {
+                        continue;
+                    }
+                    let wanted = job.strategy == Strategy::Quick
+                        || reader.agrees(text, &change, job.rules.level)?;
+                    change.place = place;
+                    found.push((change, wanted));
+                }
+            }
+            out.push((part.clone(), found));
+        }
+        Ok(Read::Changes(out))
+    }
+}
+
+/// What happens in a piece. When the notes have become too long, their older
+/// half is told again in fewer words.
+fn story(reader: &Reader, job: &Progress, parts: &[Part], language: &str) -> Result<Read> {
+    let text = |p: &Part| job.texts[p.block][p.from..p.to].trim();
+    let text: Vec<&str> = parts.iter().map(text).collect();
+    let told = reader.tell(language, &text.join("\n\n"))?;
+    let shorter = match job.notes.too_long(STORY) {
+        Some(old) => {
+            let all: Vec<&str> = old.iter().map(|t| t.text.as_str()).collect();
+            Some((old.len(), reader.tell(language, &all.join("\n"))?))
+        }
+        None => None,
+    };
+    Ok(Read::Story(told, shorter))
+}

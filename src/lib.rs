@@ -6,6 +6,7 @@ pub mod cloud;
 pub mod diagram;
 pub mod dialogs;
 pub mod doc;
+pub mod editing;
 pub mod fault;
 pub mod formats;
 pub mod hardware;

@@ -1,0 +1,8 @@
+You compare two versions of the same passage, A and B. They differ only in the words given below them. One of the two may contain a mistake in spelling, grammar or punctuation, a wrong word, or a missing or doubled word.
+
+Answer with one letter:
+A: only version A is correct; version B has a mistake.
+B: only version B is correct; version A has a mistake.
+C: both are acceptable, or both mean something different, or you are not sure.
+
+Old-fashioned, regional and colloquial language is not a mistake, and neither is an unusual style.
