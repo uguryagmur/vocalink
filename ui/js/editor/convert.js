@@ -43,11 +43,12 @@ function toBlock(node) {
   let block = made.get(node);
   if (block) return block;
   block = { style: node.attrs.style, runs: [] };
-  const { align, list, level, indent, line } = node.attrs;
+  const { align, list, level, indent, line, rtl } = node.attrs;
   if (align) block.align = align;
   if (list) block.list = { kind: list, level };
   if (indent) block.indent = indent;
   if (line) block.line = line;
+  if (rtl !== null) block.rtl = rtl;
   let marks = null;
   node.forEach((child) => {
     const text = child.isText ? child.text : child.type.spec.leafText(child);
@@ -109,20 +110,14 @@ const BLOCKS = "p, div, h1, h2, h3, h4, h5, h6, ul, ol, li";
 export function tidyHtml(html) {
   if (html.includes("data-pm-slice") || !/<(table|br)\b/i.test(html)) return html;
   const { body } = new DOMParser().parseFromString(html, "text/html");
-  // A paragraph for each row, a tab between its cells. Inner tables first.
+  // Inner tables first. A table of one-line cells becomes a paragraph for each
+  // row, a tab between its cells; any other (a page's layout, a contract in two
+  // columns) its paragraphs one after the other.
   for (const table of [...body.querySelectorAll("table")].reverse()) {
-    const rows = [...table.rows].map((row) => {
-      const line = body.ownerDocument.createElement("p");
-      [...row.cells].forEach((cell, i) => {
-        if (i) line.append(TAB);
-        for (const inner of [...cell.querySelectorAll(BLOCKS)].reverse()) inner.replaceWith(" ", ...inner.childNodes, " ");
-        const first = line.childNodes.length;
-        line.append(...cell.childNodes);
-        trim([...line.childNodes].slice(first));
-      });
-      return line;
-    });
-    table.replaceWith(...(table.caption ? [...table.caption.childNodes] : []), ...rows);
+    const rows = [...table.rows];
+    const tabbed = rows.some((row) => row.cells.length > 1) && rows.every((row) => [...row.cells].every(oneLine));
+    const out = tabbed ? rows.map(tabbedRow) : rows.flatMap((row) => [...row.cells].flatMap(paragraphs));
+    table.replaceWith(...(table.caption ? [...table.caption.childNodes] : []), ...out);
   }
   // Google Docs writes an empty line as a <br> between paragraphs, where it
   // would become a paragraph that holds a line break: two empty lines.
@@ -133,9 +128,50 @@ export function tidyHtml(html) {
     return node;
   };
   const between = [...body.querySelectorAll("br")].filter((br) =>
-    !br.closest("p, h1, h2, h3, h4, h5, h6, li") && block(beside(br, "previousSibling")) && block(beside(br, "nextSibling")));
+    !br.closest("p, h1, h2, h3, h4, h5, h6, li") && !/page-break-before:\s*always/i.test(br.getAttribute("style")) && block(beside(br, "previousSibling")) && block(beside(br, "nextSibling")));
   for (const br of between) br.replaceWith(body.ownerDocument.createElement("p"));
   return body.innerHTML;
+}
+
+function oneLine(cell) {
+  const blocks = [...cell.querySelectorAll(BLOCKS)].filter((el) => !el.querySelector(BLOCKS));
+  if (blocks.length > 1 || (blocks.length && blocks[0].textContent.trim() !== cell.textContent.trim())) return false;
+  // A <br> with nothing after it only holds the line open.
+  return [...cell.querySelectorAll("br")].every((br) => {
+    const rest = br.ownerDocument.createRange();
+    rest.setStartAfter(br);
+    rest.setEnd(cell, cell.childNodes.length);
+    return !rest.toString().trim();
+  });
+}
+
+function tabbedRow(row) {
+  const line = row.ownerDocument.createElement("p");
+  [...row.cells].forEach((cell, i) => {
+    if (i) line.append(TAB);
+    for (const inner of [...cell.querySelectorAll(BLOCKS)].reverse()) inner.replaceWith(" ", ...inner.childNodes, " ");
+    const first = line.childNodes.length;
+    line.append(...cell.childNodes);
+    trim([...line.childNodes].slice(first));
+  });
+  return line;
+}
+
+// What a cell holds, as paragraphs: loose words get one of their own.
+function paragraphs(cell) {
+  const out = [];
+  let loose = null;
+  for (const node of [...cell.childNodes]) {
+    if (node.matches?.(BLOCKS)) {
+      out.push(node);
+      loose = null;
+    } else if (loose || node.textContent.trim() || node.matches?.("br, img") || node.querySelector?.("br")) {
+      if (!loose) out.push((loose = cell.ownerDocument.createElement("p")));
+      loose.append(node);
+    }
+  }
+  for (const el of out) trim([el]);
+  return out;
 }
 
 // The white space around what a cell holds is how its HTML was laid out.

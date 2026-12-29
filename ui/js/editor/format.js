@@ -3,7 +3,7 @@
 // false when the kind of document cannot hold it.
 
 import { TextSelection } from "../../vendor/prosemirror.js";
-import { isLink, schema, startsRtl } from "./schema.js";
+import { isLink, isRtl, schema } from "./schema.js";
 import { textSlice } from "./convert.js";
 import { inlinePairs, lines } from "./markdown.js";
 import { allListed, blocksIn, indentRich, indentSource, lineList, setList, setListSource } from "./lists.js";
@@ -173,7 +173,7 @@ export function setAlign(session, state, align) {
   if (session.mode !== "rich") return false;
   const { from, to } = state.selection;
   const tr = state.tr;
-  for (const { node, pos } of blocksIn(state.doc, from, to)) tr.setNodeMarkup(pos, null, { ...node.attrs, align: align === (startsRtl(node.textContent) ? "right" : "left") ? null : align });
+  for (const { node, pos } of blocksIn(state.doc, from, to)) tr.setNodeMarkup(pos, null, { ...node.attrs, align: align === (isRtl(node) ? "right" : "left") ? null : align });
   return tr;
 }
 
@@ -376,7 +376,7 @@ export function active(session, state) {
   };
   if (rich) {
     const { attrs } = $from.parent;
-    Object.assign(out, { style: attrs.style, align: attrs.align || (startsRtl($from.parent.textContent) ? "right" : "left"), list: attrs.list || "", line: attrs.line || 0, indent: attrs.list ? attrs.level : attrs.indent });
+    Object.assign(out, { style: attrs.style, align: attrs.align || (isRtl($from.parent) ? "right" : "left"), list: attrs.list || "", line: attrs.line || 0, indent: attrs.list ? attrs.level : attrs.indent });
     const marks = empty ? state.storedMarks || $from.marks() : state.doc.resolve(from).marksAcross(state.doc.resolve(to)) || [];
     for (const mark of marks) {
       if (mark.type.name === "font") out.font = mark.attrs.name;

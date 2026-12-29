@@ -87,7 +87,8 @@ function remove(toast, next) {
   toast.remove();
   front(next || undefined);
   if (!had) return;
-  if (next) next.querySelector("button:not(.more)").focus();
+  // Its ×, not its first button: a second Enter must not undo something.
+  if (next) next.querySelector(".shut").focus();
   else home();
 }
 

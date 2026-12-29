@@ -21,6 +21,9 @@ const alignOf = (el) => (el.getAttribute("data-align") === "left" ? "left" : ALI
 // Whether the first letter is one of a script written from right to left.
 export const startsRtl = (text) => /^[^\p{L}\u200e\u200f]*(?!\u200e)(?:\u200f|(?=[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}])\p{L})/u.test(text);
 
+// The side a paragraph starts on: what its file says, else its first letter.
+export const isRtl = (node) => node.attrs.rtl ?? startsRtl(node.textContent);
+
 // The only addresses a link may have: the rule of `safe_link` in src/doc.rs.
 export const isLink = (url) => typeof url === "string" && /^(https?:\/\/|mailto:)[^\x00-\x1f\x7f-\x9f]*$/i.test(url)
   && new TextEncoder().encode(url).length <= 2048;
@@ -29,13 +32,14 @@ export const LISTS = ["bullet", "number"];
 const within = (n, low, high) => (Number.isFinite(n) && n >= low && n <= high ? n : null);
 
 // The paragraph attributes of a block of JSON or of the page: what is unknown is dropped.
-export function blockAttrs({ style, align, list, indent, line }) {
+export function blockAttrs({ style, align, list, indent, line, rtl }) {
   const kind = LISTS.includes(list?.kind) ? list.kind : null;
   return {
     style, align: align ?? null, list: kind,
     level: (kind && within(list.level, 0, 8)) || 0,
     indent: (!kind && Number.isInteger(indent) && within(indent, 1, 8)) || 0,
     line: within(line, 0.5, 10),
+    rtl: typeof rtl === "boolean" ? rtl : null,
   };
 }
 
@@ -74,6 +78,7 @@ function attrsOf(el, style) {
     style, align: alignOf(el), list: listOf(el),
     indent: own ? +own : Math.min(8, Math.round(inches(el.style.marginLeft) / 0.5)),
     line: +el.getAttribute("data-line") || spacingOf(el.style.lineHeight),
+    rtl: { rtl: true, ltr: false }[el.getAttribute("data-dir")],
   });
 }
 
@@ -90,14 +95,16 @@ export const schema = new Schema({
       content: "inline*",
       attrs: {
         style: { default: "p" }, align: { default: null }, list: { default: null }, level: { default: 0 },
-        indent: { default: 0 }, line: { default: null },
+        indent: { default: 0 }, line: { default: null }, rtl: { default: null },
       },
       // Pasting a heading into an empty line keeps it a heading.
       defining: true,
       toDOM(node) {
-        const { style, align, list, level, indent, line } = node.attrs;
-        // Each paragraph is read the way its own first letter says.
+        const { style, align, list, level, indent, line, rtl } = node.attrs;
+        // Each paragraph is read the way its own first letter says, unless its
+        // file says otherwise.
         const attrs = { dir: "auto" };
+        if (rtl !== null) attrs.dir = attrs["data-dir"] = rtl ? "rtl" : "ltr";
         const css = [];
         if (align === "left") attrs["data-align"] = align;
         if (align) css.push(`text-align: ${align}`);

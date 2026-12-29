@@ -5,6 +5,8 @@ import { dialog } from "../core/dialogs.js";
 import { h } from "../core/dom.js";
 
 const SOON = 700, RETRY = 3000;
+// How long a file may take to say whether it is there: a drive can hang.
+const PATIENCE = 3000;
 const MISSING = "The file is gone. Save it again, save it somewhere else, or keep it in VocalInk.";
 // Files that are written down rather than opened.
 const SOUND = /\.(wav|mp3|m4a|ogg|oga|opus|flac|aac|weba)$/i;
@@ -28,14 +30,32 @@ export function createDocs(app) {
     app.prefs.set("tabs", JSON.stringify(order));
     app.prefs.set("doc", current);
   }
-  // Messages about one document leave the screen with it.
+  // Messages about one document leave the screen with it. Those that stay
+  // until they are closed come back with it, while they are true. `about`
+  // names what would end that.
   let said = [];
-  function say(id, text, options) {
-    said.push({ id, toast: app.message(text, options) });
+  function say(id, text, options = {}, about) {
+    said = said.filter((m) => m.id !== id || m.text !== text);
+    const m = { id, text, options, about };
+    if (id === current) put(m);
+    if (options.sticky || options.kind === "error") said.push(m);
+  }
+  function put(m) {
+    m.toast = app.message(m.text, { ...m.options, dismissed: () => (said = said.filter((x) => x !== m)) });
+  }
+  function forget(id, ...about) {
+    said = said.filter((m) => {
+      if (m.id !== id || (about.length && !about.includes(m.about))) return true;
+      m.toast?.close();
+      return false;
+    });
   }
   function hush() {
-    for (const { id, toast } of said) if (id !== current) toast.close();
-    said = said.filter((m) => m.id === current);
+    for (const m of said) {
+      if (m.id === current) continue;
+      m.toast?.close();
+      m.toast = null;
+    }
   }
 
   function listed() {
@@ -104,6 +124,7 @@ export function createDocs(app) {
     open.delete(old.id);
     if (current === old.id) display(doc.id);
     app.editor.close(old.id);
+    forget(old.id);
     if (later) save(next);
     listed();
     say(doc.id, `This document was also changed in another window. What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
@@ -143,6 +164,7 @@ export function createDocs(app) {
     current = id;
     app.editor.show(id);
     hush();
+    for (const m of said) if (m.id === id && !m.toast) put(m);
     remember();
     app.emit("document", id);
   }
@@ -165,7 +187,8 @@ export function createDocs(app) {
     if (open.get(id) !== entry || entry.changes !== entry.saved) return;
     if (Boolean(entry.gone) !== now.gone) {
       entry.gone = now.gone;
-      if (now.gone) say(id, MISSING, { kind: "error", sticky: true });
+      if (now.gone) say(id, MISSING, { kind: "error", sticky: true }, "gone");
+      else forget(id, "gone");
       listed();
       app.emit("changed", id);
     }
@@ -210,6 +233,7 @@ export function createDocs(app) {
         app.emit("document", null);
       }
     } else app.editor.close(id);
+    forget(id);
     listed();
   }
 
@@ -227,9 +251,13 @@ export function createDocs(app) {
       return true;
     }
     // A program that has stopped has nothing left to ask about.
-    const state = doc.home.kind === "file" && (await app.api(`/api/docs/${id}/state`).catch((e) => {
-      if (e.code !== "gone") throw e;
-    }));
+    // No answer in time: go on as if the file were there.
+    const state = doc.home.kind === "file" && (await Promise.race([
+      app.api(`/api/docs/${id}/state`).catch((e) => {
+        if (e.code !== "gone") throw e;
+      }),
+      new Promise((done) => setTimeout(done, PATIENCE)),
+    ]));
     if (state?.gone) {
       show(id);
       return Boolean(await missing(id, own));
@@ -267,6 +295,7 @@ export function createDocs(app) {
     const { home } = await app.api(`/api/docs/${id}/keep`, { method: "POST" });
     const entry = open.get(id);
     if (entry) Object.assign(entry, { gone: false }).doc.home = home;
+    forget(id, "gone", "save");
     listed();
   }
 
@@ -280,9 +309,9 @@ export function createDocs(app) {
 
   // ---------------------------------------------------------------- files
 
-  function notes(list, id) {
+  function notes(list, id, about) {
     if (!list?.length) return;
-    if (id) say(id, list.join(" "), { sticky: true });
+    if (id) say(id, list.join(" "), { sticky: true }, about);
     else app.message(list.join(" "), { sticky: true });
   }
 
@@ -394,10 +423,11 @@ export function createDocs(app) {
     if (answer.dialog === false) return (await exportDoc(id, format)) && "exported";
     entry.gone = false;
     entry.doc.home = answer.home;
+    forget(id, "gone", "save");
     listed();
     app.emit("changed", id);
     say(id, `Saved as ${answer.home.path}`, { kind: "done" });
-    notes(answer.notes, id);
+    notes(answer.notes, id, "save");
     return true;
   }
 
@@ -414,16 +444,17 @@ export function createDocs(app) {
       const answer = await app.api(`/api/docs/${id}/save`, { method: "POST", json: { force } });
       entry.gone = false;
       entry.doc.home = answer.home;
+      forget(id, "gone", "save");
       listed();
       app.emit("changed", id);
-      notes(answer.notes, id);
+      notes(answer.notes, id, "save");
       return true;
     } catch (e) {
       if (e.code === "no_file") return saveAs(id);
       if (e.code === "file_gone") return missing(id, own);
       if (e.code === "gone") throw e;
       if (e.code !== "changed_on_disk") {
-        say(id, e.message, { kind: "error" });
+        say(id, e.message, { kind: "error" }, "save");
         return false;
       }
       const choice = await app.ask({

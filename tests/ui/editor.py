@@ -1130,6 +1130,14 @@ def test_right_to_left(open_page):
     p.open([block("Hello")])
     p.js("editor.setAlign('left')")
     equal("left is the usual side elsewhere", p.blocks()[0].get("align"), None)
+    # What a Word file says wins over the letters, and is kept.
+    p.open([{**block("iPhone مرحبا"), "rtl": True}, {**block("مرحبا"), "rtl": False}])
+    equal("the file's direction is shown", p.js(directions), ["rtl", "ltr"])
+    p.cursor(0, 0)
+    p.js("editor.setAlign('left')")
+    equal("and counts for the side chosen", p.blocks()[0].get("align"), "left")
+    p.type("x")
+    equal("and is kept", [b.get("rtl") for b in p.blocks()], [True, False])
     p.js("document.querySelector('#mount').dir = 'ltr'")
     p.open("# عنوان\n- بند\n- [x] تم\nplain", mode="markdown", focus=False)
     equal("Markdown lines too", p.js(directions), ["rtl", "rtl", "rtl", "ltr"])
@@ -1162,7 +1170,17 @@ def test_paste_table_and_blank_lines(open_page):
     p = open_page()
     p.open()
     p.js(PASTE, "<p>before</p><table><tr><th>Name</th><th>Age</th></tr>\n<tr><td><p>Ann</p><p>Lee</p></td><td>\n <p>7</p>\n</td></tr><tr><td></td><td><b>8</b></td></tr></table><p>after</p>")
-    equal("a table is one paragraph per row", p.texts(), ["before", "Name\tAge", "Ann Lee\t7", "\t8", "after"])
+    equal("cells of several paragraphs stay paragraphs", p.texts(), ["before", "Name", "Age", "Ann", "Lee", "7", "8", "after"])
+    p.open()
+    p.js(PASTE, "<table><tr><th>Name</th><th>Age</th></tr><tr><td><p>Ann</p></td><td>\n <p>7<br></p>\n</td></tr><tr><td></td><td><b>8</b></td></tr></table>")
+    equal("a table of one-line cells is one paragraph per row", p.texts(), ["Name\tAge", "Ann\t7", "\t8"])
+    p.open()
+    p.js(PASTE, "<table><tr><td><h2>News</h2><p>One.</p><ul><li>item</li></ul>loose <b>words</b></td></tr><tr><td>Two.</td></tr></table>")
+    equal("a layout table gives its paragraphs", p.texts(), ["News", "One.", "item", "loose words", "Two."])
+    equal("with what they were", [(b["style"], bool(b.get("list"))) for b in p.blocks()[:3]], [("h2", False), ("p", False), ("p", True)])
+    p.open()
+    p.js(PASTE, '<p>a</p><br style="mso-special-character:line-break;page-break-before:always"><p>b</p>')
+    check("a page break between paragraphs stays", "\f" in "".join(p.texts()), p.texts())
     p.open()
     p.js(PASTE, '<meta charset="utf-8"><b style="font-weight:normal" id="docs-internal-guid-1"><p dir="ltr"><span>one</span></p><br><p dir="ltr"><span>two</span></p><br><br><p><span>three<br>four</span></p></b>')
     equal("Google Docs' empty lines are not doubled", p.texts(), ["one", "", "two", "", "", "three\nfour"])
@@ -1269,6 +1287,60 @@ def test_file_questions_and_messages(open_page):
     p.js("(id) => app.docs.close(id, null)", p.js("app.docs.current.id"))
     shutil.rmtree(folder)
     close_app(p)
+
+
+def test_messages_about_a_file_come_back(open_page):
+    p = app_page(open_page)
+    folder = Path(tempfile.mkdtemp(prefix="vocalink-back-"))
+    file = folder / "a.txt"
+    file.write_text("words\n")
+    first = open_file(p, file)
+    file.unlink()
+    p.js(FOCUS)
+    until(p, "document.querySelector('#toasts').childElementCount")
+    other = p.js("app.docs.create()")
+    equal("it leaves with its document", toasts(p), [])
+    p.js("(id) => app.docs.open(id)", first)
+    check("and comes back with it", any("The file is gone" in t for t in toasts(p)), toasts(p))
+    p.locator("#toasts").get_by_role("button", name="Close message").click()
+    p.js("(id) => app.docs.open(id)", other)
+    p.js("(id) => app.docs.open(id)", first)
+    equal("but not once it was closed", toasts(p), [])
+    p.js("void app.docs.save()")
+    p.wait_for_selector("dialog[open]")
+    p.locator("dialog[open]").get_by_role("button", name="Save it again").click()
+    until(p, "!app.docs.current.unsaved")
+    shutil.rmtree(folder)
+    close_app(p)
+
+
+def test_a_file_that_does_not_answer(open_page):
+    p = app_page(open_page)
+    folder = Path(tempfile.mkdtemp(prefix="vocalink-hung-"))
+    file = folder / "a.txt"
+    file.write_text("words\n")
+    open_file(p, file)
+    # A network drive that hangs: the question is never answered.
+    p.context.route("**/state", lambda route: None)
+    p.js("void app.docs.close().then(() => (window.closed_ = true))")
+    until(p, "window.closed_")
+    check("closing goes on without an answer", True)
+    shutil.rmtree(folder)
+    p.context.close()
+
+
+def test_closing_a_card_by_keyboard(open_page):
+    p = app_page(open_page)
+    p.js("""import('/js/core/dialogs.js').then(({message}) => {
+        message('older', {sticky: true, actions: [{label: 'Undo', run: () => (window.undone = true)}]});
+        message('newer', {sticky: true}) })""")
+    until(p, "document.querySelector('#toasts').childElementCount === 2")
+    p.locator("#toasts > :last-child .shut").focus()
+    p.keyboard.press("Enter")
+    equal("the next card's × has the keyboard, not its Undo", p.js("document.activeElement.getAttribute('aria-label')"), "Close message")
+    p.keyboard.press("Enter")
+    check("so a second Enter undoes nothing", not p.js("window.undone"))
+    p.close()
 
 
 def test_formats_for_word_documents(open_page):

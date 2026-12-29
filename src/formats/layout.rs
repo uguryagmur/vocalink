@@ -17,6 +17,8 @@ pub(super) struct Layout {
     /// The list, 0 for explicitly none.
     pub list: Option<u32>,
     pub level: Option<u8>,
+    /// Written from right to left.
+    pub bidi: Option<bool>,
     /// Left indent in twips.
     pub left: Option<i64>,
     /// Line height in 240ths of a line, and whether it is a multiple at all
@@ -36,6 +38,7 @@ impl Layout {
         };
         let spacing = child(p, "spacing");
         Layout {
+            bidi: child(p, "bidi").map(|n| !matches!(val(n), Some("0" | "false" | "off"))),
             list: list("numId"),
             level: list("ilvl").map(|l| l.min(u32::from(DEEPEST_LEVEL)) as u8),
             left: child(p, "ind").and_then(|i| number(i, "left").or_else(|| number(i, "start"))),
@@ -49,6 +52,7 @@ impl Layout {
     /// This on top of `base`.
     fn over(&self, base: &Layout) -> Layout {
         Layout {
+            bidi: self.bidi.or(base.bidi),
             list: self.list.or(base.list),
             level: self.level.or(base.level),
             left: self.left.or(base.left),
@@ -179,7 +183,7 @@ fn edit(props: &mut Props, name: &str, drop: &[&str], add: &[(&str, String)]) {
     }
 }
 
-fn style_of(props: &Props) -> Option<&str> {
+pub(super) fn style_of(props: &Props) -> Option<&str> {
     let found = props.iter().find(|p| p.0 == "pStyle")?;
     attr(&found.1, "w:val")
 }

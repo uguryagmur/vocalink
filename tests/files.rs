@@ -410,6 +410,53 @@ fn uploaded_files_are_drafts_and_binary_ones_are_refused() {
     assert_eq!(upload("broken.docx", b"not a Word file").status, 400);
 }
 
+/// One word of an Arabic contract changes: nothing else in the file may.
+#[cfg(target_os = "linux")]
+#[test]
+fn one_word_of_an_arabic_contract_changes_only_that_word() {
+    let server = start();
+    let sample = fs::read("tests/samples/arabic.docx").unwrap();
+    let before = part(&sample, "word/document.xml");
+    let file = server.data().join("contract.docx");
+    for (from, to) in [
+        ("المستأجر", "المشتري"),
+        ("القاهرة", "الرياض"),
+        ("iPhone", "iPad"),
+        ("العداد", "المياه"),
+        ("التأمين", "الضمان"),
+        ("1500", "1750"),
+        ("Acme", "Apex"),
+    ] {
+        fs::write(&file, &sample).unwrap();
+        let mut doc = open(&server, &file);
+        let blocks = doc["blocks"].as_array_mut().unwrap();
+        let run = blocks
+            .iter_mut()
+            .flat_map(|b| b["runs"].as_array_mut().unwrap())
+            .find(|r| r["text"].as_str().unwrap().contains(from))
+            .unwrap();
+        run["text"] = run["text"].as_str().unwrap().replace(from, to).into();
+        put(&server, &doc);
+        ok(save(&server, &doc));
+        let after = part(&fs::read(&file).unwrap(), "word/document.xml");
+        assert_eq!(after, before.replace(from, to), "{from}");
+        fs::remove_file(&file).unwrap();
+        ok(server.request("DELETE", &format!("/api/docs/{}", id(&doc)), b""));
+    }
+}
+
+/// A Turkish user's file is searched by Turkish rules.
+#[test]
+fn a_file_from_outside_takes_the_language_of_the_app() {
+    let server = start();
+    ok(server.request("PATCH", "/api/settings", br#"{"language":"tr"}"#));
+    let file = server.data().join("story.txt");
+    fs::write(&file, "IŞIK\n").unwrap();
+    assert_eq!(open(&server, &file)["settings"]["lang"], "tr");
+    let reply = ok(server.request("POST", "/api/files/upload?name=a.txt", b"one"));
+    assert_eq!(reply["docs"][0]["settings"]["lang"], "tr");
+}
+
 /// `vocalink FILE` while it is running: the running one shows the file.
 #[test]
 fn a_second_start_hands_its_files_over() {

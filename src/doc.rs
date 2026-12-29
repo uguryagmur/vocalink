@@ -78,6 +78,10 @@ pub struct Block {
     /// Line spacing; the document's normal one when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<f32>,
+    /// The direction the file gives the paragraph, where its letters alone would
+    /// not tell. Only for showing: saving goes by the file itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtl: Option<bool>,
     #[serde(default)]
     pub runs: Vec<Run>,
 }

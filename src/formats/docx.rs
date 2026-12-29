@@ -7,7 +7,7 @@
 //! she changed is rewritten. The imported file itself is never modified.
 
 use super::{
-    layout::{attr, lay_out, list_of, set_list, Layout, Layouts},
+    layout::{attr, lay_out, list_of, set_list, style_of, Layout, Layouts},
     looks::SCALES,
     markdown::as_rich,
     numbering::{Item, Lists, Numbering, State},
@@ -330,24 +330,40 @@ fn starts_rtl(text: &str) -> Option<bool> {
     })
 }
 
-fn block_rtl(block: &Block) -> Option<bool> {
-    starts_rtl(
-        &block
-            .runs
-            .iter()
-            .map(|r| r.text.as_str())
-            .collect::<String>(),
-    )
+fn text_of_runs(runs: &[Run]) -> String {
+    runs.iter().map(|r| r.text.as_str()).collect()
 }
 
-/// `w:jc` for this alignment. In a right-to-left paragraph the sides are named
-/// by where the line starts and ends.
+fn block_rtl(block: &Block) -> Option<bool> {
+    starts_rtl(&text_of_runs(&block.runs))
+}
+
+fn has_rtl(text: &str) -> bool {
+    text.chars()
+        .any(|c| starts_rtl(c.encode_utf8(&mut [0; 4])) == Some(true))
+}
+
+/// The direction of each character of typed text: a letter's own, else that of
+/// the letter before it, or after it at the start. `None`: there is no letter.
+fn directions(text: &[char]) -> Vec<Option<bool>> {
+    let own = |c: &char| starts_rtl(c.encode_utf8(&mut [0; 4]));
+    let mut last = text.iter().find_map(own);
+    text.iter()
+        .map(|c| {
+            last = own(c).or(last);
+            last
+        })
+        .collect()
+}
+
+/// `w:jc` for this alignment. In a right-to-left paragraph Word swaps the sides:
+/// "left" is where lines start, on the right of the page.
 fn jc(align: Option<&str>, rtl: bool) -> Option<&'static str> {
     match align {
         Some("center") => Some("center"),
-        Some("right") if rtl => Some("start"),
+        Some("right") if rtl => Some("left"),
         Some("right") => Some("right"),
-        Some("left") if rtl => Some("end"),
+        Some("left") if rtl => Some("right"),
         Some("justify") => Some("both"),
         _ => None,
     }
@@ -363,8 +379,8 @@ fn set_bidi(props: &mut Props, rtl: bool) {
 
 /// Word takes a right-to-left run's bold, italic and size from the properties
 /// for complex scripts.
-fn direct_run(props: &mut Props, text: &str) {
-    let Some(rtl) = starts_rtl(text) else {
+fn direct_run(props: &mut Props, rtl: Option<bool>) {
+    let Some(rtl) = rtl else {
         return;
     };
     if !rtl {
@@ -406,7 +422,7 @@ fn plain_paragraph(block: &Block, props: Props, rels: &mut Rels) -> String {
             let style = r#"<w:rStyle w:val="Hyperlink"/>"#;
             props.push(("rStyle".into(), style.into()));
         }
-        direct_run(&mut props, &run.text);
+        direct_run(&mut props, starts_rtl(&run.text));
         out.push_str("<w:r>");
         out.push_str(&props_xml("rPr", props, RPR));
         text_xml(&mut out, &run.text);
@@ -733,6 +749,12 @@ struct Reader<'x> {
 }
 
 impl Reader<'_> {
+    /// Whether the paragraph or else its style says right to left.
+    fn bidi(&self, props: Option<Node>, style: Option<&str>) -> bool {
+        let own = Layout::read(props).bidi;
+        own.or(self.layouts.of(style).bidi) == Some(true)
+    }
+
     fn add(&mut self, out: &mut Vec<Atom>, atom: Atom) {
         self.atoms += 1;
         self.opaque += usize::from(matches!(atom.piece, Piece::Opaque { .. }));
@@ -948,7 +970,7 @@ impl Reader<'_> {
                     {
                         self.kept.insert("exact line spacing");
                     }
-                    let bidi = flag(p, "bidi") == Some(true);
+                    let bidi = self.bidi(Some(p), style_id);
                     align = match child(p, "jc").and_then(val) {
                         Some("center") => Some("center".into()),
                         // Sides are swapped there: "left" and "start" are where
@@ -977,6 +999,13 @@ impl Reader<'_> {
                         }),
                     }
                 }
+                let bidi = self.bidi(props, style_id);
+                // Said only where the page could not tell from the letters.
+                let rtl = if bidi {
+                    Some(true)
+                } else {
+                    has_rtl(&text_of_runs(&runs)).then_some(false)
+                };
                 self.paras.push(Para {
                     base,
                     xml: node.range(),
@@ -990,6 +1019,7 @@ impl Reader<'_> {
                         list,
                         indent,
                         line,
+                        rtl,
                         runs,
                     },
                 });
@@ -1572,13 +1602,18 @@ fn new_props(
             }
         }
     }
-    // Its direction is that of its own letters, not of the neighbour's.
-    direct_run(&mut props, &run.text);
     props
 }
 
-/// Paragraph properties of `para`, brought up to date with `block`.
-fn paragraph_props(para: &Para, block: &Block, style: Option<&str>, layouts: &Layouts) -> Props {
+/// Paragraph properties of `para`, brought up to date with `block`. `added`
+/// says that the block is a new paragraph which only takes after `para`.
+fn paragraph_props(
+    para: &Para,
+    block: &Block,
+    style: Option<&str>,
+    layouts: &Layouts,
+    added: bool,
+) -> Props {
     let mut props = para.props.clone();
     if block.style != para.block.style {
         props.retain(|(n, _)| !matches!(n.as_str(), "pStyle" | "outlineLvl" | "numPr"));
@@ -1589,19 +1624,41 @@ fn paragraph_props(para: &Para, block: &Block, style: Option<&str>, layouts: &La
             ));
         }
     }
-    // The direction is that of the text: written only where the text changed it,
-    // or where a right-to-left one has none.
-    let (was, is) = (block_rtl(&para.block), block_rtl(block));
-    let marked = props.iter().any(|(n, _)| n == "bidi");
-    let turned = is.is_some_and(|rtl| was != is || (rtl && !marked && *block != para.block));
-    if turned {
-        set_bidi(&mut props, is == Some(true));
+    // A paragraph keeps its direction while it holds right-to-left letters. It
+    // gets one with its first such letters, if it begins with them.
+    let own = |props: &Props| {
+        let found = props.iter().find(|p| p.0 == "bidi")?;
+        Some(!matches!(
+            attr(&found.1, "w:val"),
+            Some("0" | "false" | "off")
+        ))
+    };
+    let styled = layouts.of(style_of(&props)).bidi;
+    let had_bidi = own(&props).or(styled) == Some(true);
+    let was = match added {
+        true => String::new(),
+        false => text_of_runs(&para.block.runs),
+    };
+    let now = text_of_runs(&block.runs);
+    let (had, starts) = (has_rtl(&was), starts_rtl(&now));
+    let gains = !had_bidi && !had && starts == Some(true);
+    // Taken away only where this program may have put it: Word also marks the
+    // paragraph's end, and a style's direction is not ours.
+    let by_word = props
+        .iter()
+        .any(|(n, xml)| n == "rPr" && xml.contains("<w:rtl"));
+    let ours = added || (starts_rtl(&was) == Some(true) && !by_word);
+    let loses = own(&props) == Some(true)
+        && styled != Some(true)
+        && ours
+        && starts == Some(false)
+        && !has_rtl(&now);
+    if gains || loses {
+        set_bidi(&mut props, gains);
     }
-    if block.align != para.block.align || (turned && block.align.is_some()) {
+    if block.align != para.block.align || ((gains || loses) && block.align.is_some()) {
         props.retain(|(n, _)| n != "jc");
-        let rtl = props.iter().any(|(n, xml)| {
-            n == "bidi" && !matches!(attr(xml, "w:val"), Some("0" | "false" | "off"))
-        });
+        let rtl = own(&props).or(styled) == Some(true);
         let v = jc(block.align.as_deref(), rtl).unwrap_or("left");
         props.push(("jc".into(), format!(r#"<w:jc w:val="{v}"/>"#)));
     }
@@ -1617,7 +1674,7 @@ fn fresh_props(block: &Block, style: Option<&str>) -> Props {
             format!(r#"<w:pStyle w:val="{}"/>"#, esc(id)),
         ));
     }
-    let rtl = block_rtl(block) == Some(true);
+    let rtl = block.rtl.unwrap_or(block_rtl(block) == Some(true));
     if rtl {
         set_bidi(&mut props, true);
     }
@@ -1734,7 +1791,7 @@ impl Builder<'_> {
                     let a = Out::of(a);
                     p.content == a.content && p.props == a.props
                 });
-            let mut props = paragraph_props(para, block, style.as_deref(), &parsed.layouts);
+            let mut props = paragraph_props(para, block, style.as_deref(), &parsed.layouts, false);
             let kept = block.style == para.block.style && block.list == para.block.list;
             // The second half of a split does not start a new page again.
             if self.split.take() == Some(n) {
@@ -1756,7 +1813,8 @@ impl Builder<'_> {
         // Splitting a paragraph: both halves look like it, and a section break
         // stays with the last one.
         if mid && at < paras.len() {
-            let mut props = paragraph_props(&paras[at], block, style.as_deref(), &parsed.layouts);
+            let mut props =
+                paragraph_props(&paras[at], block, style.as_deref(), &parsed.layouts, false);
             props.retain(|(n, _)| !matches!(n.as_str(), "sectPr" | "pPrChange"));
             if self.split.replace(at) == Some(at) {
                 props.retain(|(n, _)| n != "pageBreakBefore");
@@ -1788,7 +1846,8 @@ impl Builder<'_> {
         let own_list = model.and_then(|p| list_of(&p.props, &parsed.layouts).0);
         let props = match model {
             Some(para) => {
-                let mut props = paragraph_props(para, block, style.as_deref(), &parsed.layouts);
+                let mut props =
+                    paragraph_props(para, block, style.as_deref(), &parsed.layouts, true);
                 props.retain(|(n, _)| {
                     !matches!(n.as_str(), "sectPr" | "pageBreakBefore" | "pPrChange")
                 });
@@ -1916,7 +1975,8 @@ impl Builder<'_> {
             parsed.paras[n].atoms.get(a)
         };
         // Made once for each stretch of typed text that shares it.
-        let mut typed: Option<(*const Atom, bool, *const Run, Rc<Props>)> = None;
+        type Typed = (*const Atom, bool, *const Run, Option<bool>, Rc<Props>);
+        let mut typed: Option<Typed> = None;
         let mut linked: Option<(*const Run, Rc<Wraps>, Rc<Wraps>)> = None;
         // Whether the paragraph being built already holds original characters.
         let mut started = false;
@@ -1950,6 +2010,13 @@ impl Builder<'_> {
                 .filter(|first| replaced.all(|w| w == *first));
             let at = o.end;
             let para = from.get(at).map_or(paras.end, |f| f.0);
+            // The direction of typed text is that of its own letters.
+            let letters: Vec<char> = to[n.clone()]
+                .iter()
+                .map(|t| t.1.map_or('\n', |(_, c)| c))
+                .collect();
+            let start = n.start;
+            let rtls = directions(&letters);
             for (k, j) in n.enumerate() {
                 place(self, j);
                 // The character this one was, if it was one.
@@ -2031,17 +2098,22 @@ impl Builder<'_> {
                     .map(|p| p.base.clone())
                     .unwrap_or_default();
                 let key = near.map_or(std::ptr::null(), std::ptr::from_ref);
+                let rtl = rtls[j - start];
                 let props = match &typed {
-                    Some((n, i, r, props))
-                        if (*n, *i, *r) == (key, inside, std::ptr::from_ref(run)) =>
+                    Some((n, i, r, d, props))
+                        if (*n, *i, *r, *d) == (key, inside, std::ptr::from_ref(run), rtl) =>
                     {
                         props.clone()
                     }
                     _ => {
                         let styles = &parsed.link_styles;
-                        let props =
-                            Rc::new(new_props(near, inside, run, &block.style, &base, s, styles));
-                        typed = Some((key, inside, run, props.clone()));
+                        let style = &block.style;
+                        let mut props = new_props(near, inside, run, style, &base, s, styles);
+                        // Its direction is that of its own letters, not of the
+                        // neighbour's.
+                        direct_run(&mut props, rtl);
+                        let props = Rc::new(props);
+                        typed = Some((key, inside, run, rtl, props.clone()));
                         props
                     }
                 };
@@ -3352,8 +3424,9 @@ mod tests {
         let paras = paragraphs(&xml);
         let marked: Vec<bool> = paras.iter().map(|p| p.contains("<w:bidi/>")).collect();
         assert_eq!(marked[..6], [true, true, true, true, false, false], "{xml}");
-        assert!(paras[1].contains(r#"<w:jc w:val="start"/>"#), "{xml}");
-        assert!(paras[2].contains(r#"<w:jc w:val="end"/>"#), "{xml}");
+        // As Word writes them: "left" is the side the line starts on.
+        assert!(paras[1].contains(r#"<w:jc w:val="left"/>"#), "{xml}");
+        assert!(paras[2].contains(r#"<w:jc w:val="right"/>"#), "{xml}");
         assert!(paras[4].contains(r#"<w:jc w:val="right"/>"#), "{xml}");
         assert!(
             paras[5].contains(r#"<w:r><w:t xml:space="preserve">say "#),
@@ -3366,6 +3439,13 @@ mod tests {
         // The right is where such a line starts anyway.
         let mut expected = doc.blocks.clone();
         expected[1].align = None;
+        for (i, block) in expected.iter_mut().enumerate().take(6) {
+            block.rtl = match i {
+                0..=3 => Some(true),
+                5 => Some(false),
+                _ => None,
+            };
+        }
         assert_eq!(read(&bytes, "t").unwrap().0.blocks, expected);
     }
 
@@ -3388,13 +3468,92 @@ mod tests {
         assert!(paragraph_with(&xml, "iPad").contains("<w:bidi/>"), "{xml}");
         assert!(paragraph_with(&xml, "שלום").contains("<w:bidi/>"), "{xml}");
         assert!(!paragraph_with(&xml, "two").contains("bidi"), "{xml}");
-        // And taken away again when the text turns the other way.
+        // Kept while it holds any right-to-left letter, wherever it stands.
+        retype(&mut doc.blocks[0], "مرحبا", "USD مرحبا");
+        let (xml, _) = save(&doc, &file);
+        assert!(!paragraph_with(&xml, "USD").contains("bidi"), "{xml}");
+        retype(&mut doc.blocks[0], "USD ", "");
+        // Not given to one that only comes to hold such letters further on.
+        retype(&mut doc.blocks[3], "two", "two שלום");
+        let (xml, _) = save(&doc, &file);
+        assert!(!paragraph_with(&xml, "two").contains("bidi"), "{xml}");
+        // Where it cannot have come from here, it stays.
         retype(&mut doc.blocks[1], "iPad مرحبا", "just English");
         let (xml, _) = save(&doc, &file);
         assert!(paragraph_with(&xml, "just English").contains("<w:bidi/>"));
         retype(&mut doc.blocks[0], "مرحبا", "hello");
         let (xml, _) = save(&doc, &file);
         assert!(!paragraph_with(&xml, "hello").contains("bidi"), "{xml}");
+    }
+
+    #[test]
+    fn a_right_to_left_mark_is_taken_away_only_where_it_was_ours() {
+        let p = |mark: &str, text: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:bidi/>{mark}</w:pPr><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#
+            )
+        };
+        let file = package(
+            &[
+                p("", "مرحبا"),
+                p("<w:rPr><w:rtl/></w:rPr>", "שלום"),
+                p("", "٥٠٠ ريال"),
+            ]
+            .concat(),
+        );
+        let (mut doc, _) = read(&file, "t").unwrap();
+        retype(&mut doc.blocks[0], "مرحبا", "hello");
+        retype(&mut doc.blocks[1], "שלום", "by Word");
+        retype(&mut doc.blocks[2], "٥٠٠ ريال", "USD 500 ريال");
+        let (xml, _) = save(&doc, &file);
+        assert!(!paragraph_with(&xml, "hello").contains("bidi"), "{xml}");
+        assert!(
+            paragraph_with(&xml, "by Word").contains("<w:bidi/>"),
+            "{xml}"
+        );
+        assert!(paragraph_with(&xml, "USD").contains("<w:bidi/>"), "{xml}");
+    }
+
+    /// Arabic templates give the direction by the style alone.
+    #[test]
+    fn a_direction_from_the_style_counts() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:bidi/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Body"><w:basedOn w:val="Base"/></w:style></w:styles>"#
+        );
+        let body = r#"<w:p><w:pPr><w:pStyle w:val="Body"/><w:jc w:val="right"/></w:pPr><w:r><w:t>مرحبا بكم</w:t></w:r></w:p>"#;
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#);
+        let file = zipped(&[("word/document.xml", document), ("word/styles.xml", styles)]);
+        let (mut doc, _) = read(&file, "t").unwrap();
+        assert_eq!(doc.blocks[0].align.as_deref(), Some("left"));
+        assert_eq!(doc.blocks[0].rtl, Some(true));
+        retype(&mut doc.blocks[0], "بكم", "بك");
+        let (xml, _) = save(&doc, &file);
+        assert!(
+            xml.contains(r#"<w:pPr><w:pStyle w:val="Body"/><w:jc w:val="right"/></w:pPr>"#),
+            "{xml}"
+        );
+        // The side chosen on the page is written in Word's sense.
+        doc.blocks[0].align = None;
+        let (xml, _) = save(&doc, &file);
+        assert!(xml.contains(r#"<w:jc w:val="left"/>"#), "{xml}");
+        assert!(!xml.contains("<w:bidi"), "{xml}");
+    }
+
+    #[test]
+    fn typed_letters_take_their_own_direction() {
+        let body = format!(
+            r#"<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">هاتف </w:t></w:r>{}</w:p>"#,
+            r("iPhone")
+        );
+        let file = package(&body);
+        let (mut doc, _) = read(&file, "t").unwrap();
+        retype(&mut doc.blocks[0], "iPhone", "iPad جديد");
+        let (xml, _) = save(&doc, &file);
+        let runs: Vec<&str> = xml.split("<w:r>").skip(1).collect();
+        for run in runs {
+            let arabic = run.contains("جديد") || run.contains("هاتف");
+            assert_eq!(run.contains("<w:rtl/>"), arabic, "{xml}");
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::{
     doc::{Doc, FileHome, Home},
     fault::{Fault, CHANGED_ON_DISK, CONFLICT, NO_FILE},
     formats::{self, Format, Saved},
+    settings::Settings,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
@@ -601,6 +602,15 @@ impl Store {
         Ok(doc.home)
     }
 
+    /// A file does not say its language: it is taken for the app's.
+    fn in_app_language(&self, mut doc: Doc) -> Doc {
+        let lang = Settings::open(&self.root).get().language;
+        if !lang.is_empty() {
+            doc.settings.lang = lang;
+        }
+        doc
+    }
+
     /// The document of a file: the one it already has, or a new one.
     pub fn open_file(&self, path: &Path) -> Result<(Doc, Vec<String>)> {
         let path = real_path(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -622,7 +632,7 @@ impl Store {
         }
         let format = formats::for_file(name)?;
         let opened = (format.open)(&bytes, title_of(name))?;
-        let mut doc = opened.doc;
+        let mut doc = self.in_app_language(opened.doc);
         doc.original = Some(self.save_original(&bytes, &ending(format, name))?);
         doc.home = Home::File(FileHome {
             path: path.clone(),
@@ -677,7 +687,7 @@ impl Store {
     pub fn upload(&self, name: &str, bytes: &[u8]) -> Result<(Doc, Vec<String>)> {
         let format = formats::for_file(name)?;
         let opened = (format.open)(bytes, title_of(name))?;
-        let mut doc = opened.doc;
+        let mut doc = self.in_app_language(opened.doc);
         doc.original = Some(self.save_original(bytes, &ending(format, name))?);
         doc.home = Home::Draft;
         Ok((self.create(doc)?, opened.notes))
