@@ -1653,10 +1653,17 @@ fn paragraph_props(
         && ours
         && starts == Some(false)
         && !has_rtl(&now);
-    if gains || loses {
-        set_bidi(&mut props, gains);
+    // The old style may have been what gave the direction.
+    let was_rtl = own(&para.props).or(layouts.of(style_of(&para.props)).bidi) == Some(true);
+    let keeps = block.style != para.block.style
+        && was_rtl
+        && own(&props).or(styled) != Some(true)
+        && has_rtl(&now);
+    let turns = gains || keeps || loses;
+    if turns {
+        set_bidi(&mut props, gains || keeps);
     }
-    if block.align != para.block.align || ((gains || loses) && block.align.is_some()) {
+    if block.align != para.block.align || (turns && block.align.is_some()) {
         props.retain(|(n, _)| n != "jc");
         let rtl = own(&props).or(styled) == Some(true);
         let v = jc(block.align.as_deref(), rtl).unwrap_or("left");
@@ -3515,6 +3522,29 @@ mod tests {
     }
 
     /// Arabic templates give the direction by the style alone.
+    #[test]
+    fn a_new_style_keeps_the_direction_the_old_one_gave() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:styleId="Body"><w:pPr><w:bidi/></w:pPr></w:style></w:styles>"#
+        );
+        let p = r#"<w:p><w:pPr><w:pStyle w:val="Body"/><w:jc w:val="right"/></w:pPr><w:r><w:t>مرحبا بكم</w:t></w:r></w:p>"#;
+        let document = format!(r#"<w:document xmlns:w="{W}"><w:body>{p}</w:body></w:document>"#);
+        let file = zipped(&[("word/document.xml", document), ("word/styles.xml", styles)]);
+        let (mut doc, _) = read(&file, "t").unwrap();
+        for style in ["h1", "title"] {
+            doc.blocks[0].style = style.into();
+            let (xml, _) = save(&doc, &file);
+            // The side stays too: "right" is the left of a right-to-left line.
+            assert!(xml.contains("<w:bidi/>"), "{style}: {xml}");
+            assert!(xml.contains(r#"<w:jc w:val="right"/>"#), "{style}: {xml}");
+        }
+        // Without such letters the new style decides.
+        doc.blocks[0].style = "h1".into();
+        doc.blocks[0].runs = vec![run("Hello")];
+        let (xml, _) = save(&doc, &file);
+        assert!(!xml.contains("<w:bidi"), "{xml}");
+    }
+
     #[test]
     fn a_direction_from_the_style_counts() {
         let styles = format!(

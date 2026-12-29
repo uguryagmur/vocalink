@@ -21,6 +21,8 @@ const alignOf = (el) => (el.getAttribute("data-align") === "left" ? "left" : ALI
 // Whether the first letter is one of a script written from right to left.
 export const startsRtl = (text) => /^[^\p{L}\u200e\u200f]*(?!\u200e)(?:\u200f|(?=[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}])\p{L})/u.test(text);
 
+export const HAS_RTL = /[\u200f\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
+
 // The side a paragraph starts on: what its file says, else its first letter.
 export const isRtl = (node) => node.attrs.rtl ?? startsRtl(node.textContent);
 

@@ -140,7 +140,7 @@ export function pasteFormat(session, state, format) {
   } else tr.setStoredMarks(format.marks);
   // The paragraph's looks only when a whole one is meant.
   if (empty ? !range : $from.parentOffset === 0 && to === $to.end()) {
-    for (const { node, pos } of blocksIn(state.doc, from, to)) tr.setNodeMarkup(pos, null, { ...node.attrs, ...format.attrs });
+    for (const { node, pos } of blocksIn(state.doc, from, to)) tr.setNodeMarkup(pos, null, { ...node.attrs, ...format.attrs, rtl: node.attrs.rtl });
   }
   return tr;
 }

@@ -6,7 +6,7 @@
 //! written to it, which the next save builds on.
 
 use crate::{
-    doc::{Doc, FileHome, Home},
+    doc::{Block, Doc, FileHome, Home},
     fault::{Fault, CHANGED_ON_DISK, CONFLICT, NO_FILE},
     formats::{self, Format, Saved},
     settings::Settings,
@@ -15,7 +15,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{ErrorKind, Read as _, Seek as _, Write},
     path::{Path, PathBuf},
@@ -54,7 +54,11 @@ pub struct Store {
 #[derive(Debug, Default, Serialize)]
 pub struct Pending {
     pub docs: Vec<String>,
+    /// What did not open.
     pub notes: Vec<String>,
+    /// What is to be said of a document, by its id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub about: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -85,6 +89,23 @@ fn info(doc: Doc, modified: SystemTime) -> DocInfo {
         home: doc.home,
         unsaved,
         modified: since.as_millis() as u64,
+    }
+}
+
+/// The app's language, unless the text speaks against it: Turkish of some length
+/// has letters of its own, and without them its rules would miss "In" for "in".
+fn file_language<'a>(app: &'a str, blocks: &[Block]) -> &'a str {
+    let letters = || {
+        blocks
+            .iter()
+            .flat_map(|b| &b.runs)
+            .flat_map(|r| r.text.chars())
+    };
+    let long = letters().filter(|c| c.is_alphabetic()).count() >= 200;
+    if app == "tr" && long && !letters().any(|c| "ıİğşĞŞ".contains(c)) {
+        "en"
+    } else {
+        app
     }
 }
 
@@ -606,7 +627,7 @@ impl Store {
     fn in_app_language(&self, mut doc: Doc) -> Doc {
         let lang = Settings::open(&self.root).get().language;
         if !lang.is_empty() {
-            doc.settings.lang = lang;
+            doc.settings.lang = file_language(&lang, &doc.blocks).into();
         }
         doc
     }
@@ -819,8 +840,14 @@ impl Store {
             let mut pending = lock(&self.pending);
             match opened {
                 Ok((doc, notes)) => {
+                    if !notes.is_empty() {
+                        pending
+                            .about
+                            .entry(doc.id.clone())
+                            .or_default()
+                            .extend(notes);
+                    }
                     pending.docs.push(doc.id);
-                    pending.notes.extend(notes);
                 }
                 Err(e) => {
                     eprintln!("cannot open {}: {e:#}", path.display());

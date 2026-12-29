@@ -455,6 +455,19 @@ fn a_file_from_outside_takes_the_language_of_the_app() {
     assert_eq!(open(&server, &file)["settings"]["lang"], "tr");
     let reply = ok(server.request("POST", "/api/files/upload?name=a.txt", b"one"));
     assert_eq!(reply["docs"][0]["settings"]["lang"], "tr");
+    // A longer text without one letter of its own is not Turkish.
+    for (name, text, lang) in [
+        (
+            "en.txt",
+            "Nothing in this line is Turkish. ".repeat(10),
+            "en",
+        ),
+        ("tr.txt", "Yağmur yağıyor, dışarı çıkma. ".repeat(10), "tr"),
+    ] {
+        let path = format!("/api/files/upload?name={name}");
+        let reply = ok(server.request("POST", &path, text.as_bytes()));
+        assert_eq!(reply["docs"][0]["settings"]["lang"], lang, "{name}");
+    }
 }
 
 /// `vocalink FILE` while it is running: the running one shows the file.
@@ -493,8 +506,11 @@ fn a_second_start_hands_its_files_over() {
     let paths = json!([file, server.data().join("none.txt")]);
     ok(post(&server, "/api/files/hand", paths));
     let pending = ok(server.get("/api/files/pending"));
+    // What is said of a document stays with it; the rest is said once.
+    let about = pending["about"][docs[0].as_str().unwrap()].to_string();
+    assert!(about.contains("kept in the versions"), "{pending}");
     let notes = pending["notes"].to_string();
-    assert!(notes.contains("kept in the versions"), "{notes}");
+    assert!(!notes.contains("kept in the versions"), "{notes}");
     assert!(notes.contains("none.txt: "), "{notes}");
 }
 

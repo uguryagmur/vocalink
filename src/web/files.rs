@@ -15,7 +15,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -61,16 +61,20 @@ fn without_dialog<T>(answer: Answer<T>) -> Result<T, Value> {
     }
 }
 
-/// Opens what can be opened; an error only when nothing could.
-fn open_all(app: &App, paths: &[PathBuf]) -> anyhow::Result<(Vec<Doc>, Vec<String>)> {
-    let mut docs = Vec::new();
+/// Opens what can be opened; an error only when nothing could. The answer has
+/// what did not open in `notes`, and what is to be said of a document in `about`.
+fn open_all(app: &App, paths: &[PathBuf]) -> anyhow::Result<Value> {
+    let mut docs: Vec<Doc> = Vec::new();
     let mut notes = Vec::new();
+    let mut about = BTreeMap::new();
     let mut failed = None;
     for path in paths {
         match app.store.open_file(path) {
             Ok((doc, more)) => {
+                if !more.is_empty() {
+                    about.insert(doc.id.clone(), more);
+                }
                 docs.push(doc);
-                notes.extend(more);
             }
             Err(e) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -81,7 +85,7 @@ fn open_all(app: &App, paths: &[PathBuf]) -> anyhow::Result<(Vec<Doc>, Vec<Strin
     }
     match failed {
         Some(e) if docs.is_empty() => Err(e),
-        _ => Ok((docs, notes)),
+        _ => Ok(json!({ "docs": docs, "notes": notes, "about": about })),
     }
 }
 
@@ -93,10 +97,7 @@ async fn open(State(app): Shared) -> Reply<Json<Value>> {
             .flat_map(|f| f.extensions.iter().copied())
             .collect();
         Ok(match without_dialog(app.dialogs.open(&extensions)) {
-            Ok(paths) => {
-                let (docs, notes) = open_all(app, &paths)?;
-                json!({ "docs": docs, "notes": notes })
-            }
+            Ok(paths) => open_all(app, &paths)?,
             Err(answer) => answer,
         })
     })
