@@ -265,7 +265,7 @@ impl Assistant {
     pub(crate) fn ask(&self, model: &Path, question: Value, job: &Job) -> Result<Value> {
         let op = question["op"].as_str().unwrap_or_default();
         let urgent = matches!(op, "decide" | "judge");
-        let long = matches!(op, "write" | "fill");
+        let long = matches!(op, "write" | "fill" | "edit");
         let (reply, result) = mpsc::channel();
         {
             let mut queue = self.shared.queue();

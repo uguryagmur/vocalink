@@ -15,30 +15,7 @@ import run  # noqa: E402
 from run import address, check, equal, failed, reset_prefs, start_server  # noqa: E402
 
 IDS = "edit_with_ai next_change previous_change accept_change reject_change accept_all_changes reject_all_changes stop_editing rulesets"
-# The lines other files need, as the report gives them. Once they are there,
-# nothing is changed.
-PATCHES = {
-    "actions.js": [
-        ('import text from "./actions/text.js";', 'import text from "./actions/text.js";\nimport editing from "./actions/editing.js";'),
-        ('  "VocalInk": "palette', f'  "AI Editing": "{IDS}",\n  "VocalInk": "palette'),
-        ('].join("").split(" ");', f', " {IDS}"].join("").split(" ");'),
-        ("[text, format, documents, speaking, app]", "[text, format, documents, speaking, app, editing]"),
-    ],
-    "shell/settings.js": [
-        ('["shortcuts", "Shortcuts"]];', '["shortcuts", "Shortcuts"], ["editing", "AI Editing"]];'),
-        ("    shortcuts: () => {", "    editing: () => app.editing.settings(),\n\n    shortcuts: () => {"),
-    ],
-}
 
-
-def patched(route):
-    name = route.request.url.split("/js/")[1]
-    body = route.fetch().text()
-    if "editing" not in body.split("export")[0] or name == "shell/settings.js" and "app.editing.settings" not in body:
-        for old, new in PATCHES[name]:
-            assert old in body, (name, old)
-            body = body.replace(old, new, 1)
-    route.fulfill(body=body, content_type="text/javascript")
 
 
 RULES = [("proofreading", "Proofreading", "Spelling, grammar and punctuation.", "mistakes"),
@@ -149,8 +126,6 @@ class Page(run.Page):
         self.fake.assistant[0]["downloaded"] = True
         for pattern in ("**/api/editing", "**/api/rulesets**", "**/api/docs/*/editing**"):
             self.context.route(pattern, self.server.handle)
-        for name in PATCHES:
-            self.context.route("**/js/" + name, patched)
         self.reload()
 
     def shown(self):
