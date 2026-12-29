@@ -2,7 +2,7 @@
 
 use crate::threads;
 use serde::Serialize;
-use std::sync::OnceLock;
+use std::{path::Path, sync::OnceLock};
 
 /// What the computer's makers call a gigabyte.
 pub const GB: u64 = 1 << 30;
@@ -34,15 +34,17 @@ impl Hardware {
     ) -> Hardware {
         let mut parts = vec![cpu.clone(), format!("{cores} cores")];
         parts.retain(|p| !p.is_empty());
-        parts.push(format!("{} GB memory", memory.div_ceil(GB)));
-        Hardware {
+        let mut hardware = Hardware {
             memory,
             budget: budget(memory, !gpu.is_empty()),
             cores: fast.unwrap_or(cores),
-            summary: parts.join(" · "),
+            summary: String::new(),
             cpu,
             gpu,
-        }
+        };
+        parts.push(format!("{} GB memory", hardware.size_gb()));
+        hardware.summary = parts.join(" · ");
+        hardware
     }
 
     /// The size the computer is sold as. A Mac names it; others keep a little of
@@ -89,6 +91,39 @@ pub fn get() -> &'static Hardware {
             found.gpu,
         )
     })
+}
+
+/// Bytes this user may still write to the disk that holds `dir`, which need not
+/// exist yet. `None` when the system does not say.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    let dir = std::path::absolute(dir).ok()?;
+    // Asking follows links, so this is the disk the files will be on.
+    free(dir.ancestors().find(|p| p.is_dir())?)
+}
+
+#[cfg(unix)]
+fn free(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a structure of numbers only.
+    let mut disk: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `dir` ends in zero, and `disk` is the structure that is filled.
+    let told = unsafe { libc::statvfs(dir.as_ptr(), &mut disk) } == 0;
+    // The numbers have other types on a Mac than on Linux.
+    #[allow(clippy::unnecessary_cast)]
+    told.then(|| (disk.f_bavail as u64).saturating_mul(disk.f_frsize as u64))
+}
+
+#[cfg(windows)]
+fn free(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let dir: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut bytes = 0;
+    let none = std::ptr::null_mut();
+    // SAFETY: `dir` ends in zero; the two numbers not wanted may be left out.
+    let told = unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut bytes, none, none) } != 0;
+    told.then_some(bytes)
 }
 
 struct Found {
@@ -315,6 +350,16 @@ mod tests {
         let linux = Hardware::new(16_197_432 * 1024, String::new(), 8, None, String::new());
         assert_eq!(linux.summary, "8 cores · 16 GB memory");
         assert_eq!(linux.size_gb(), 16);
+        // It keeps some of its memory back and is still the computer sold.
+        let big = Hardware::new(469 * GB / 10, String::new(), 16, None, String::new());
+        assert_eq!(big.summary, "16 cores · 48 GB memory");
+    }
+
+    #[test]
+    fn the_free_space_is_asked_of_the_nearest_folder() {
+        let missing = std::env::temp_dir().join("vocalink-not-there/models");
+        assert!(free_space(&missing).unwrap() > 0);
+        assert!(free_space(Path::new("not-there-either")).is_some());
     }
 
     #[test]
