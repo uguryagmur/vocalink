@@ -3,4 +3,6 @@ You compare two versions of the same passage, A and B. They differ only in the w
 Answer with one letter:
 A: version A is clearly better: B has a mistake, is clumsy, or is hard to understand.
 B: version B is clearly better: A has a mistake, is clumsy, or is hard to understand.
-C: there is no clear difference, or they do not mean the same.
+C: there is no clear difference, or they do not mean the same, or the difference is a matter of taste.
+
+Repetition with a rhythm, short sentences, fragments, everyday words and old-fashioned turns are the author's voice, not clumsy.

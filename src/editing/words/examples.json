@@ -1,5 +1,14 @@
 [
   {
+    "lang": "en",
+    "text": "Language: English. Write each \"why\" in English.\n\n[1] On Monday the letter came. It had no stamp, and she did not know the writing.\n\n[2] She put in on the table and waited for somebody too say something.",
+    "changes": [
+      {"at": 2, "is": "She put in on the table", "kind": "spelling", "should": "She put it on the table", "why": "The letter is meant, so \"it\"."},
+      {"at": 2, "is": "somebody too say something", "kind": "spelling", "should": "somebody to say something", "why": "Before a verb it is \"to\"."}
+    ]
+  },
+  {
+    "lang": "de",
     "text": "Language: German. Write each \"why\" in German.\n\n[1] Am Montag kam der Brief. Er war nicht frankiert, und die Schrift kannte sie nicht.\n\n[2] Sie legte in auf den Tisch und wartete, das jemand etwas sagte.",
     "changes": [
       {"at": 2, "is": "Sie legte in auf den Tisch", "kind": "spelling", "should": "Sie legte ihn auf den Tisch", "why": "Gemeint ist der Brief, also „ihn“."},
@@ -7,10 +16,12 @@
     ]
   },
   {
+    "lang": "en",
     "text": "Language: English. Write each \"why\" in English.\n\n[1] He was a small man, and a neat one, and he hated the sea. It was always there. It was there in the morning when he opened the shutters, and it was there at night, going on and on in the dark like somebody who would not leave.\n\n[2] \"Dunno,\" the girl said. \"Ask me dad.\"",
     "changes": []
   },
   {
+    "lang": "en",
     "text": "Language: English. Write each \"why\" in English.\n\n[1] The two brother's had not spoken since the funeral, and neither of them were going to begin now.\n\n[2] \"You was always her favourite,\" said Joe. He did not say it angry. He just said it.\n\n[3] Outside, the the snow had stopped. Nothing moved. Nothing would, till March.",
     "changes": [
       {"at": 1, "is": "The two brother's had not", "kind": "punctuation", "should": "The two brothers had not", "why": "A plural has no apostrophe."},

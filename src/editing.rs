@@ -15,6 +15,7 @@ mod notes;
 mod questions;
 mod rules;
 mod text;
+mod voice;
 
 pub use job::{Decision, Wish};
 pub use rules::{Level, Patch, Ruleset, Rulesets, Strategy};
@@ -527,7 +528,7 @@ impl Editing {
             before: &previous,
             paragraphs: all,
         };
-        let asked = reader.propose(&questions::brief(&job.rules, &job.wish), &piece)?;
+        let asked = reader.propose(&job.lang, &questions::brief(&job.rules, &job.wish), &piece)?;
         let whole = job.texts.join("\n").to_lowercase();
         let refused: HashSet<(String, String)> = job
             .changes
@@ -555,7 +556,9 @@ impl Editing {
                     if job.doubted.iter().any(known) {
                         continue;
                     }
-                    let wanted = job.strategy == Strategy::Quick
+                    // A matter of taste is looked at twice whatever the strategy.
+                    let mistake = questions::says_wrong(&change.kind, job.rules.level);
+                    let wanted = (job.strategy == Strategy::Quick && mistake)
                         || reader.agrees(text, &change, job.rules.level)?;
                     change.place = place;
                     found.push((change, wanted));

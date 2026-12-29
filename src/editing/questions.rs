@@ -13,6 +13,11 @@ use std::path::Path;
 /// How far, in both orders, the changed version has to be ahead of every other
 /// answer. Chosen on experiments/editing/tune.txt.
 const CLEARLY: f64 = 1.0;
+/// The same for what is no mistake but could be said better. Models are less sure
+/// of taste than of mistakes: more than this, and "due to the fact that" stays.
+const PLAINLY: f64 = 0.5;
+/// Kinds of changes that say something is wrong.
+const WRONG: [&str; 3] = ["spelling", "grammar", "punctuation"];
 /// Characters shown on each side of a change at the second look.
 const SHOWN: usize = 250;
 /// Characters of the text before a piece.
@@ -37,6 +42,11 @@ pub struct Piece<'a> {
     pub paragraphs: Vec<&'a str>,
 }
 
+/// Whether a change says that something is wrong, not that it could be better.
+pub fn says_wrong(kind: &str, level: Level) -> bool {
+    level == Level::Mistakes || WRONG.contains(&kind)
+}
+
 /// The fixed start of the first question, also shown in `prompt.md`.
 pub fn brief(rules: &Ruleset, wish: &str) -> String {
     let mut text = rules.text.clone();
@@ -50,12 +60,19 @@ pub fn brief(rules: &Ruleset, wish: &str) -> String {
         .replace("{rules}", &text)
 }
 
-fn examples() -> Vec<(String, String)> {
+/// The first is there in English and in German: after a German one some models
+/// give their reasons for an English text in German.
+fn examples(lang: &str) -> Vec<(String, String)> {
     let all: Vec<Value> =
         serde_json::from_str(include_str!("words/examples.json")).unwrap_or_default();
     let answer = |e: &Value| json!({ "changes": e["changes"] }).to_string();
     all.iter()
-        .map(|e| (e["text"].as_str().unwrap_or_default().into(), answer(e)))
+        .enumerate()
+        .filter(|(i, e)| match lang {
+            "en" => e["lang"] == "en",
+            _ => *i > 0,
+        })
+        .map(|(_, e)| (e["text"].as_str().unwrap_or_default().into(), answer(e)))
         .collect()
 }
 
@@ -100,11 +117,11 @@ fn question(piece: &Piece) -> String {
 
 impl Reader<'_> {
     /// The changes the model wants in a piece.
-    pub fn propose(&self, brief: &str, piece: &Piece) -> Result<Vec<Asked>> {
+    pub fn propose(&self, lang: &str, brief: &str, piece: &Piece) -> Result<Vec<Asked>> {
         let question = json!({
             "op": "edit",
             "instruction": brief,
-            "examples": examples(),
+            "examples": examples(lang),
             "text": question(piece),
             "schema": form(piece.paragraphs.len()),
         });
@@ -116,11 +133,20 @@ impl Reader<'_> {
     /// Whether the change is clearly better. The model sees both versions
     /// without being told which is the author's, in both orders.
     pub fn agrees(&self, text: &str, change: &Found, level: Level) -> Result<bool> {
-        let instruction = match level {
-            Level::Mistakes => include_str!("words/choose_mistakes.txt"),
-            Level::Light | Level::Free => include_str!("words/choose_style.txt"),
+        // Whatever the rules allow, what is called a mistake has to be one.
+        let (instruction, examples, margin) = match says_wrong(&change.kind, level) {
+            true => (
+                include_str!("words/choose_mistakes.txt"),
+                include_str!("words/choose_examples.json"),
+                CLEARLY,
+            ),
+            false => (
+                include_str!("words/choose_style.txt"),
+                include_str!("words/choose_style_examples.json"),
+                PLAINLY,
+            ),
         };
-        let examples: Value = serde_json::from_str(include_str!("words/choose_examples.json"))?;
+        let examples: Value = serde_json::from_str(examples)?;
         let old = &text[change.place.clone()];
         let shown = around(text, &change.place, SHOWN);
         let (left, right) = (
@@ -152,7 +178,7 @@ impl Reader<'_> {
             anyhow::bail!("it gave no answer about a change");
         };
         let ahead = |s: [f64; 3], new: usize, old: usize| s[new] - s[old].max(s[2]);
-        Ok(ahead(first, 1, 0) > CLEARLY && ahead(second, 0, 1) > CLEARLY)
+        Ok(ahead(first, 1, 0) > margin && ahead(second, 0, 1) > margin)
     }
 
     /// One or two sentences on what happens in a piece, for `thorough`.
@@ -210,7 +236,7 @@ mod tests {
         let brief = brief(&rules, "Watch the tenses.");
         assert!(brief.contains("Only commas. {level}") && brief.contains("Watch the tenses."));
         assert!(brief.contains(Level::Mistakes.told()) && !brief.contains("{rules}"));
-        assert_eq!(examples().len(), 3);
+        assert_eq!((examples("en").len(), examples("tr").len()), (3, 3));
     }
 
     #[test]

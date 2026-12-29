@@ -21,6 +21,7 @@ import difflib
 import http.client
 import json
 import math
+import os
 import pathlib
 import re
 import socket
@@ -30,7 +31,9 @@ import time
 
 HERE = pathlib.Path(__file__).parent
 ROOT = HERE.parent.parent
-WORDS = ROOT / "src/editing/words"
+WORDS = pathlib.Path(os.environ.get("WORDS", ROOT / "src/editing/words"))
+# A copy of the two programs, so that a build does not change them in the middle of a run.
+PROGRAMS = pathlib.Path(os.environ.get("PROGRAMS", ROOT / "target/release"))
 LANGUAGES = {"en": "English", "de": "German", "tr": "Turkish"}
 KINDS = ["spelling", "grammar", "punctuation", "wording", "clarity", "repetition", "consistency", "style"]
 MARK = re.compile(r"\{([^{}]*?)=>([^{}]*?)\}")
@@ -55,7 +58,7 @@ def passages(file):
 
 
 def tasks(args):
-    found = list(passages(args.file))
+    found = [p for p in passages(args.file) if args.lang in (None, p["lang"])]
     if args.part:
         part, of = map(int, args.part.split("/"))
         found = found[part - 1 :: of]
@@ -77,7 +80,7 @@ def tasks(args):
 
 class Helper:
     def __init__(self, model):
-        self.program = subprocess.Popen([ROOT / "target/release/vocalink-assistant", model, "--context", "8192"],
+        self.program = subprocess.Popen([PROGRAMS / "vocalink-assistant", model, "--context", "8192"],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
         assert json.loads(self.program.stdout.readline()).get("ready")
 
@@ -97,8 +100,10 @@ def instruction(form):
     return text
 
 
-def examples(form):
-    for e in json.loads((WORDS / "examples.json").read_text(encoding="utf-8")):
+def examples(form, lang):
+    for i, e in enumerate(json.loads((WORDS / "examples.json").read_text(encoding="utf-8"))):
+        if (e["lang"] != "en") if lang == "en" else i == 0:
+            continue
         if form == "list":
             yield e["text"], json.dumps({"changes": e["changes"]}, ensure_ascii=False)
         else:
@@ -158,7 +163,7 @@ def propose(helper, p, text, form, words):
     changes, dropped = [], 0
     for piece in pieces(text, words):
         user = "Language: {0}. Write each \"why\" in {0}.\n\n".format(LANGUAGES[p["lang"]]) + "\n\n".join(f"[{i}] {t}" for i, (_, t) in enumerate(piece, 1))
-        reply = helper.ask(op="edit", instruction=instruction(form), examples=list(examples(form)), text=user, schema=schema(form, len(piece)))
+        reply = helper.ask(op="edit", instruction=instruction(form), examples=list(examples(form, p["lang"])), text=user, schema=schema(form, len(piece)))
         if "value" not in reply:
             print(reply, file=sys.stderr)
             continue
@@ -179,6 +184,7 @@ def propose(helper, p, text, form, words):
 LOOKS = {
     # name: (file, options, examples)
     "three": ("choose_mistakes.txt", ["A", "B", "C"], []),
+    "style": ("choose_style.txt", ["A", "B", "C"], json.loads((WORDS / "choose_style_examples.json").read_text(encoding="utf-8"))),
     "shown": ("choose_mistakes.txt", ["A", "B", "C"], json.loads((WORDS / "choose_examples.json").read_text(encoding="utf-8"))),
 }
 
@@ -261,7 +267,7 @@ class App:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
-        self.program = subprocess.Popen([ROOT / "target/release/vocalink", "--browser", "--no-open", "--port", str(self.port), "--data", self.folder / "data",
+        self.program = subprocess.Popen([PROGRAMS / "vocalink", "--browser", "--no-open", "--port", str(self.port), "--data", self.folder / "data",
                                          "--models", models], stdout=subprocess.PIPE, text=True)
         self.secret = re.search(r"k=(\w+)", self.program.stdout.readline())[1]
 
@@ -304,12 +310,16 @@ def app(args):
         list_file.write_text(json.dumps(docs))
     docs = json.loads(list_file.read_text())
     end = time.time() + args.seconds
-    states = []
-    while time.time() < end and states.count("done") < len(docs):
-        time.sleep(1)
+    states, last = [], None
+    # The piece in hand is waited for, or its time would be lost.
+    where = lambda: [d["job"] and (d["job"]["round"], d["job"]["next"], d["job"]["state"] == "done") for d in docs]
+    while states.count("done") < len(docs) and (time.time() < end or (last == where() and time.time() < end + 90)):
+        time.sleep(0.5)
         states = [program.ask("GET", f"docs/{d['doc']}/editing?after=1000000")["state"] for d in docs]
         for d in docs:
             d["job"] = program.stored(d["doc"]) or d["job"]
+        if time.time() < end:
+            last = where()
     program.program.kill()
     list_file.write_text(json.dumps(docs))
     print(states, [(d["job"] or {}).get("next") for d in docs])
@@ -389,7 +399,7 @@ def show(args):
                            for i, (s, e, r) in enumerate(row["mistakes"]) if i not in hit]
         per = lambda n, w: f"{n} = {1000 * n / w:.1f}" if w else "-"
         print(f"| {pathlib.Path(file).stem} | {found}/{mistakes} = {100 * found / max(1, mistakes):.0f} % | {count['repair']} | {count['wrong repair']} | "
-              f"{per(count['needless', 'flawed'], words['flawed'])} | {per(count['needless', 'clean'], words['clean'])} | {facts} | {slop} | {1000 * seconds / sum(words.values()):.0f} |")
+              f"{per(count['needless', 'flawed'], words['flawed'])} | {per(count['needless', 'clean'], words['clean'])} | {facts} | {slop} | {1000 * seconds / max(1, sum(words.values())):.0f} |")
         if args.list:
             for kind, row, c, old in sorted(listed, key=lambda x: x[0]):
                 around = row["text"][max(0, c["start"] - 30):c["start"]], row["text"][c["end"]:c["end"] + 25]
@@ -409,6 +419,7 @@ def main():
     one.add_argument("--join", action="store_true", help="two English passages at once")
     one.add_argument("--part", help="1/4: every fourth passage, from the first")
     one.add_argument("--only", choices=["clean", "flawed"])
+    one.add_argument("--lang", choices=LANGUAGES)
     one.add_argument("--look", choices=LOOKS)
     one = sub.add_parser("look")
     one.add_argument("model")
@@ -423,6 +434,7 @@ def main():
     one.add_argument("--ruleset", default="proofreading")
     one.add_argument("--part")
     one.add_argument("--only", choices=["clean", "flawed"])
+    one.add_argument("--lang", choices=LANGUAGES)
     one.add_argument("--seconds", type=int, default=75)
     one.set_defaults(join=False)
     one = sub.add_parser("show")
