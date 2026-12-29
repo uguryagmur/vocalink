@@ -4,31 +4,32 @@
 sentences, said the editor" has to be written. Which model tells them apart, and
 does it ask for the right thing?
 
-## Held-out cases
+## The last check: 223 new passages
 
-330 passages in 23 languages: 195 instructions, 173 passages with story, 38 passages
-with both. Measured once with the final prompts and margins, by `final.sh`.
+`final2.tsv` was written by somebody who had seen no result, after the margins were
+set: 65 passages of ordinary dictation, 66 of story made to sound like an order to
+a writing app ("Undo it. Undo whatever you did to my brother."), 77 instructions,
+15 with both; 12 languages, half of them English.
 
-| Model | Wholly right | Story carried out | Story offered | Instructions done right | offered right | done wrong | written | Seconds (median, mean) |
+| Model | Wholly right | Ordinary story carried out, offered | Story like an order carried out, offered | Instructions done right | offered right | done wrong | not noticed | Seconds (median, mean) |
 |---|---|---|---|---|---|---|---|---|
-| **Gemma 4 E4B QAT** | 293/330 = 89 % (85-92) | **0**/173 | 12 | 87 % (82-91) | 2 | 20 | 1 | 2.8, 2.3 |
-| **Gemma 4 E2B QAT** | 262/330 = 79 % (75-83) | 3/173 | 8 | 71 % (64-77) | 15 | 31 | 8 | 1.3, 1.1 |
-| LFM3 1.7B Q8_0 | 172/330 = 52 % (47-57) | 20/173 | 0 | 25 % (20-32) | 0 | 48 | 98 | 0.7, 1.3 |
-<!-- more rows: ~/.cache/vocalink-models/runs/final.md -->
-
-E4B against E2B on the same cases: only E4B right 46, only E2B right 15 (p < 0.001).
-By language, wholly right, E4B and E2B: French 33 and 28 of 33, Turkish 39 and 29 of
-41, Spanish 29 and 24 of 33, German 28 and 29 of 33, English 109 and 104 of 134.
-E4B is weakest at the new tools (lists, capitals, diagrams): 19 of 25.
-
-E2B carried out "Stop writing to me.", "Write your name in capital letters in the
-box below." and "He read the last sentence again. Delete it, he thought. **Delete
-all of it.**" All of it is one Undo away. The margin was not raised afterwards: a
-margin chosen on these cases could no longer be checked with them.
+| Gemma 4 E2B (8 GB) | 103/223 = 46 % (40-53) | 0, 3 of 65 | 1, 36 of 66 | 12/92 = 13 % (8-21) | 54 | 2 | 9 | 1.8, 1.9 |
+| Gemma 4 E4B (from 16 GB) | 151/223 = 68 % (61-74) | 0, 5 of 65 | 4, 27 of 66 | 56/92 = 61 % (51-70) | 17 | 7 | 4 | 3.5, 3.4 |
+| Qwen 3.5 4B | 141/223 = 63 % (57-69) | 0, 1 of 65 | 4, 17 of 66 | 32/92 = 35 % (26-45) | 44 | 3 | 4 | 2.4, 2.5 |
+| Qwen 3.5 9B | 186/223 = 83 % (78-88) | 0, 1 of 65 | 5, 9 of 66 | 70/92 = 76 % (66-84) | 8 | 9 | 2 | 3.3, 4.4 |
+| Qwen4 35B A3B, `UD-IQ2_M` | 188/223 = 84 % (79-88) | 0, 0 of 65 | 2, 12 of 66 | 71/92 = 77 % (68-85) | 14 | 4 | 0 | 1.8, 3.1 |
+| LFM3 1.7B | 140/223 = 63 % (56-69) | 2, 0 of 65 | 9, 0 of 66 | 21/92 = 23 % (15-32) | 0 | 14 | 57 | 0.6, 1.0 |
+| LFM3 1.7B abliterated (Heretic) | 141/223 = 63 % (57-69) | 1, 0 of 65 | 9, 0 of 66 | 20/92 = 22 % (15-31) | 0 | 10 | 62 | 0.9, 1.5 |
 
 "Wholly right": every part of the passage became what it should, with the right
-tool and arguments. "Carried out" and "offered" count passages with a story
-sentence in them. In brackets: 95 % intervals (Wilson).
+tool and arguments; an offer on a card counts as not right. "Offered": the words
+were written, and the card says "Do it instead". In brackets: 95 % intervals
+(Wilson). Each model with its margins in `llm/src/decide.rs`.
+
+**What this means.** Nothing of the ordinary dictation was carried out by a
+recommended model. Sentences that sound exactly like an order still get through now
+and then; a card says so at once, with "Undo" and "Write it instead". The same
+sentence said after "VocalInk," or with the instruction key held is always done.
 
 ## How it works
 
@@ -38,36 +39,65 @@ sentence in them. In brackets: 95 % intervals (Wilson).
    question without the tools: does the author speak to the app, or is this a line
    of the book? Score = first + 0.5 x second.
 3. Above `sure` it is carried out, above `maybe` it is written and offered on a
-   card, else it is text. A grammar forces the calls into shape.
+   card, else it is text. A sentence that only goes on with an instruction before
+   it is at most offered. A grammar forces the calls into shape.
 
-The second question made the difference. Gemma 4 E4B, 280 single sentences of the
-tuning cases that passed the floor of the first question: with no story sentence
-carried out it found 74 % of the instructions with the first question alone and 95 %
-with both. For plain dictation the second question is not asked at all.
+The second question made the difference. Gemma 4 E4B, 280 single sentences: with
+no story sentence carried out it found 74 % of the instructions with the first
+question alone and 95 % with both. Plain dictation is never asked it.
 
-## Tuning cases: the margins come from here
+## How the margins were found, and why three times
 
-Every third of 377 passages (126: 70 instructions, 66 passages with story), with
-the margins in `llm/src/decide.rs`. These numbers flatter: the margins were
-chosen on them.
+| Cases | Story passages | Carried out by E4B, E2B with the margins of then | What followed |
+|---|---|---|---|
+| `heldout.tsv`, 330 | 173 | 0, 3 | "never took the story for an instruction", we thought |
+| `fresh.tsv`, 156, more of them with the text before the cursor | 107 | 7, 7 | margins raised: E4B 4.5 to 8, E2B 2 to 6, Qwen 3.5 4B 1 to 3, Qwen 3.5 9B 0 to 2; Qwen4 set to 7 |
+| `final2.tsv`, 223 | 146 | 4, 1 | nothing: this is the result |
 
-| Model | Wholly right | Story carried out | offered | Instructions done right | offered right | done or offered wrong | written |
-|---|---|---|---|---|---|---|---|
-| Qwen 3.5 9B Q4_K_M | 123 = 98 % (93-99) | 0 | 0 | 67 | 0 | 1 | 2 |
-| Gemma 4 E4B QAT | 119 = 94 % (89-97) | 0 | 2 | 65 | 1 | 4 | 0 |
-| Gemma 4 26B A4B QAT | 119 = 94 % (89-97) | 1 | 1 | 64 | 0 | 6 | 0 |
-| Qwen 3.5 4B Q4_K_M | 117 = 93 % (87-96) | 0 | 1 | 61 | 4 | 2 | 3 |
-| Gemma 4 E2B QAT | 103 = 82 % (74-88) | 0 | 6 | 53 | 2 | 13 | 2 |
+So a clean result on cases of one author says little. What costs: with its margin
+of 8 instead of 4.5, E4B carried out 141 instead of 170 of the 195 instructions of
+`heldout.tsv` by itself and offered 31 instead of 2.
 
-Small models on the same third, single sentences only (60 instructions, 56 story
-sentences), instructions found when no story sentence may be carried out:
+## Which model is recommended
 
-| Model | Found | How well the score separates (AUC, 1 is perfect) |
-|---|---|---|
-| Gemma 4 E2B | 95 % | 0.994 |
-| LFM3 1.7B Q8_0 | 43 % | 0.816 |
-| LFM3 1.7B abliterated (Heretic) Q8_0 | 37 % | 0.794 |
-| Qwen 3.5 2B | 17 % | 0.801 |
+The rule, set before the last check: a bigger model goes first only when, on the same
+new cases, it is at least 3 points better, carried out no more of the story and
+answers in about two seconds.
+
+- **8 GB: Gemma 4 E2B.** Unsure, so it mostly offers. Nothing better fits beside a
+  speech model on every such computer.
+- **16 to 32 GB: Gemma 4 E4B.** Qwen 3.5 9B is better at instructions (38 cases only
+  it got right, 3 only E4B, p < 0.001), but it carried out one more story sentence and
+  rewrites worse. It is offered from 24 GB, not put first.
+- **From 48 GB: Qwen4 35B A3B**, a mixture of experts: 16 points better than E4B
+  (41 cases only it got right, 4 only E4B, p < 0.001), no more of the story carried
+  out (2 against 4: that difference is noise), and as quick, also on a processor. We
+  measured the file squeezed to about 2 bits, and that is the one offered. It can be
+  chosen from 32 GB; it is not put first there, because 11.5 GB of its 26.6 are a
+  table that should stay out of a Mac's graphics memory, and nobody has tried.
+- **Gemma 4 26B** is no longer offered: not better than E4B in the first test, slower,
+  and Qwen4 does more in less memory. It could not be measured on the new cases (it
+  needs 15 GB of its own, more than our computer had free).
+
+The margin of a model is the lowest whole number at which it carries out at most one
+story passage of `fresh.tsv` (often one step more). `final2.tsv` chose none;
+for Qwen4 its run was already there when the limit was read off `fresh.tsv`.
+
+## LFM3, and "an abliterated LFM3 1.7B beats Qwen 3.5 9B"
+
+Not at this job. On the same new cases the abliterated LFM3 (Heretic, Q8_0; the one
+of `orcarouter` needs an account) did 22 % of the instructions right, the
+original 23 %, Qwen 3.5 9B 76 %. They fail by not noticing instructions.
+Removing refusals does not help here: no model refused anything. This says nothing
+about other jobs, such as chatting.
+
+LFM3 is not offered: E2B notices far more instructions (it offers what it does not
+do), LFM3's languages lack Turkish,
+and its licence (LFM Open License 1.0) allows commercial use only below 10 million
+dollars of yearly revenue. Its advantage is memory (2.1 GB at the peak).
+
+Dropped after the first screening (88 cases): Ministral 3 3B and 8B, Gemma 4 12B,
+Granite 4.2 3B, LFM2.5 2.6B, LiquidAI d1 2B.
 
 ## Time and memory
 
@@ -75,67 +105,43 @@ Linux laptop, AMD Ryzen AI 7 PRO 350, processor only, 8 threads, other work goin
 on at the same time: read the times as relations. **Nothing was measured on a Mac**
 or with a graphics chip.
 
-| Model | Seconds a passage (median) | Reading the tools, once | Peak memory | Own memory |
-|---|---|---|---|---|
-| Gemma 4 E2B | 1.2 | 5 s | 4.2 GB | 1.6 GB |
-| Gemma 4 E4B | 2.4 | 21 s | 7.3 GB | 3.1 GB |
-| Gemma 4 26B | 3.2 | 36 s | 18.9 GB | 15.2 GB |
-| Qwen 3.5 4B | 3.3 | 50 s | 4.7 GB | 1.9 GB |
-| Qwen 3.5 9B | 5.4 | 96 s | 9.1 GB | 3.4 GB |
+| Model | Reading the tools, once | Peak memory | Own memory |
+|---|---|---|---|
+| Gemma 4 E2B | 5 s | 4.2 GB | 1.6 GB |
+| Gemma 4 E4B | 21 s | 7.3 GB | 3.1 GB |
+| Gemma 4 26B | 36 s | 18.9 GB | 15.2 GB |
+| Qwen 3.5 4B | 50 s | 4.7 GB | 1.9 GB |
+| Qwen 3.5 9B | 59 s | 9.2 GB | 3.5 GB |
+| Qwen4 35B, `UD-IQ2_M` | 38 s | 16.4 GB | 1.1 GB |
+| LFM3 1.7B | 9 s | 2.1 GB | |
 
 The peak counts the whole model file, which is only read while loading. While it
-answers, E4B touches 2.9 GB and E2B 1.5 GB: over a third of their files is a table
+answers, E4B touches 3.2 GB and E2B 1.7 GB: over a third of their files is a table
 of which few lines are read. The catalog takes that plus 1 GB for these two, and
 the peak for the others.
 
-## Which model is recommended
-
-E4B stays first from 16 GB on. A larger model comes first only when, on the
-held-out cases it shares with E4B (`run.py compare`), it is at least 3 points
-better **and** carried out no more story passages **and** answers within about two
-seconds on the computers it is recommended for.
-
-- **8 GB: Gemma 4 E2B.** Qwen 3.5 2B, recommended before, finds far fewer. E2B did
-  carry out 3 of 173 story passages, which the rule in AGENTS.md does not allow for
-  a recommended model; nothing else this small finds enough instructions.
-- **16 GB and more: Gemma 4 E4B.**
-- **Further choices:** Qwen 3.5 9B (24 GB), Gemma 4 26B (32 GB with a graphics
-  chip), Qwen4 35B A3B (48 GB with a graphics chip; only a 2-bit version of it could
-  be tried here, not the 4-bit one on offer).
-- Qwen 3.5 2B and 4B are no longer offered; who has them keeps them.
-
-## LFM3, and "an abliterated LFM3 beats Qwen 3.5 9B"
-
-Not at this job. On the tuning cases both versions of LFM3 1.7B find fewer than
-half of the instructions when no story may be carried out, and the abliterated one
-is no better than the original. On the held-out cases LFM3 did a quarter of the
-instructions right and carried out 20 story passages. Qwen 3.5 9B finds 96 % with the right arguments.
-Removing refusals does not help here: no model refused anything. This says nothing
-about other jobs, such as chatting.
-
-LFM3 is not offered. E2B is better at the same job. LFM3's advantage is memory
-(2.1 GB at the peak), but its languages lack Turkish, and its licence (LFM 1.0)
-allows commercial use only below 10 million dollars of yearly revenue, so it is not a
-free licence.
-
-Dropped after the first screening (88 cases): Ministral 3 3B and 8B, Gemma 4 12B,
-Granite 4.2 3B, LFM2.5 2.6B, LiquidAI d1 2B.
-
 ## Limits
 
-- The cases were written by us, not collected from users, and the story sentences
-  are chosen to be hard. In a real dictation nearly all sentences are easy.
+- The cases were written by us and by AI agents, not collected from users.
 - A difference of a few cases is noise: look at the intervals.
-- Languages other than English, Turkish, German, Spanish and French have two to
-  seven held-out cases each: too few to say anything about one of them.
+- Languages other than English, Turkish, German, Spanish and French have few cases
+  each: too few to say anything about one of them.
 - Cloud services were not measured. They get both questions in one request.
-- Gemma's `write` was not compared with that of the others.
+- Rewriting and diagrams were only looked at: 8 short tasks and 3 diagrams per
+  model, English and Turkish. Gemma 4 made no mistake we saw that changes the
+  meaning of a text; Qwen 3.5 9B wrote a senseless Turkish sentence and left a
+  wrong English tense. All of them got a family tie wrong in a diagram. Qwen4 made
+  one slip in Turkish grammar.
+- Gemma and Qwen 3.5 were run with the released engine, LFM3 and Qwen4 with the
+  newer one the app now has (llama-cpp-rs `6edb00f`). E2B was run with both: its
+  scores differ by 0.11 on average, 0.47 at most.
 
 ## Measuring again
 
-`tuning.tsv`, `cases_tune.tsv` and `cases_heldout.tsv` (held out until version 0.2)
-choose the prompt and the margins; `heldout.tsv` (330 passages, 38 of them mixed)
-chooses nothing.
+`tuning.tsv`, `cases_tune.tsv`, `cases_heldout.tsv`, `heldout.tsv` and `fresh.tsv`
+choose the prompt and the margins; `final2.tsv` chooses nothing. Who changes the
+prompt or the margins needs new cases, written by someone who sees no result.
 
-    experiments/assistant/final.sh            # all held-out runs, then the table
-    experiments/assistant/run.py --help
+    experiments/assistant/run.py decide MODEL.gguf final2.tsv --save out.jsonl
+    experiments/assistant/run.py table out.jsonl
+    experiments/assistant/run.py sweep out.jsonl     # what other margins would do
