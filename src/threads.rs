@@ -2,7 +2,9 @@
 //! cores, one per fast core: the slow ones are left for the editor and the
 //! voice. Otherwise 70 % of the computer's cores, which leaves the rest for
 //! them. Never more than 8, because more made the speech models slower when
-//! measured (8 cores, 16 threads: 11 and 16 threads were both behind 8).
+//! measured (8 cores, 16 threads: 11 and 16 threads were both behind 8), and
+//! never more than one for each physical core: a second thread on a core does
+//! not make a model faster (experiments/assistant: 4B, 6, 8 and 11 threads).
 //! `VOCALINK_THREADS` overrides it.
 //!
 //! The assistant helper includes this file too, so it uses nothing else of ours.
@@ -13,15 +15,46 @@ pub fn for_ai() -> i32 {
         .and_then(|v| v.parse().ok());
     wanted.filter(|&n| n > 0).unwrap_or_else(|| {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        share(cores, fast_cores())
+        share(cores, fast_cores(), physical_cores())
     })
 }
 
 /// For `cores` that may be used, `fast` of the machine's being the fast kind.
-fn share(cores: usize, fast: Option<usize>) -> i32 {
+fn share(cores: usize, fast: Option<usize>, physical: Option<usize>) -> i32 {
     // 70 %, rounded to the nearest whole thread.
     let wanted = fast.map_or((cores * 7 + 5) / 10, |fast| fast.min(cores));
-    wanted.clamp(1, 8) as i32
+    wanted.min(physical.unwrap_or(8)).clamp(1, 8) as i32
+}
+
+/// The computer's cores, not counting the second thread of one.
+#[cfg(target_os = "macos")]
+fn physical_cores() -> Option<usize> {
+    let bytes = sysctl(c"hw.physicalcpu")?.try_into().ok()?;
+    Some(u32::from_ne_bytes(bytes) as usize)
+}
+
+/// The computer's cores, not counting the second thread of one.
+#[cfg(windows)]
+fn physical_cores() -> Option<usize> {
+    Some(core_strengths().len()).filter(|&n| n > 0)
+}
+
+/// The computer's cores, not counting the second thread of one.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn physical_cores() -> Option<usize> {
+    let read = |path: String| std::fs::read_to_string(path).ok();
+    let all = numbers(&read("/sys/devices/system/cpu/present".into())?);
+    let mut cores: Vec<String> = all
+        .into_iter()
+        .filter_map(|n| {
+            read(format!(
+                "/sys/devices/system/cpu/cpu{n}/topology/thread_siblings_list"
+            ))
+        })
+        .collect();
+    cores.sort();
+    cores.dedup();
+    Some(cores.len()).filter(|&n| n > 0)
 }
 
 /// The number of fast cores, on a processor that has two kinds.
@@ -165,8 +198,17 @@ mod tests {
 
     #[test]
     fn seventy_percent_of_the_cores_up_to_eight() {
-        let shares: Vec<i32> = [1, 2, 4, 8, 10, 12, 16].map(|c| share(c, None)).to_vec();
+        let shares: Vec<i32> = [1, 2, 4, 8, 10, 12, 16]
+            .map(|c| share(c, None, None))
+            .to_vec();
         assert_eq!(shares, [1, 1, 3, 6, 7, 8, 8]);
+    }
+
+    #[test]
+    fn never_more_than_one_for_each_physical_core() {
+        assert_eq!(share(8, None, Some(4)), 4);
+        assert_eq!(share(16, None, Some(8)), 8);
+        assert_eq!(share(4, None, Some(4)), 3);
     }
 
     #[test]
@@ -185,10 +227,10 @@ mod tests {
 
     #[test]
     fn fast_cores_are_used_where_there_are_two_kinds() {
-        assert_eq!(share(8, Some(4)), 4);
-        assert_eq!(share(16, Some(12)), 8);
+        assert_eq!(share(8, Some(4), None), 4);
+        assert_eq!(share(16, Some(12), None), 8);
         // A container may allow fewer than the machine has.
-        assert_eq!(share(2, Some(6)), 2);
+        assert_eq!(share(2, Some(6), None), 2);
         assert_eq!(numbers("0-3,8\n"), [0, 1, 2, 3, 8]);
         assert_eq!(stronger(&[446, 446, 1024, 871]), Some(2));
         assert_eq!(stronger(&[1024; 8]), None);

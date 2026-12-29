@@ -4,7 +4,9 @@
 
 use super::{speech::ask_service, App, Reply, Shared};
 use crate::{
+    assistant::CANCELLED,
     diagram::{self, Form, Kind},
+    fault::Fault,
     languages, models, store,
 };
 use anyhow::{anyhow, ensure, Context, Result};
@@ -19,10 +21,7 @@ use serde_json::{json, Value};
 use std::{
     io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -35,8 +34,8 @@ const TEXT: usize = 2_000_000;
 /// After this long no further piece is started.
 const TIME: Duration = Duration::from_secs(120);
 
-/// Counts the presses of Cancel: a drawing that began before one stops.
-static CANCELLED: AtomicU64 = AtomicU64::new(0);
+/// The job of a drawing that was given no name; the old Cancel ends it.
+const UNNAMED: &str = "diagram";
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -57,11 +56,19 @@ struct Wish {
     /// The user was asked about this one use of the network and said yes.
     #[serde(default)]
     once: bool,
+    /// The name to cancel it by.
+    #[serde(default)]
+    job: String,
 }
 
 fn make(app: &App, wish: &Wish) -> Result<Value> {
     let started = Instant::now();
-    let cancelled = CANCELLED.load(Ordering::SeqCst);
+    let name = match wish.job.as_str() {
+        "" => UNNAMED,
+        name => name,
+    };
+    let job = app.assistant.job(name);
+    let cancelled = || Fault::new(CANCELLED, "cancelled");
     let kind = Kind::parse(&wish.kind).context("this kind of diagram is not known")?;
     let language = languages::get(&wish.lang);
     ensure!(language.code == wish.lang, "this language is not known");
@@ -90,7 +97,7 @@ fn make(app: &App, wish: &Wish) -> Result<Value> {
     let mut form = Form::new(kind);
     let mut note = None;
     for (read, piece) in pieces.iter().enumerate() {
-        ensure!(CANCELLED.load(Ordering::SeqCst) == cancelled, "cancelled");
+        ensure!(!job.cancelled(), cancelled());
         let part = |why: &str| {
             Some(format!(
                 "Only the first {read} of {} parts of the text are in the diagram: {why}.",
@@ -102,9 +109,13 @@ fn make(app: &App, wish: &Wish) -> Result<Value> {
             break;
         }
         let answer = match &local {
-            Some(model) => app.assistant.fill(model, &instruction, piece, &schema),
+            Some(model) => app
+                .assistant
+                .fill(model, &instruction, piece, &schema, &job),
             None => ask_service(app, wish.once, &instruction, piece, &schema),
         };
+        // Cancelled while it was read: not a part of a picture.
+        ensure!(!job.cancelled(), cancelled());
         match answer {
             Ok(value) => form.add(&value, piece),
             Err(e) if read > 0 => {
@@ -126,8 +137,8 @@ async fn draw(State(app): Shared, Json(wish): Json<Wish>) -> Reply<Json<Value>> 
     Ok(Json(made))
 }
 
-async fn cancel() -> Json<Value> {
-    CANCELLED.fetch_add(1, Ordering::SeqCst);
+async fn cancel(State(app): Shared) -> Json<Value> {
+    app.assistant.cancel(UNNAMED);
     Json(json!({}))
 }
 

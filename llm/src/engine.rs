@@ -2,7 +2,7 @@
 //! starts, and writing answers.
 
 use crate::template::{template, Template};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use llama_cpp_2::{
     context::{
         params::{KvCacheType, LlamaContextParams},
@@ -15,15 +15,86 @@ use llama_cpp_2::{
     sampling::LlamaSampler,
     token::LlamaToken,
 };
-use std::num::NonZeroU32;
+use serde_json::{json, Value};
+use std::{
+    num::NonZeroU32,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 
+/// The context unless `--context` says otherwise.
 pub const CONTEXT: u32 = 4096;
 
-/// Judging in two languages, deciding and writing.
-const OPENINGS: usize = 4;
+/// Judging in two languages, deciding (two questions) and writing, and one more.
+const OPENINGS: usize = 6;
+
+/// Tokens read in one go: a cancel is heard between two of these.
+const BATCH: usize = 256;
+
+/// Fewer tokens than this say nothing about the speed.
+const READ_ENOUGH: usize = 64;
+const WRITE_ENOUGH: usize = 16;
+
+/// What `{"op":"measure"}` spends on each of reading and writing.
+const MEASURE: Duration = Duration::from_secs(4);
+
+/// A question that was not answered, while the model stays usable.
+#[derive(Debug)]
+pub enum Refusal {
+    Cancelled,
+    TooLong(&'static str),
+    Other(&'static str),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Refusal::Cancelled => "cancelled",
+            Refusal::TooLong(why) | Refusal::Other(why) => why,
+        })
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// The last values used, the least recently used first.
+struct Recent<T>(Vec<(String, T)>);
+
+impl<T> Recent<T> {
+    fn get(&mut self, key: &str) -> Option<&T> {
+        let i = self.0.iter().position(|(k, _)| k == key)?;
+        let entry = self.0.remove(i);
+        self.0.push(entry);
+        self.0.last().map(|(_, value)| value)
+    }
+
+    fn put(&mut self, key: &str, value: T) {
+        if self.0.len() == OPENINGS {
+            self.0.remove(0);
+        }
+        self.0.push((key.to_string(), value));
+    }
+}
+
+/// Tokens and the time they took.
+#[derive(Default)]
+struct Pace(usize, Duration);
+
+impl Pace {
+    fn add(&mut self, tokens: usize, since: Instant) {
+        self.0 += tokens;
+        self.1 += since.elapsed();
+    }
+
+    fn per_second(&self, enough: usize) -> Option<f64> {
+        (self.0 >= enough).then(|| (self.0 as f64 / self.1.as_secs_f64() * 10.0).round() / 10.0)
+    }
+}
 
 struct Opening {
-    text: String,
     /// In tokens.
     length: usize,
     state: SeqState,
@@ -33,12 +104,25 @@ pub struct Engine<'a> {
     pub model: &'a LlamaModel,
     pub context: LlamaContext<'a>,
     pub template: Template,
-    openings: Vec<Opening>,
+    openings: Recent<Opening>,
+    /// How many tokens fit.
+    pub size: usize,
+    /// Questions up to this number are cancelled; set by the reader of stdin.
+    cancelled: Arc<AtomicU64>,
+    question: u64,
+    read: Pace,
+    written: Pace,
 }
 
 impl<'a> Engine<'a> {
     /// `q8`: keep the model's working memory in 8 bits.
-    pub fn new(backend: &LlamaBackend, model: &'a LlamaModel, q8: bool) -> Result<Engine<'a>> {
+    pub fn new(
+        backend: &LlamaBackend,
+        model: &'a LlamaModel,
+        q8: bool,
+        size: u32,
+        cancelled: Arc<AtomicU64>,
+    ) -> Result<Engine<'a>> {
         let own = model
             .meta_val_str("tokenizer.chat_template")
             .unwrap_or_default();
@@ -50,8 +134,8 @@ impl<'a> Engine<'a> {
             KvCacheType::F16
         };
         let params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(CONTEXT))
-            .with_n_batch(CONTEXT)
+            .with_n_ctx(NonZeroU32::new(size))
+            .with_n_batch(BATCH as u32)
             .with_n_threads(threads)
             .with_n_threads_batch(threads)
             .with_type_k(kv)
@@ -63,8 +147,70 @@ impl<'a> Engine<'a> {
             model,
             context,
             template,
-            openings: Vec::new(),
+            openings: Recent(Vec::new()),
+            size: size as usize,
+            cancelled,
+            question: 0,
+            read: Pace::default(),
+            written: Pace::default(),
         })
+    }
+
+    /// The question with this number, counted from 1, is being answered now.
+    pub fn take(&mut self, question: u64) {
+        self.question = question;
+        self.read = Pace::default();
+        self.written = Pace::default();
+    }
+
+    /// An error when the question in hand was cancelled.
+    pub fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) >= self.question {
+            return Err(Refusal::Cancelled.into());
+        }
+        Ok(())
+    }
+
+    /// Tokens per second in this question, when there were enough to tell.
+    pub fn speed(&self) -> Option<Value> {
+        let read = self.read.per_second(READ_ENOUGH);
+        let write = self.written.per_second(WRITE_ENOUGH);
+        (read.is_some() || write.is_some()).then(|| json!({ "read": read, "write": write }))
+    }
+
+    /// How fast this computer reads and writes with this model, tried out.
+    pub fn measure(&mut self) -> Result<Value> {
+        let tokens = self.tokens(
+            &"The rain had stopped, and the road was empty. ".repeat(60),
+            true,
+        );
+        let tokens = &tokens[..tokens.len().min(BATCH * 2).min(self.size / 2)];
+        let began = Instant::now();
+        let mut batch = loop {
+            self.context.clear_kv_cache();
+            let batch = self.read(tokens, 0)?;
+            if began.elapsed() >= MEASURE {
+                break batch;
+            }
+        };
+        let mut sampler = LlamaSampler::greedy();
+        let began = Instant::now();
+        for at in tokens.len()..self.size {
+            self.check()?;
+            let start = Instant::now();
+            let token = sampler.sample(&self.context, batch.n_tokens() - 1);
+            batch.clear();
+            batch.add(token, at as i32, &[0], true)?;
+            self.context.decode(&mut batch)?;
+            self.written.add(1, start);
+            if began.elapsed() >= MEASURE {
+                break;
+            }
+        }
+        Ok(json!({
+            "read": self.read.per_second(1),
+            "write": self.written.per_second(1),
+        }))
     }
 
     pub fn tokens(&self, text: &str, start: bool) -> Vec<LlamaToken> {
@@ -72,26 +218,42 @@ impl<'a> Engine<'a> {
     }
 
     /// Reads `tokens` into the context from position `at`; the last one is
-    /// scored.
+    /// scored. Returns the batch that ends with it.
     pub fn read(&mut self, tokens: &[LlamaToken], at: usize) -> Result<LlamaBatch<'static>> {
-        self.read_at(tokens, at, &[tokens.len().saturating_sub(1)])
+        let last = tokens.len().saturating_sub(1);
+        self.read_at(tokens, at, &[last], |_, _| {})
     }
 
-    /// The same, scoring what follows each of `places`.
+    /// The same, scoring what follows each of `places` (in rising order).
+    /// `seen` gets each with its index in the batch, while the scores are there.
     pub fn read_at(
         &mut self,
         tokens: &[LlamaToken],
         at: usize,
         places: &[usize],
+        mut seen: impl FnMut(&Self, usize),
     ) -> Result<LlamaBatch<'static>> {
-        if at + tokens.len() > CONTEXT as usize {
-            bail!("the passage is too long");
+        if at + tokens.len() > self.size {
+            return Err(Refusal::TooLong("the passage is too long").into());
         }
-        let mut batch = LlamaBatch::new(CONTEXT as usize, 1);
-        for (i, &token) in tokens.iter().enumerate() {
-            batch.add(token, (at + i) as i32, &[0], places.contains(&i))?;
+        let mut batch = LlamaBatch::new(BATCH, 1);
+        for (n, piece) in tokens.chunks(BATCH).enumerate() {
+            self.check()?;
+            let from = n * BATCH;
+            batch.clear();
+            for (i, &token) in piece.iter().enumerate() {
+                let scored = places.contains(&(from + i));
+                batch.add(token, (at + from + i) as i32, &[0], scored)?;
+            }
+            let start = Instant::now();
+            self.context.decode(&mut batch)?;
+            self.read.add(piece.len(), start);
+            for &place in places {
+                if (from..from + piece.len()).contains(&place) {
+                    seen(self, place - from);
+                }
+            }
         }
-        self.context.decode(&mut batch)?;
         Ok(batch)
     }
 
@@ -101,22 +263,15 @@ impl<'a> Engine<'a> {
     /// end of what they read.
     pub fn open(&mut self, text: &str) -> Result<usize> {
         self.context.clear_kv_cache();
-        if let Some(o) = self.openings.iter().find(|o| o.text == text) {
+        if let Some(o) = self.openings.get(text) {
             self.context.state_seq_set(&o.state, 0)?;
             return Ok(o.length);
         }
         let tokens = self.tokens(text, true);
         self.read(&tokens, 0)?;
         let state = self.context.state_seq_get(0, LlamaStateSeqFlags::empty())?;
-        // The page's tools changed often enough to fill the list: drop the oldest.
-        if self.openings.len() == OPENINGS {
-            self.openings.remove(0);
-        }
-        self.openings.push(Opening {
-            text: text.to_string(),
-            length: tokens.len(),
-            state,
-        });
+        let length = tokens.len();
+        self.openings.put(text, Opening { length, state });
         Ok(tokens.len())
     }
 
@@ -156,19 +311,51 @@ impl<'a> Engine<'a> {
     ) -> Result<Option<String>> {
         let mut out = Vec::new();
         for _ in 0..most {
+            self.check()?;
+            let start = Instant::now();
             let token = sampler.sample(&self.context, batch.n_tokens() - 1);
             if self.model.vocab().is_eog(token) {
                 return Ok(Some(String::from_utf8_lossy(&out).into_owned()));
             }
             out.extend(self.model.vocab().token_to_piece(token, false, None));
-            if *at >= CONTEXT as usize {
+            if *at >= self.size {
                 break;
             }
             batch.clear();
             batch.add(token, *at as i32, &[0], true)?;
             self.context.decode(&mut batch)?;
+            self.written.add(1, start);
             *at += 1;
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tools_are_read_once_whatever_else_is_asked_between() {
+        let mut recent = Recent(Vec::new());
+        let mut read = Vec::new();
+        // Preparing, a doubtful comma, a rewrite, one in Turkish, then an
+        // instruction, and more of the same. The forms of diagrams are not kept.
+        for key in [
+            "second", "decide", "judge-en", "write", "judge-tr", "decide", "second", "write",
+            "judge-en", "other", "decide", "second",
+        ] {
+            if recent.get(key).is_none() {
+                read.push(key);
+                recent.put(key, ());
+            }
+        }
+        assert_eq!(
+            read,
+            ["second", "decide", "judge-en", "write", "judge-tr", "other"]
+        );
+        // The least recently used goes, not the oldest.
+        recent.put("new", ());
+        assert!(recent.get("decide").is_some() && recent.get("judge-tr").is_none());
     }
 }

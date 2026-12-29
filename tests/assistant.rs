@@ -7,12 +7,18 @@ use common::BIN;
 #[cfg(unix)]
 use common::{send, Temp};
 use serde_json::{json, Value};
-use std::path::Path;
 #[cfg(unix)]
 use std::sync::Arc;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 #[cfg(unix)]
 use vocalink::web;
-use vocalink::{assistant::Assistant, models};
+use vocalink::{
+    assistant::{Assistant, Rewrite},
+    models,
+};
 
 const TOOLS: &str = include_str!("../experiments/assistant/tools.json");
 const MODEL: &str = "qwen3.5-4b";
@@ -72,6 +78,10 @@ impl Server {
     }
 
     fn post(&self, path: &str, body: &Value) -> (u16, Value) {
+        self.send("POST", path, body)
+    }
+
+    fn send(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
         let host = format!("Host: localhost:{}", self.port);
         let headers = [
             host.as_str(),
@@ -80,7 +90,7 @@ impl Server {
         ];
         let reply = send(
             self.port,
-            "POST",
+            method,
             path,
             &headers,
             body.to_string().as_bytes(),
@@ -207,7 +217,35 @@ fn writing_and_what_it_refuses() {
         let (status, reply) = write(instruction, text, model);
         assert_eq!(status, 400, "{reply}");
         assert!(reply["error"].is_string());
+        assert_eq!(text.len() > 6000, reply["code"] == "too_long", "{reply}");
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn writing_is_cancelled_by_the_name_of_its_job() {
+    // Answers the question only when told to stop.
+    let server = Server::start(
+        "echo '{\"ready\":true}'\nasked=\"$(dirname \"$0\")/../asked\"\n\
+         read -r line; printf '%s\\n' \"$line\" >> \"$asked\"\n\
+         read -r stop; echo '{\"cancelled\":true}'; read -r line\n",
+    );
+    let body = json!({ "instruction": "shorter", "text": "A long one.", "lang": "en",
+        "model": MODEL, "job": "text", "attempt": 3 });
+    std::thread::scope(|scope| {
+        let writing = scope.spawn(|| server.post("/api/assistant/write", &body));
+        while !server.asked().contains("\"attempt\":3") {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (status, _) = server.send("DELETE", "/api/assistant/jobs/text", &json!({}));
+        assert_eq!(status, 200);
+        let (status, reply) = writing.join().unwrap();
+        assert_eq!(
+            (status, &reply["code"]),
+            (400, &json!("cancelled")),
+            "{reply}"
+        );
+    });
 }
 
 #[test]
@@ -249,14 +287,51 @@ fn a_real_model_tells_an_instruction_from_the_story() {
     assert_eq!(call["args"]["target"]["count"], 3, "{parts}");
     let story = decide("Remove the last three sentences, said the editor.");
     assert!(story[0]["calls"].is_null(), "{story}");
-    let text = assistant
-        .write(
-            &model,
-            "en",
-            "replace the word cat with the word dog",
-            "The cat slept.",
-            &json!({}),
-        )
-        .unwrap();
+    let job = assistant.job("text");
+    let context = json!({});
+    let write = |instruction, text, attempt, job| {
+        let rewrite = Rewrite {
+            lang: "en",
+            instruction,
+            text,
+            context: &context,
+            attempt,
+        };
+        assistant.write(&model, &rewrite, job)
+    };
+    let swap = "replace the word cat with the word dog";
+    let text = write(swap, "The cat slept.", 1, &job).unwrap();
     assert!(text.contains("dog"), "{text}");
+    let tokens = assistant.count(&model, "The cat slept.").unwrap();
+    assert!((3..8).contains(&tokens), "{tokens}");
+    let speed = assistant.measure(&model).unwrap();
+    eprintln!("measured: {speed}");
+    assert!(speed["read"].as_f64() > Some(0.0), "{speed}");
+    // Another attempt is another wording.
+    let old = "The old man walked slowly down the empty road towards the sea.";
+    let say = "say this in other words";
+    let first = write(say, old, 1, &job).unwrap();
+    assert_ne!(write(say, old, 2, &job).unwrap(), first);
+    // Too long is refused before writing.
+    let began = Instant::now();
+    let long = "Yağmur durmuştu ve yol bomboştu; kimse gelmedi. ".repeat(125);
+    let error = write("shorten it", &long, 1, &job).unwrap_err();
+    assert!(began.elapsed() < Duration::from_secs(1), "{error}");
+    let code = |e: &anyhow::Error| e.downcast_ref::<vocalink::fault::Fault>().map(|f| f.code);
+    assert_eq!(code(&error), Some("too_long"), "{error}");
+    // A cancel ends a long answer, and the next instruction is quick.
+    let cancelled = std::thread::scope(|scope| {
+        let poem = scope.spawn(|| write("write a very long story", "", 1, &job));
+        std::thread::sleep(Duration::from_secs(5));
+        let began = Instant::now();
+        assistant.cancel("text");
+        let error = poem.join().unwrap().unwrap_err();
+        assert_eq!(code(&error), Some("cancelled"), "{error}");
+        began
+    });
+    // The writing stopped at once, and the model that reads is the same one.
+    assert!(cancelled.elapsed() < Duration::from_secs(2));
+    decide("Remove the last three sentences.");
+    eprintln!("cancel, then decide: {:?}", cancelled.elapsed());
+    assert_eq!(assistant.starts(), 1);
 }

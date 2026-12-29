@@ -4,7 +4,9 @@
 //! writes text on request (`write`). One JSON object per line on stdin and
 //! stdout; `docs/architecture.md` has the exact shapes.
 //!
-//!     vocalink-assistant MODEL.gguf [--kv f16|q8]
+//! `{"op":"cancel"}` ends the answer in hand; the end of stdin ends the program.
+//!
+//!     vocalink-assistant MODEL.gguf [--kv f16|q8] [--context TOKENS]
 //!     vocalink-assistant --probe
 
 // Started by the app, which has no console; this one must not open one either.
@@ -23,15 +25,25 @@ mod template;
 mod threads;
 mod write;
 
-use anyhow::{anyhow, bail, Context, Result};
-use engine::Engine;
+use anyhow::{bail, Context, Result};
+use engine::{Engine, Refusal};
 use llama_cpp_2::{
     llama_backend::LlamaBackend,
     model::{params::LlamaModelParams, LlamaModel},
 };
 use serde::Deserialize;
-use serde_json::json;
-use std::io::{BufRead, Write as _};
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, Write as _},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc,
+    },
+    time::Duration,
+};
+
+/// Time to stop the answer and free the model after the app has gone.
+const EXIT_GRACE: Duration = Duration::from_secs(10);
 
 /// One line from the app.
 #[derive(Deserialize)]
@@ -42,6 +54,8 @@ enum Request {
     Decide(decide::Question),
     Write(write::Question),
     Fill(fill::Question),
+    Count { text: String },
+    Measure,
 }
 
 fn say(value: serde_json::Value) -> Result<()> {
@@ -51,10 +65,49 @@ fn say(value: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-fn serve(path: &str, q8: bool) -> Result<()> {
+/// Passes on the questions with their numbers, and notes a cancel at once: it
+/// covers the questions that came before it.
+fn listen(input: impl BufRead, cancelled: &AtomicU64, questions: mpsc::Sender<(u64, String)>) {
+    let mut number = 0;
+    for line in input.lines() {
+        let Ok(line) = line else { break };
+        if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["op"] == "cancel") {
+            cancelled.fetch_max(number, Ordering::Relaxed);
+            continue;
+        }
+        number += 1;
+        if questions.send((number, line)).is_err() {
+            break;
+        }
+    }
+}
+
+/// The line that says why there is no answer.
+fn failed(error: &anyhow::Error) -> Value {
+    let text = format!("{error:#}");
+    match error.downcast_ref::<Refusal>() {
+        Some(Refusal::Cancelled) => json!({ "cancelled": true }),
+        Some(Refusal::TooLong(_)) => json!({ "error": text, "refused": true, "too_long": true }),
+        Some(Refusal::Other(_)) => json!({ "error": text, "refused": true }),
+        None => json!({ "error": text }),
+    }
+}
+
+fn serve(path: &str, q8: bool, context: u32) -> Result<()> {
     if !std::path::Path::new(path).is_file() {
         bail!("no model file at {path}");
     }
+    // Read on a thread of its own, so that a cancel and the end of the app are
+    // heard while the model works.
+    let cancelled = Arc::new(AtomicU64::new(0));
+    let (send, questions) = mpsc::channel();
+    let flag = cancelled.clone();
+    std::thread::spawn(move || {
+        listen(std::io::stdin().lock(), &flag, send);
+        flag.store(u64::MAX, Ordering::Relaxed);
+        std::thread::sleep(EXIT_GRACE);
+        abandon();
+    });
     let backend = LlamaBackend::builder().with_void_logging(true).init()?;
     let model = LlamaModel::load_from_file(
         &backend,
@@ -62,41 +115,80 @@ fn serve(path: &str, q8: bool) -> Result<()> {
         &LlamaModelParams::default().with_n_gpu_layers(999),
     )
     .context("cannot load the model")?;
-    let mut engine = Engine::new(&backend, &model, q8)?;
+    let mut engine = Engine::new(&backend, &model, q8, context, cancelled)?;
     let judge = judge::Judge::new(&engine)?;
     let mut decide = decide::Decide::new(&engine)?;
     // The fixed start of each prompt is read when it is first needed: which
     // languages and operations will be used is not known here.
     say(json!({ "ready": true }))?;
-    for line in std::io::stdin().lock().lines() {
+    for (number, line) in questions {
+        engine.take(number);
         // The parser's own message could quote the author's words.
-        let answer = serde_json::from_str::<Request>(&line?)
-            .map_err(|_| anyhow!("bad question"))
+        let answer = serde_json::from_str::<Request>(&line)
+            .map_err(|_| Refusal::Other("bad question").into())
             .and_then(|request| {
+                // Cancelled while it waited.
+                engine.check()?;
                 Ok(match request {
                     Request::Judge(q) => json!({ "command": judge.answer(&mut engine, &q)? }),
                     Request::Prepare { tools } => {
                         decide.prepare(&mut engine, &tools)?;
                         json!({ "prepared": true })
                     }
-                    Request::Decide(q) => decide.answer(&mut engine, &q)?,
-                    Request::Write(q) => json!({ "text": write::answer(&mut engine, &q)? }),
-                    Request::Fill(q) => json!({ "value": fill::answer(&mut engine, &q)? }),
+                    Request::Decide(q) => timed(decide.answer(&mut engine, &q)?, &engine),
+                    Request::Write(q) => {
+                        let text = write::answer(&mut engine, &q)?;
+                        timed(json!({ "text": text }), &engine)
+                    }
+                    Request::Fill(q) => {
+                        let value = fill::answer(&mut engine, &q)?;
+                        timed(json!({ "value": value }), &engine)
+                    }
+                    Request::Count { text } => {
+                        json!({ "tokens": engine.tokens(&text, false).len() })
+                    }
+                    Request::Measure => engine.measure()?,
                 })
             });
-        say(answer.unwrap_or_else(|e| json!({ "error": format!("{e:#}") })))?;
+        say(answer.unwrap_or_else(|e: anyhow::Error| failed(&e)))?;
     }
     Ok(())
 }
 
-/// The model file, and whether `--kv q8` was asked for.
-fn arguments(args: &[String]) -> Result<(&str, bool)> {
-    let usage = "usage: vocalink-assistant MODEL.gguf [--kv f16|q8] | --probe";
-    Ok(match args {
-        [path] => (path, false),
-        [path, flag, kv] if flag == "--kv" && (kv == "f16" || kv == "q8") => (path, kv == "q8"),
-        _ => bail!(usage),
-    })
+/// The answer with the speed, when there was enough to tell.
+fn timed(mut answer: Value, engine: &Engine) -> Value {
+    if let Some(speed) = engine.speed() {
+        answer["speed"] = speed;
+    }
+    answer
+}
+
+/// Ends the process at once, skipping the libraries' exit destructors.
+fn abandon() -> ! {
+    extern "C" {
+        fn _exit(status: std::ffi::c_int) -> !;
+    }
+    // SAFETY: `_exit` takes no pointers and only ends the process.
+    unsafe { _exit(0) }
+}
+
+/// The model file, whether `--kv q8` was asked for, and the context's size.
+fn arguments(args: &[String]) -> Result<(&str, bool, u32)> {
+    let usage = "usage: vocalink-assistant MODEL.gguf [--kv f16|q8] [--context TOKENS] | --probe";
+    let (path, mut flags) = args.split_first().context(usage)?;
+    let (mut q8, mut context) = (false, engine::CONTEXT);
+    while let [flag, value, rest @ ..] = flags {
+        match flag.as_str() {
+            "--kv" if value == "f16" || value == "q8" => q8 = value == "q8",
+            "--context" => context = value.parse().ok().filter(|&n| n >= 512).context(usage)?,
+            _ => bail!(usage),
+        }
+        flags = rest;
+    }
+    if !flags.is_empty() {
+        bail!(usage);
+    }
+    Ok((path, q8, context))
 }
 
 fn main() -> Result<()> {
@@ -110,11 +202,50 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let result = cut.and_then(|()| {
-        let (path, q8) = arguments(&args)?;
-        serve(path, q8)
+        let (path, q8, context) = arguments(&args)?;
+        serve(path, q8, context)
     });
     if let Err(e) = &result {
         say(json!({ "error": format!("{e:#}") }))?;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancel_covers_what_was_asked_before_it() {
+        let cancelled = AtomicU64::new(0);
+        let (send, questions) = mpsc::channel();
+        let input = "{\"op\":\"cancel\"}\n{\"op\":\"a\"}\n{\"op\":\"b\"}\n\
+            {\"op\":\"cancel\"}\n{\"op\":\"c\",\"text\":\"cancel\"}\n";
+        listen(input.as_bytes(), &cancelled, send);
+        assert_eq!(cancelled.load(Ordering::Relaxed), 2);
+        let numbers: Vec<u64> = questions.iter().map(|(n, _)| n).collect();
+        assert_eq!(numbers, [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_refusal_is_told_from_a_failure() {
+        let long = failed(&Refusal::TooLong("too long").into());
+        assert_eq!(long["refused"], true);
+        assert_eq!(
+            failed(&Refusal::Cancelled.into()),
+            json!({ "cancelled": true })
+        );
+        assert!(failed(&anyhow::anyhow!("broken"))["refused"].is_null());
+    }
+
+    #[test]
+    fn the_context_is_an_argument() {
+        let parse = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_string).collect();
+            arguments(&args).map(|(_, q8, context)| (q8, context)).ok()
+        };
+        assert_eq!(parse("m.gguf"), Some((false, 4096)));
+        assert_eq!(parse("m.gguf --context 8192 --kv q8"), Some((true, 8192)));
+        assert_eq!(parse("m.gguf --context"), None);
+    }
 }
