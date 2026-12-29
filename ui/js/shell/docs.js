@@ -162,19 +162,28 @@ export function createDocs(app) {
     listed();
   }
 
+  // Nothing can be typed in `part` until it is let go. The page is left first:
+  // WebKit can ignore all typing in it later if it has the focus at this moment.
+  function hold(part) {
+    const writing = $("#mount").contains(document.activeElement);
+    if (writing) document.activeElement.blur();
+    part.inert = true;
+    return () => {
+      part.inert = false;
+      if (writing && current && !stopped) app.editor.focus();
+    };
+  }
+
   // Nothing can be typed between the last save and the document leaving.
   async function trash(id) {
-    const page = $("#mount");
-    const writing = page.contains(document.activeElement);
-    page.inert = true;
+    const letGo = hold($("#mount"));
     try {
       if (!(await flush(id))) return false;
       await app.api(`/api/docs/${id}`, { method: "DELETE" });
       drop(id);
       return true;
     } finally {
-      page.inert = false;
-      if (writing && current) app.editor.focus();
+      letGo();
     }
   }
 
@@ -494,6 +503,7 @@ export function createDocs(app) {
     const asking = document.querySelector("dialog.question[open], dialog.formats[open]");
     if (asking) return void asking.querySelector("button, input")?.focus();
     quitting = true;
+    let letGo;
     try {
       if (app.recording && !(await app.ask({
         title: "Stop writing down the recording?", text: "What is not written down yet would be missing from its document.",
@@ -508,7 +518,7 @@ export function createDocs(app) {
         for (const id of [...order]) if (!(await settled(id))) return;
       } while (order.some((id) => stale(open.get(id))));
       // Nothing can be typed that would no longer be stored.
-      document.body.inert = true;
+      letGo = hold(document.body);
       // A program that is gone already has stopped; anything else has not.
       await app.api("/api/quit", { method: "POST" }).catch((e) => {
         if (e.code !== "gone") throw e;
@@ -519,7 +529,7 @@ export function createDocs(app) {
       document.body.append(h("p", { class: "stopped" }, "VocalInk has stopped. You can close this window."));
       window.ipc?.postMessage("exit");
     } finally {
-      document.body.inert = false;
+      letGo?.();
       quitting = false;
     }
   }

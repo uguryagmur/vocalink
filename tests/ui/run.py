@@ -584,6 +584,20 @@ def test_closing_drafts(open_page):
     p.close()
 
 
+def test_typing_after_deleting(open_page):
+    """WebKit once ignored every key after a draft was deleted, about every second time on a busy computer."""
+    p = open_page()
+    heard = []
+    for n in range(8):
+        p.new_doc(f"draft {n}", title="Trash")
+        heard.append(p.texts())
+        p.key("Control+w")
+        if not p.no_dialog():
+            p.button("Delete")
+    equal("a new document takes what is typed after another was deleted", heard, [[f"draft {n}"] for n in range(8)])
+    p.close()
+
+
 def test_files(open_page):
     p = open_page()
     path = server_dir / "story.txt"
@@ -926,6 +940,7 @@ def test_toolbar_and_modes(open_page):
     p.key("Control+Alt+2")
     equal("a Markdown heading", p.texts(), ["## word"])
     p.new_doc("plain", mode="text")
+    p.wait("!document.querySelector('#formatbar [data-mark=b]').offsetParent")
     equal("plain text has only the button for suggestions", p.js("""[...document.querySelectorAll('#formatbar button, #formatbar select')]
         .filter(e => e.offsetParent).filter(e => !e.closest('.menu')).map(e => e.id || e.dataset.action)"""), ["edit_with_ai"])
     p.close()
