@@ -10,6 +10,9 @@ printf '## 1.1.0\n\n- Something new.\n' >"$work/CHANGELOG.md"
 cat >"$work/bin/gh" <<'END'
 #!/usr/bin/env bash
 case "$1 $2 $3" in
+"run list --workflow") # RUNS: how each system's last one ended
+    for run in $RUNS; do case $run in "${4%.yml}"=*) echo "7 ${run#*=}" ;; esac; done ;;
+"run view 7") echo "${STEPS:-9}" ;;
 "release view --json") # the latest release
     [ -n "${LATEST:-}" ] || { echo "${NO_LATEST:-release not found}" >&2; exit 1; }
     printf '%s\n' $LATEST ;;
@@ -69,4 +72,14 @@ check "and keeps what it had, in the checksums too" "  VocalInk-linux-x86_64.deb
 out=$(DRAFT=true BEGUN=old THERE=$draft really windows-x64.zip)
 check "a draft of older code is replaced" "gh release delete v1.1.0 --yes" "$out"
 check "by a new one" "gh release create v1.1.0 --draft --target abc" "$out"
+
+# Whether the month's pull request may be proposed.
+green() { if PATH="$work/bin:$PATH" "$here/green.sh" abc 2>&1; then echo "go"; else echo "stop"; fi; }
+check "all green is proposed" "go" "$(RUNS="linux=success windows=success mac=success" green)"
+check "a Mac that failed is not" "stop" "$(RUNS="linux=success windows=success mac=failure" green)"
+check "a Mac that never got a machine does not matter" "go" "$(STEPS=0 RUNS="linux=success windows=success mac=failure" green)"
+check "nor one still waiting" "go" "$(RUNS="linux=success windows=success mac=" green)"
+check "Windows not finished has to wait" "stop" "$(RUNS="linux=success windows= mac=success" green)"
+# "Nothing new" must reach the workflow through its pipe.
+check "the monthly workflow sees every exit code" "set -o pipefail" "$(cat "$here/../workflows/monthly.yml")"
 exit "$failed"

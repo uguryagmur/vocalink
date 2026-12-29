@@ -34,25 +34,17 @@ jobs:
           git rev-parse -q --verify origin/release >/dev/null ||
             { echo "::notice::there is no release branch yet (docs/releasing.md)"; echo "SKIP=1" >> "$GITHUB_ENV"; }
 
-      # The Mac's machines can be long in coming: its tests must not have failed,
-      # the others must have passed.
       - name: Are the tests of main green?
         if: env.SKIP != '1'
         run: |
-          head=$(git rev-parse origin/main)
-          result() { gh run list --workflow "$1" --commit "$head" --limit 1 --json conclusion --jq '.[0].conclusion'; }
-          for workflow in linux.yml windows.yml mac.yml; do
-            found=$(result "$workflow")
-            echo "$workflow: ${found:-not finished}"
-            case "$workflow:$found" in
-              *:success | mac.yml: | mac.yml:cancelled) ;;
-              *) echo "::warning::main is not green, so nothing is proposed"; echo "SKIP=1" >> "$GITHUB_ENV" ;;
-            esac
-          done
+          .github/release/green.sh "$(git rev-parse origin/main)" ||
+            { echo "::warning::main is not green, so nothing is proposed"; echo "SKIP=1" >> "$GITHUB_ENV"; }
 
       - name: Propose
         if: env.SKIP != '1'
         run: |
+          # Or the code of prepare.sh is lost in the pipe.
+          set -o pipefail
           git config user.name "VocalInk release"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           code=0
