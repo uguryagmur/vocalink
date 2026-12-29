@@ -8,7 +8,7 @@ use common::{cookie, send, Temp, BIN};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, ErrorKind},
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -38,11 +38,16 @@ while read -r line; do
             continue
         fi
         found=
+        kind=spelling
+        case $line in *Wordy*) kind=wording ;; esac
         for n in 1 2 3 4 5 6 7 8 9; do
             case $line in *"[$n] It was teh"*)
-                found="$found,{\"at\":$n,\"is\":\"It was teh\",\"kind\":\"spelling\",\"should\":\"It was the\",\"why\":\"A slip.\"}" ;;
+                found="$found,{\"at\":$n,\"is\":\"It was teh\",\"kind\":\"$kind\",\"should\":\"It was the\",\"why\":\"A slip.\"}" ;;
             esac
         done
+        case $line in *"[1] “She kens whaur"*)
+            found="$found,{\"at\":1,\"is\":\"She kens whaur\",\"kind\":\"spelling\",\"should\":\"She kens where\",\"why\":\"A slip.\"}" ;;
+        esac
         echo "{\"value\":{\"changes\":[${found#,}]}}" ;;
     *'"op":"choose"'*doubtful*) echo '{"scores":[[-9,-1,0],[-1,-9,0]]}' ;;
     *'"op":"choose"'*) echo '{"scores":[[-9,0,-9],[0,-9,-9]]}' ;;
@@ -76,7 +81,7 @@ fn run(dir: &Path) -> (Child, u16, String) {
             .append(true)
             .create(true)
             .open(dir.join("log"));
-        let mut child = Command::new(dir.join("bin/vocalink"))
+        let child = Command::new(dir.join("bin/vocalink"))
             .args(["--browser", "--no-open", "--port", &port.to_string()])
             .arg("--data")
             .arg(dir.join("data"))
@@ -86,8 +91,13 @@ fn run(dir: &Path) -> (Child, u16, String) {
             .env("HELPER", dir)
             .stdout(Stdio::piped())
             .stderr(log.unwrap())
-            .spawn()
-            .unwrap();
+            .spawn();
+        // Another test, starting its program, holds our fresh copy for a moment.
+        if matches!(&child, Err(e) if e.kind() == ErrorKind::ExecutableFileBusy) {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        let mut child = child.unwrap();
         let mut line = String::new();
         let mut out = BufReader::new(child.stdout.as_mut().unwrap());
         out.read_line(&mut line).unwrap();
@@ -329,6 +339,34 @@ fn a_text_is_edited_and_decided() {
         app.get(&doc)["blocks"][0]["runs"][0]["text"],
         "It was teh end of Agnes."
     );
+}
+
+#[test]
+fn quick_still_doubts_what_is_a_matter_of_taste() {
+    let app = App::start();
+    let doc = app.document(
+        "rich",
+        &["It was teh doubtful end. Wordy.", "It was teh end. Wordy."],
+    );
+    let wish = json!({ "ruleset": "article", "strategy": "quick", "model": MODEL });
+    app.send("POST", &format!("{doc}/editing"), wish);
+    let done = app.ended(&doc, "done");
+    let changes = done["changes"].as_array().unwrap();
+    assert_eq!((changes.len(), &changes[0]["p"]), (1, &json!(1)), "{done}");
+    // After a German example some models give German reasons in an English text.
+    let asked = app.asked();
+    assert!(asked[0].contains("On Monday the letter came") && !asked[0].contains("Am Montag"));
+}
+
+#[test]
+fn a_change_does_not_correct_how_somebody_talks() {
+    let app = App::start();
+    let said = "“She kens whaur it was,” he said.";
+    let doc = app.document("rich", &[said, "It was teh sea."]);
+    app.edit(&doc, "careful");
+    let done = app.ended(&doc, "done");
+    let changes = done["changes"].as_array().unwrap();
+    assert_eq!((changes.len(), &changes[0]["p"]), (1, &json!(1)), "{done}");
 }
 
 #[test]

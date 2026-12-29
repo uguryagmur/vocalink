@@ -5,6 +5,7 @@ use super::{
     notes::{only_variants, Notes},
     rules::Level,
     text::{differences, tokens, words},
+    voice,
 };
 use serde::Deserialize;
 use std::{collections::HashSet, ops::Range};
@@ -55,81 +56,6 @@ pub struct Against<'a> {
     /// `old` and `new` of what the user did not want.
     pub refused: &'a HashSet<(String, String)>,
 }
-
-/// Words that language models like far more than people do, as they begin, in
-/// lower case. A change that brings one the text did not have is dropped.
-const AI_WORDS: &[&str] = &[
-    // English
-    "delv",
-    "tapestr",
-    "testament to",
-    "underscor",
-    "intricate",
-    "intricac",
-    "seamless",
-    "vibrant",
-    "pivotal",
-    "crucial",
-    "moreover",
-    "furthermore",
-    "additionally",
-    "leverag",
-    "robust",
-    "foster",
-    "showcas",
-    "realm",
-    "nuanced",
-    "landscape of",
-    "elevat",
-    "embark",
-    "multifaceted",
-    "bustling",
-    "meticulous",
-    "unwavering",
-    "poignant",
-    "palpable",
-    "myriad",
-    "plethora",
-    "holistic",
-    "beacon",
-    "navigate the",
-    "in essence",
-    "it's important to note",
-    "it is important to note",
-    "a sense of",
-    "hung in the air",
-    "couldn't help but",
-    // German
-    "darüber hinaus",
-    "nahtlos",
-    "facettenreich",
-    "unerlässlich",
-    "maßgeblich",
-    "tauch ein",
-    "zeugnis von",
-    "ganzheitlich",
-    "eintauchen",
-    "vielschichtig",
-    "wegweisend",
-    // Turkish
-    "ayrıca belirtmek",
-    "derinlemesine",
-    "bütüncül",
-    "adeta bir",
-    "gözler önüne ser",
-    "önemli bir rol oyna",
-    "kusursuz bir şekilde",
-    "büyüleyici",
-    // French and Spanish
-    "en outre",
-    "par ailleurs",
-    "incontournable",
-    "sans faille",
-    "además,",
-    "crucial",
-    "fundamental",
-    "sin fisuras",
-];
 
 /// Small words that tell a language from its neighbours.
 const SMALL: &[(&str, &[&str])] = &[
@@ -268,7 +194,14 @@ pub fn check(asked: &Asked, against: &Against) -> Result<Vec<Found>, &'static st
         .into_iter()
         .map(|(range, new)| {
             let (place, new) = whole_words(text, at + range.start..at + range.end, new);
+            let new = against.notes.in_variant(&new);
             allowed(&text[place.clone()], &new, against)?;
+            if against.level != Level::Mistakes && voice::is_rhythm(text, &place, &new) {
+                return Err("a repetition of the author");
+            }
+            if voice::is_talk(text, &place, &new) {
+                return Err("how somebody talks");
+            }
             Ok(Found {
                 place,
                 new,
@@ -277,10 +210,19 @@ pub fn check(asked: &Asked, against: &Against) -> Result<Vec<Found>, &'static st
                     .find(|k| **k == asked.kind)
                     .unwrap_or(&"wording")
                     .to_string(),
-                why: asked.why.trim().chars().take(WHY).collect(),
+                why: reason(asked.why.trim(), text),
             })
         })
         .collect()
+}
+
+/// The reason, unless it is clearly in another language than the text.
+fn reason(why: &str, text: &str) -> String {
+    let other = language(why).is_some_and(|w| language(text).is_some_and(|t| t != w));
+    if other {
+        return String::new();
+    }
+    why.chars().take(WHY).collect()
 }
 
 /// The place widened to whole words, so that a reader sees "its" for "it's" and
@@ -357,6 +299,16 @@ fn allowed(old: &str, new: &str, against: &Against) -> Result<(), &'static str> 
     if signs(old, "*_`#[]<>|~\\^{}=†‡") != signs(new, "*_`#[]<>|~\\^{}=†‡") {
         return Err("a sign of the format");
     }
+    // Where one comma may be left out, or could be a semicolon, has changed with
+    // the times: a missing one can be a mistake, the author's own is a choice.
+    let bare = |text: &str| text.replace([',', ';', ':', ' '], "");
+    if against.level != Level::Free
+        && bare(old) == bare(new)
+        && signs(new, ",").len() < signs(old, ",").len()
+        && !old.contains(",,")
+    {
+        return Err("a comma of the author");
+    }
     if signs(new, "—–").len() > signs(old, "—–").len() {
         return Err("a new dash");
     }
@@ -372,9 +324,7 @@ fn allowed(old: &str, new: &str, against: &Against) -> Result<(), &'static str> 
         return Err("only another spelling");
     }
     names(old, new, against)?;
-    let lower = new.to_lowercase();
-    let brings = |w: &&&str| lower.contains(**w) && !against.whole.contains(**w);
-    if AI_WORDS.iter().any(|w| brings(&w)) {
+    if voice::brings_ai_wording(old, new, against.whole) {
         return Err("AI wording");
     }
     if against
@@ -533,6 +483,40 @@ mod tests {
             ),
             Err("another language")
         );
+    }
+
+    #[test]
+    fn the_authors_commas_and_repetitions_stay() {
+        let text = "He knew, that she lied, he left. Everyone looked up, and everyone looked sad. It was the the end.";
+        let run = |level, is: &str, should: &str| {
+            let against = Against {
+                text,
+                whole: &text.to_lowercase(),
+                notes: &Notes::default(),
+                level,
+                refused: &HashSet::new(),
+            };
+            check(&asked(is, should), &against).map(|f| f.len())
+        };
+        let comma = Err("a comma of the author");
+        assert_eq!(run(Level::Mistakes, "He knew, that", "He knew that"), comma);
+        assert_eq!(run(Level::Light, "she lied, he", "she lied; he"), comma);
+        assert_eq!(
+            run(Level::Mistakes, "lied, he left", "lied, he, left"),
+            Ok(1)
+        );
+        let shorter = ("up, and everyone looked sad", "up, sad");
+        let kept = Err("a repetition of the author");
+        assert_eq!(run(Level::Light, shorter.0, shorter.1), kept);
+        assert_eq!(run(Level::Light, "was the the end", "was the end"), Ok(1));
+    }
+
+    #[test]
+    fn a_reason_in_another_language_is_left_out() {
+        let text = "It was the end of the road, and she knew that it was.";
+        let german = "Es ist das Pronomen und nicht der Artikel.";
+        assert_eq!(reason(german, text), "");
+        assert_eq!(reason("The end is near.", text), "The end is near.");
     }
 
     #[test]

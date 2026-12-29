@@ -1,0 +1,9 @@
+[
+  ["A: He was late due to the fact that the bus did not come.\n\nB: He was late because the bus did not come.\n\nThe difference: A has “was late due to the fact that the bus did”, B has “was late because the bus did”.", "B"],
+  ["A: She waited, and the dog waited, and nobody came.\n\nB: She and the dog waited, and nobody came.\n\nThe difference: A has “She waited, and the dog waited, and nobody”, B has “She and the dog waited, and nobody”.", "C"],
+  ["A: The keys are with the neighbour.\n\nB: With regard to the keys, these are with the neighbour.\n\nThe difference: A has “The keys are with the”, B has “With regard to the keys, these are with the”.", "A"],
+  ["A: It was a big house. Big and cold.\n\nB: It was a large, cold house.\n\nThe difference: A has “was a big house. Big and cold.”, B has “was a large, cold house.”.", "C"],
+  ["A: Tom told his brother that his car had been stolen, which was Tom's.\n\nB: Tom told his brother that Tom's car had been stolen.\n\nThe difference: A has “brother that his car had been stolen, which was Tom's.”, B has “brother that Tom's car had been stolen.”.", "B"],
+  ["A: Wir haben lange gewartet.\n\nB: Wir haben sehr lange gewartet.\n\nThe difference: A has “Wir haben lange gewartet.”, B has “Wir haben sehr lange gewartet.”.", "C"],
+  ["A: Most of them agreed.\n\nB: They mostly agreed.\n\nThe difference: A has “Most of them agreed.”, B has “They mostly agreed.”.", "C"]
+]

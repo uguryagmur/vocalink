@@ -13,6 +13,8 @@ pub struct Notes {
     pub names: Vec<Name>,
     /// Holds for every piece: spelling variant, quotation marks, dashes.
     pub habits: Vec<String>,
+    /// The spelling of an English text, when it is clear.
+    pub british: Option<bool>,
     /// `thorough`: what happens, in order.
     pub story: Vec<Told>,
 }
@@ -81,22 +83,30 @@ pub fn only_variants(old: &str, new: &str) -> bool {
         })
 }
 
-fn habits(text: &str, lang: &str) -> Vec<String> {
+/// Clearly one and not the other; a text that mixes them has no habit.
+fn mostly(a: usize, b: usize) -> bool {
+    a >= 2 && a >= 5 * b
+}
+
+fn british(text: &str) -> Option<bool> {
+    let lower = text.to_lowercase();
+    let (mut british, mut american) = (0, 0);
+    for (b, a) in VARIANTS {
+        british += lower.matches(b).count();
+        american += lower.matches(a).count();
+    }
+    if mostly(british, american) {
+        Some(true)
+    } else {
+        mostly(american, british).then_some(false)
+    }
+}
+
+fn habits(text: &str, british: Option<bool>) -> Vec<String> {
     let mut out = Vec::new();
-    // Clearly one and not the other; a text that mixes them has no habit.
-    let mostly = |a: usize, b: usize| a >= 2 && a >= 5 * b;
-    if lang == "en" {
-        let lower = text.to_lowercase();
-        let (mut british, mut american) = (0, 0);
-        for (b, a) in VARIANTS {
-            british += lower.matches(b).count();
-            american += lower.matches(a).count();
-        }
-        if mostly(british, american) {
-            out.push("The spelling is British: keep it.".into());
-        } else if mostly(american, british) {
-            out.push("The spelling is American: keep it.".into());
-        }
+    if let Some(british) = british {
+        let name = if british { "British" } else { "American" };
+        out.push(format!("The spelling is {name}: keep it."));
     }
     let count = |c: char| text.matches(c).count();
     let quotes = [
@@ -187,11 +197,30 @@ impl Notes {
             );
         }
         names.truncate(NAMES);
+        let british = british(&whole).filter(|_| lang == "en");
         Notes {
-            habits: habits(&whole, lang),
+            habits: habits(&whole, british),
+            british,
             names,
             story: Vec::new(),
         }
+    }
+
+    /// New words in the spelling of the text: "neighborhod" becomes
+    /// "neighbourhood" where colours are colours.
+    pub fn in_variant(&self, new: &str) -> String {
+        let Some(british) = self.british else {
+            return new.to_string();
+        };
+        let mut out = new.to_string();
+        for (b, a) in VARIANTS {
+            let (from, to) = if british { (a, b) } else { (b, a) };
+            // "catalogue" begins with "catalog".
+            if !out.contains(to) {
+                out = out.replace(from, to);
+            }
+        }
+        out
     }
 
     /// Whether this word is a name of the text.
@@ -306,6 +335,10 @@ mod tests {
     #[test]
     fn a_variant_is_no_mistake() {
         assert!(only_variants("colours", "colors") && only_variants("organizing", "organising"));
+        let british = Notes::read(&["The colour of the harbour."], "en", "");
+        assert_eq!(british.in_variant("neighborhood"), "neighbourhood");
+        assert_eq!(british.in_variant("catalogue"), "catalogue");
+        assert_eq!(Notes::default().in_variant("neighbor"), "neighbor");
         assert!(!only_variants("colr", "color") && !only_variants("grey", "great"));
     }
 }
