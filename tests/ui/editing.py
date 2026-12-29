@@ -1,0 +1,665 @@
+#!/usr/bin/env python3
+"""Browser tests of AI editing: suggestions in the text, the panel, the start
+dialog and the rulesets, against a stand-in for the server's editing routes.
+  python tests/ui/editing.py [name...] [part/parts]
+`speed` runs only when named; alone."""
+
+import json, re, shutil, sys, tempfile, time, traceback
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run  # noqa: E402
+from run import address, check, equal, failed, reset_prefs, start_server  # noqa: E402
+
+IDS = "edit_with_ai next_change previous_change accept_change reject_change accept_all_changes reject_all_changes stop_editing rulesets"
+# The lines other files need, as the report gives them. Once they are there,
+# nothing is changed.
+PATCHES = {
+    "actions.js": [
+        ('import text from "./actions/text.js";', 'import text from "./actions/text.js";\nimport editing from "./actions/editing.js";'),
+        ('  "VocalInk": "palette', f'  "AI Editing": "{IDS}",\n  "VocalInk": "palette'),
+        ('].join("").split(" ");', f', " {IDS}"].join("").split(" ");'),
+        ("[text, format, documents, speaking, app]", "[text, format, documents, speaking, app, editing]"),
+    ],
+    "shell/settings.js": [
+        ('["shortcuts", "Shortcuts"]];', '["shortcuts", "Shortcuts"], ["editing", "AI Editing"]];'),
+        ("    shortcuts: () => {", "    editing: () => app.editing.settings(),\n\n    shortcuts: () => {"),
+    ],
+}
+
+
+def patched(route):
+    name = route.request.url.split("/js/")[1]
+    body = route.fetch().text()
+    if "editing" not in body.split("export")[0] or name == "shell/settings.js" and "app.editing.settings" not in body:
+        for old, new in PATCHES[name]:
+            assert old in body, (name, old)
+            body = body.replace(old, new, 1)
+    route.fulfill(body=body, content_type="text/javascript")
+
+
+RULES = [("proofreading", "Proofreading", "Spelling, grammar and punctuation.", "mistakes"),
+         ("article", "Article", "Clear and to the point.", "light")]
+STRATEGIES = [("quick", "Quick", "One look: for a last check."), ("careful", "Careful", "Every change is looked at twice."),
+              ("thorough", "Thorough", "Reads everything first.")]
+
+
+class Server:
+    """Stands in for the editing routes of section 3."""
+
+    def __init__(self):
+        self.rules = [{"id": i, "name": n, "about": a, "text": "Change only mistakes.", "level": level, "shipped": True, "changed": False}
+                      for i, n, a, level in RULES]
+        self.shipped = {r["id"]: dict(r) for r in self.rules}
+        self.jobs, self.decided, self.asked, self.started, self.gone = {}, [], [], [], []
+        # What the next job will find.
+        self.next = []
+        self.state = "done"
+
+    def job(self, doc, changes=None, state=None):
+        changes = self.next if changes is None else changes
+        self.jobs[doc] = {"state": state or self.state, "words": 8200, "done": 1900, "seconds_left": 360, "changes": [
+            {"id": i + 1, "p": 0, "before": "", "after": "", "kind": "wording", "why": "it reads better", "state": "open", **c}
+            for i, c in enumerate(changes)]}
+
+    def facts(self, doc, after=0):
+        job = self.jobs.get(doc)
+        if not job:
+            return {"state": "none"}
+        return {**job, "ruleset": "article", "strategy": "careful", "model": "helper-small", "notes": [], "error": None,
+                "changes": [c for c in job["changes"] if c["id"] > after]}
+
+    def states(self, doc):
+        return [c["state"] for c in self.jobs[doc]["changes"]]
+
+    def handle(self, route):
+        request = route.request
+        url = urlparse(request.url)
+        path, method = url.path, request.method
+        body = request.post_data_json if request.post_data else None
+        if path == "/api/editing":
+            return route.fulfill(json={
+                "strategies": [{"id": i, "name": n, "about": a} for i, n, a in STRATEGIES], "rulesets": self.rules,
+                "jobs": [{"doc": d, "title": "Waiting text", "state": j["state"], "open": sum(c["state"] == "open" for c in j["changes"])}
+                         for d, j in self.jobs.items()]})
+        if path.startswith("/api/rulesets"):
+            id = path.removeprefix("/api/rulesets").strip("/")
+            rule = next((r for r in self.rules if r["id"] == id), None)
+            if method == "POST":
+                rule = {"id": body.get("id") or f"own{len(self.rules)}{len(self.asked)}", **{k: body[k] for k in ("name", "about", "text", "level")},
+                        "shipped": False, "changed": False}
+                self.rules.append(rule)
+            elif method == "PUT":
+                rule.update(body, changed=rule["shipped"])
+            else:
+                gone = dict(rule)
+                if rule["shipped"]:
+                    rule.update(self.shipped[id])
+                else:
+                    self.rules.remove(rule)
+                rule = gone
+            return route.fulfill(json=rule)
+        doc, _, what = path.removeprefix("/api/docs/").partition("/editing")
+        if what == "/estimate":
+            return route.fulfill(json={"words": 40 if "from" in body else 8200, "seconds": {"quick": 100, "careful": 360, "thorough": 7200}[body["strategy"]],
+                                       "measured": body["strategy"] != "thorough"})
+        if what == "/decide":
+            self.decided.append(body["changes"])
+            for d in body["changes"]:
+                self.jobs[doc]["changes"][d["id"] - 1]["state"] = d["state"]
+            return route.fulfill(json={})
+        if what in ("/pause", "/resume"):
+            self.jobs[doc]["state"] = "paused" if what == "/pause" else "running"
+            return route.fulfill(json={})
+        if method == "POST":
+            self.started.append(body)
+            self.job(doc)
+        if method == "DELETE":
+            self.gone.append(doc)
+            self.jobs.pop(doc, None)
+            return route.fulfill(json={})
+        after = int(parse_qs(url.query).get("after", ["0"])[0])
+        if method == "GET":
+            self.asked.append((time.time(), doc, after))
+        route.fulfill(json=self.facts(doc, after))
+
+
+def change(text, old, new, p=0, **more):
+    at = text.index(old)
+    return {"p": p, "old": old, "new": new, "before": text[max(0, at - 40):at], "after": text[at + len(old):at + len(old) + 40], **more}
+
+
+TEXT = "The colour of the door was very very red, and nobody answerd."
+CHANGES = [change(TEXT, "colour", "color", kind="consistency", why="the text uses American spelling"),
+           change(TEXT, "very very ", "very ", kind="repetition", why="the word is there twice"),
+           change(TEXT, "answerd", "answered", kind="spelling", why="a letter is missing")]
+AFTER = "The color of the door was very red, and nobody answered."
+
+SHOWN = """() => ({old: [...document.querySelectorAll('.vi-page del.vi-del')].map(e => e.textContent),
+                  new: [...document.querySelectorAll('.vi-page ins.vi-ins')].map(e => e.textContent)})"""
+
+
+class Page(run.Page):
+    def __init__(self, browser, url, **options):
+        super().__init__(browser, url, **options)
+        self.server = Server()
+        self.fake.assistant[0]["downloaded"] = True
+        for pattern in ("**/api/editing", "**/api/rulesets**", "**/api/docs/*/editing**"):
+            self.context.route(pattern, self.server.handle)
+        for name in PATCHES:
+            self.context.route("**/js/" + name, patched)
+        self.reload()
+
+    def shown(self):
+        return self.js(SHOWN)
+
+    def shot(self, name):
+        super().shot("editing-" + name)
+
+    def suggest(self, changes, blocks=(TEXT,), mode="rich", state="done"):
+        """A new document with these paragraphs, and a finished job for it."""
+        self.js("([mode, blocks]) => app.docs.create({mode, title: 'Test', blocks: blocks.map(b => typeof b === 'string' ? {style: 'p', runs: b ? [{text: b}] : []} : b)})",
+                [mode, list(blocks)])
+        self.saved()
+        doc = self.doc()["id"]
+        self.server.next, self.server.state = list(changes), state
+        self.js("app.editor.focus()")
+        self.js("void app.run('edit_with_ai')")
+        self.pg.wait_for_selector("dialog.editing[open]")
+        self.button("Suggest changes")
+        self.wait("!document.querySelector('#changes').hidden && !document.querySelector('dialog[open]')")
+        return doc
+
+    def told(self, doc, want):
+        end = time.time() + 10
+        while self.server.states(doc) != want and time.time() < end:
+            self.pg.wait_for_timeout(50)
+        equal("the server is told", self.server.states(doc), want)
+
+    def count(self, n):
+        self.wait(f"app.editing.open === {n} && document.querySelectorAll('#changes li').length === {n}")
+
+    def panel(self, name, nth=0):
+        self.pg.locator("#changes").get_by_role("button", name=re.compile("^" + name)).nth(nth).click()
+
+    def end(self, at=0):
+        """The cursor at the end of this paragraph."""
+        self.js("""(at) => { let pos = 0; const blocks = app.editor.blocks();
+            for (let i = 0; i <= at; i++) pos += blocks[i].runs.reduce((n, r) => n + r.text.length, 0) + (i < at ? 2 : 1);
+            app.editor.select({from: pos}); app.editor.focus() }""", at)
+
+    def cursor(self, offset):
+        self.js("(o) => { app.editor.select({from: 1 + o}); app.editor.focus() }", offset)
+
+
+# ------------------------------------------------------------------ tests
+
+def test_start(open_page):
+    p = open_page()
+    p.new_doc(TEXT)
+    p.server.next = CHANGES
+    p.js("void app.run('edit_with_ai')")
+    p.wait_for_selector("dialog.editing[open]")
+    p.wait("document.querySelectorAll('dialog .time')[2].textContent !== ''")
+    said = p.dialog()
+    check("first use explains", "Nothing changes until you accept" in said, said)
+    check("each strategy has its sentence and time", "Every change is looked at twice." in said and "About 6 minutes for 8,200 words." in said
+          and "About 2 hours for 8,200 words (a first guess)." in said, said)
+    check("no selection to choose", "you selected" not in said, said)
+    p.shot("dialog")
+    p.locator("dialog input[value=here]").check()
+    p.wait("document.querySelector('dialog .time').textContent.includes('40 words')")
+    p.fill("#editing-wish", "keep it short")
+    p.button("Suggest changes")
+    p.count(3)
+    equal("what is asked for", p.server.started, [{"ruleset": "proofreading", "strategy": "careful", "wish": "keep it short",
+                                                  "model": "helper-small", "from": 0}])
+    equal("shown in the text", p.shown(), {"old": ["colour", "very ", "answerd"], "new": ["color", "answered"]})
+    p.js("void app.editing.stop()")
+    p.wait_for_selector("dialog[open]")
+    p.button("Stop and remove")
+    p.wait("document.querySelector('#changes').hidden")
+    equal("stopped, nothing left in the text", p.shown(), {"old": [], "new": []})
+    check("the job is removed", p.server.gone == [p.doc()["id"]], p.server.gone)
+    p.js("void app.run('edit_with_ai')")
+    p.wait_for_selector("dialog.editing[open]")
+    check("explained only once", "Nothing changes until" not in p.dialog(), p.dialog())
+    p.key("Escape")
+    p.fake.assistant[0]["downloaded"] = False
+    p.js("app.refreshEngines()")
+    p.js("void app.run('edit_with_ai')")
+    p.wait_for_selector("dialog.editing[open]")
+    check("without a model it says so", "needs an assistant model" in p.dialog(), p.dialog())
+    p.button("Open Settings")
+    p.wait_for_selector("dialog.settings[open]")
+    p.close()
+
+
+def test_not_in_the_document(open_page):
+    p = open_page()
+    p.suggest(CHANGES)
+    p.count(3)
+    equal("the document", p.texts(), [TEXT])
+    equal("saved", p.stored(), [TEXT])
+    equal("counted", p.js("app.editor.stats()"), {"words": 12, "characters": len(TEXT), "paragraphs": 1})
+    equal("find does not see new words", p.js("app.editor.find('answered').length"), 0)
+    equal("find sees the old", p.js("app.editor.find('very very').length"), 1)
+    equal("read aloud", p.js("app.editor.sentences('all').list.map(s => s.text)"), [TEXT])
+    out = p.context.request.post(f"{p.base}/api/docs/{p.doc()['id']}/export?format=text", headers=run.WRITE).json()
+    equal("exported", Path(out["path"]).read_text().strip(), TEXT)
+    p.js("app.editor.select({from: 1, to: 20})")
+    p.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    p.key("Control+c")
+    equal("copied", p.js("navigator.clipboard.readText()"), TEXT[:19])
+    p.close()
+
+
+def test_accept_and_undo(open_page):
+    p = open_page()
+    runs = [{"text": "The "}, {"text": "colour", "b": True}, {"text": " of ", "i": True},
+            {"text": "teh", "link": "https://example.org/", "i": True}, {"text": " door¹ is red"}]
+    text = "The colour of teh door¹ is red"
+    doc = p.suggest([change(text, "colour", "color"), change(text, "teh", "the"), change(text, "red", "red,")],
+                    blocks=[{"style": "p", "runs": runs}])
+    p.count(3)
+    rev = p.js("app.docs.current.rev")
+    p.panel("Reject:", 2)
+    p.count(2)
+    p.told(doc, ["open", "open", "rejected"])
+    equal("rejecting saves nothing", (p.js("app.docs.current.rev"), p.js("app.docs.stored")), (rev, True))
+    p.key("Control+z")
+    p.count(3)
+    p.told(doc, ["open", "open", "open"])
+    p.panel("Accept:", 0)
+    p.count(2)
+    p.panel("Accept:", 0)
+    p.count(1)
+    accepted = p.blocks()[0]["runs"]
+    equal("bold, italic and links stay", accepted, [{"text": "The "}, {"text": "color", "b": True}, {"text": " of ", "i": True},
+          {"text": "the", "link": "https://example.org/", "i": True}, {"text": " door¹ is red"}])
+    p.told(doc, ["accepted", "accepted", "open"])
+    p.js("app.editor.focus()")
+    p.key("Control+z")
+    p.count(2)
+    equal("one Undo takes one back", p.texts(), ["The color of teh door¹ is red"])
+    p.told(doc, ["accepted", "open", "open"])
+    p.key("Control+z")
+    p.count(3)
+    equal("and the other, with its marks", p.blocks()[0]["runs"], runs)
+    p.told(doc, ["open", "open", "open"])
+    p.key("Control+Shift+z")
+    p.count(2)
+    p.told(doc, ["accepted", "open", "open"])
+    p.panel("Accept:", 1)
+    p.count(1)
+    equal("an added comma", p.texts(), ["The color of teh door¹ is red,"])
+    p.js("app.editor.focus()")
+    p.key("Control+z")
+    p.count(2)
+    equal("taken back", p.texts(), ["The color of teh door¹ is red"])
+    p.close()
+
+
+def test_all_and_kinds(open_page):
+    p = open_page()
+    doc = p.suggest(CHANGES)
+    p.count(3)
+    p.select_option("#changes select", "spelling")
+    p.wait("document.querySelectorAll('#changes li').length === 1")
+    p.panel("Accept all 1")
+    p.wait("app.editing.open === 2 && document.querySelectorAll('#changes li').length === 2")
+    equal("only that kind", p.texts(), ["The colour of the door was very very red, and nobody answered."])
+    p.panel("Accept all 2")
+    p.count(0)
+    equal("all", p.texts(), [AFTER])
+    p.told(doc, ["accepted"] * 3)
+    p.wait("document.querySelector('.changes-status').textContent.startsWith('Finished')")
+    p.js("app.editor.focus()")
+    p.key("Control+z")
+    p.count(2)
+    equal("one step", p.texts(), ["The colour of the door was very very red, and nobody answered."])
+    p.panel("Reject all 2")
+    p.count(0)
+    p.told(doc, ["rejected", "rejected", "accepted"])
+    p.js("app.editor.focus()")
+    p.key("Control+z")
+    p.count(2)
+    p.told(doc, ["open", "open", "accepted"])
+    p.close()
+
+
+def test_places(open_page):
+    p = open_page()
+    doc = p.suggest(CHANGES, blocks=[TEXT, "Another line."])
+    p.count(3)
+    there = {"old": ["colour", "very ", "answerd"], "new": ["color", "answered"]}
+    p.cursor(0)
+    p.type("So. ")
+    p.end()
+    p.type(" Then.")
+    equal("typing before and after", p.shown(), there)
+    p.cursor(7)
+    p.js("""() => { const data = new DataTransfer(); data.setData('text/plain', 'pasted words ');
+        document.querySelector('.vi-page').dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true})) }""")
+    equal("pasting", p.shown(), there)
+    p.cursor(0)
+    p.key("Enter")
+    equal("a new paragraph before", p.shown(), there)
+    other = p.js("app.docs.create()")
+    p.wait("document.querySelector('#changes').hidden")
+    equal("another document has none", p.shown(), {"old": [], "new": []})
+    p.js("(id) => app.docs.open(id)", doc)
+    p.count(3)
+    equal("and back", p.shown(), there)
+    p.saved()
+    p.reload()
+    p.js("(id) => app.docs.open(id)", doc)
+    p.count(3)
+    equal("after a reload, a paragraph further down", p.shown(), there)
+    # Editing the old words takes the suggestion away, Undo brings it back.
+    at = p.js("app.editor.find('answerd')[0].from")
+    p.js("(at) => { app.editor.select({from: at + 3}); app.editor.focus() }", at)
+    p.type("zz")
+    p.count(2)
+    equal("an edited one goes quietly", p.shown()["old"], ["colour", "very "])
+    p.told(doc, ["open", "open", "rejected"])
+    p.key("Control+z")
+    p.count(3)
+    p.told(doc, ["open", "open", "open"])
+    p.js("(at) => { app.editor.select({from: at + 7}); app.editor.focus() }", at)
+    p.type("s")
+    p.count(2)
+    p.key("Backspace")
+    p.count(3)
+    p.close()
+
+
+def test_modes(open_page):
+    p = open_page()
+    source = "A **bold** teh word and a [link](https://example.org/)."
+    for mode in ("markdown", "text"):
+        doc = p.suggest([change(source, "teh", "the"), change(source, "**bold**", "**brave**", p=0)], blocks=[source, "Next line."], mode=mode)
+        p.count(2)
+        p.end(1)
+        p.wait("document.querySelector('.vi-page > p').innerText.includes('**')")
+        check(f"{mode}: the source and the change show", "**" in p.js("document.querySelector('.vi-page > p').innerText"))
+        p.panel("Accept all 2")
+        p.count(0)
+        equal(f"{mode}: accepted", p.texts(), [source.replace("teh", "the").replace("bold", "brave"), "Next line."])
+    p.close()
+
+
+def test_keyboard(open_page):
+    p = open_page()
+    doc = p.suggest(CHANGES)
+    p.count(3)
+    what = "document.activeElement.getAttribute('aria-label')"
+    equal("what a change says", p.get_attribute("#changes li button.what", "aria-label"),
+          "Replace “colour” with “color”, because the text uses American spelling. Consistency")
+    check("it is a list", p.js("document.querySelector('#changes ol').getAttribute('aria-label')") == "Suggested changes")
+    p.end()
+    p.key("F8")
+    equal("F8 chooses, from the cursor on round", p.js("app.editor.currentChange"), 1)
+    check("the page keeps the keyboard", p.js("Boolean(document.activeElement.closest('.vi-page'))"))
+    check("it is read out", "Replace “colour”" in p.inner_text("#changes [role=status]"), p.inner_text("#changes [role=status]"))
+    p.key("F8")
+    p.key("Shift+F8")
+    equal("and back", p.js("app.editor.currentChange"), 1)
+    p.key("Control+Alt+a")
+    p.count(2)
+    equal("accept goes on to the next", (p.js("app.editor.currentChange"), p.texts()[0][4:9]), (2, "color"))
+    p.key("Control+Alt+r")
+    p.count(1)
+    equal("reject too", p.js("app.editor.currentChange"), 3)
+    p.key("Control+z")
+    p.key("Control+z")
+    p.count(3)
+    p.focus("#changes li button.what")
+    p.key("ArrowDown")
+    check("arrows move in the list", "very very" in p.js(what), p.js(what))
+    equal("one stop for Tab", p.js("document.querySelectorAll('#changes ol button[tabindex=\"0\"]').length"), 3)
+    p.key("Tab")
+    equal("to its Accept", p.js(what), "Accept: Replace “very very ” with “very ”")
+    p.key("Enter")
+    p.count(2)
+    check("the focus goes on to the next change", "answerd" in p.js(what), p.js(what))
+    p.key("Tab")
+    p.key("Tab")
+    p.key("Enter")
+    p.count(1)
+    check("the last one gone, the one before has it", "colour" in p.js(what), p.js(what))
+    p.key("Escape")
+    check("Esc goes back to the text", p.js("Boolean(document.activeElement.closest('.vi-page'))"))
+    p.panel("Accept:")
+    p.count(0)
+    p.close()
+
+
+def test_progress(open_page):
+    p = open_page()
+    doc = p.suggest(CHANGES[:1], state="running")
+    p.count(1)
+    equal("progress", p.inner_text(".changes-status"), "1,900 of 8,200 words, about 6 minutes left.")
+    before = len(p.server.asked)
+    p.wait_for_timeout(3200)
+    asked = len(p.server.asked) - before
+    check("about once a second", 2 <= asked <= 4, asked)
+    p.server.jobs[doc]["changes"].append({"id": 2, "p": 0, "before": "was very very red, and nobody ", "after": ".",
+                                          "old": "answerd", "new": "answered", "kind": "spelling", "why": "", "state": "open"})
+    p.count(2)
+    equal("only what is new is asked for", p.server.asked[-1][2] >= 1, True)
+    p.panel("Pause")
+    p.wait("document.querySelector('.changes-status').textContent.startsWith('Paused')")
+    before = len(p.server.asked)
+    p.wait_for_timeout(2200)
+    equal("not while paused", len(p.server.asked), before)
+    p.panel("Resume")
+    p.wait("document.querySelector('.changes-status').textContent.includes('left')")
+    p.js("""Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+            document.dispatchEvent(new Event('visibilitychange'))""")
+    p.wait_for_timeout(300)
+    before = len(p.server.asked)
+    p.wait_for_timeout(2200)
+    equal("not while hidden", len(p.server.asked), before)
+    p.js("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    p.server.jobs[doc]["state"] = "done"
+    p.wait("document.querySelector('.changes-status').textContent.startsWith('Finished')")
+    before = len(p.server.asked)
+    p.wait_for_timeout(2200)
+    equal("not when done", len(p.server.asked), before)
+    p.close()
+
+
+def test_rulesets(open_page):
+    p = open_page()
+    server = p.server
+    p.new_doc("Words.")
+    server.job("elsewhere", CHANGES)
+    p.js("void app.run('rulesets')")
+    p.wait_for_selector(".rulesets li")
+    names = lambda: p.js("[...document.querySelectorAll('.rulesets li .about b')].map(b => b.textContent)")
+    press = lambda label: p.locator(".rulesets").get_by_role("button", name=label, exact=True).click()
+    check("where suggestions wait", "Waiting text\n3 to decide on" in p.inner_text(".rulesets"), p.inner_text(".rulesets"))
+    press("Copy: Article")
+    p.wait("document.activeElement.getAttribute('aria-label') === 'Rename: Article (copy)'")
+    check("copied with one click", "Article (copy)" in names(), names())
+    press("Rename: Article (copy)")
+    p.wait_for_selector(".rulesets input")
+    p.type("My blog")
+    p.key("Enter")
+    p.wait("document.activeElement.getAttribute('aria-label') === 'Rename: My blog'")
+    equal("renamed", server.rules[-1]["name"], "My blog")
+    press("Change: My blog")
+    p.wait_for_selector("#rules-text")
+    equal("at most 4,000 characters", p.get_attribute("#rules-text", "maxlength"), "4000")
+    p.fill("#rules-text", "Leave slang alone.")
+    p.select_option("#rules-level", "free")
+    p.shot("rules")
+    p.button("Save")
+    p.wait("!document.querySelector('#rules-text')")
+    equal("changed", (server.rules[-1]["text"], server.rules[-1]["level"]), ("Leave slang alone.", "free"))
+    press("Delete: My blog")
+    p.wait("!document.querySelector('.rulesets').textContent.includes('My blog')")
+    id = server.rules[-1]["id"]
+    p.locator("#toasts").get_by_role("button", name="Undo").click()
+    p.wait("document.querySelector('.rulesets').textContent.includes('My blog')")
+    equal("Undo puts the same one back", len(server.rules), 3)
+    check("shipped rules cannot be deleted", p.locator(".rulesets").get_by_role("button", name="Delete: Article").count() == 0)
+    press("Change: Article")
+    p.fill("#rules-name", "Articles")
+    p.button("Save")
+    p.wait("document.querySelector('.rulesets').textContent.includes('Articles')")
+    press("Put back: Articles")
+    p.wait("!document.querySelector('.rulesets').textContent.includes('Articles')")
+    equal("as shipped", server.rules[1]["name"], "Article")
+    p.locator(".rulesets").get_by_role("button", name="New rules…").click()
+    p.fill("#rules-name", "Poems")
+    p.fill("#rules-text", "Keep every line.")
+    p.button("Save")
+    p.wait("document.querySelector('.rulesets').textContent.includes('Poems')")
+    p.shot("settings")
+    p.close()
+
+
+def test_screens(open_page):
+    p = open_page()
+    text = "The colour of the door was very very red, and nobody answerd."
+    p.suggest(CHANGES, blocks=[text, "Another paragraph without any change."])
+    p.count(3)
+    p.key("F8")
+    contrast = """() => [...document.querySelectorAll('.vi-page del, .vi-page ins')].every(e => {
+        const s = getComputedStyle(e); return s.textDecorationLine === (e.tagName === 'DEL' ? 'line-through' : 'underline') })"""
+    for theme in ("light", "dark", "sepia"):
+        p.js("(t) => app.view.set('theme', t)", theme)
+        check(f"{theme}: told apart without colour", p.js(contrast))
+        p.shot(theme)
+    p.js("app.view.set('theme', 'light')")
+    p.emulate_media(forced_colors="active")
+    p.shot("forced")
+    p.emulate_media(forced_colors="none")
+    p.js("app.view.set('size', '2')")
+    p.wait_for_timeout(300)
+    wide = "document.body.scrollWidth <= document.body.offsetWidth"
+    check("200 %: nothing runs out of the window", p.js(wide))
+    p.shot("200")
+    p.js("app.view.set('size', '1')")
+    p.set_viewport_size({"width": 360, "height": 740})
+    p.wait_for_timeout(300)
+    check("360 px: nothing runs out of the window", p.js(wide))
+    check("360 px: the page stays usable", p.js("document.querySelector('#scroll').offsetHeight > 150"))
+    p.shot("360")
+    p.js("void app.run('stop_editing')")
+    p.wait_for_selector("dialog[open]")
+    p.button("Stop and remove")
+    p.js("void app.run('edit_with_ai')")
+    p.wait_for_selector("dialog.editing[open]")
+    p.shot("360-dialog")
+    p.key("Escape")
+    p.set_viewport_size({"width": 1280, "height": 860})
+    rtl = "הדלת היתה אדומה מאד מאד."
+    p.suggest([change(rtl, "מאד מאד", "מאוד")], blocks=[rtl])
+    p.count(1)
+    p.shot("rtl")
+    p.close()
+
+
+LONG = """() => {
+  const words = 'the door was open and nobody answered when they called into the dark garden'.split(' ');
+  return Array.from({length: 2500}, (_, i) => ({style: 'p', runs: [{text:
+    Array.from({length: 40}, (_, w) => words[(i + w * 7) % words.length]).join(' ') + ' mark' + i + ' end.'}]}));
+}"""
+
+
+def test_speed(open_page):
+    p = open_page()
+    blocks = p.js(LONG)
+    changes = []
+    for i in range(1500):
+        at = i * 2500 // 1500
+        text = blocks[at]["runs"][0]["text"]
+        changes.append(change(text, f"mark{at} ", f"sign{at} ", p=at))
+    doc = p.suggest(changes, blocks=blocks)
+    p.wait("app.editing.open === 1500", 60)
+    words = p.js("app.editor.stats().words")
+    p.js("() => { app.editor.select({from: app.editor.find('mark1000 ')[0].from - 20}); app.editor.focus() }")
+    p.js("document.getSelection().anchorNode.parentElement.scrollIntoView({block: 'center'})")
+    p.wait_for_timeout(2000)
+    p.js("""() => { window.times = []; let start = 0;
+        addEventListener('keydown', () => (start = performance.now()), true);
+        addEventListener('input', () => setTimeout(() => { document.body.offsetHeight; times.push(performance.now() - start) }), true); }""")
+
+    def typed():
+        p.js("window.times = []")
+        for c in "a quick brown fox jumps over the lazy dog":
+            p.keyboard.press("Space" if c == " " else c)
+            p.wait_for_timeout(100)
+        values = sorted(p.js("times"))
+        return round(values[len(values) // 2], 1), round(values[int(len(values) * .95)], 1)
+
+    numbers = {"words": words, "changes": 1500, "typing, changes open": typed()}
+    share = """() => { const times = Array.from({length: 30}, () => { const s = performance.now();
+        app.editor.edit(tr => tr.insertText('x')); return performance.now() - s }).sort((a, b) => a - b); return Math.round(times[15] * 10) / 10 }"""
+    numbers["editor's share of a key"] = p.js(share)
+    numbers["accept all"] = round(p.js("""async () => { const s = performance.now(); app.editing.acceptAll();
+        await new Promise(requestAnimationFrame); document.body.offsetHeight; return performance.now() - s }"""))
+    check("all accepted", p.js("app.editor.find('mark1 ').length === 0 && app.editor.find('sign1000 ').length === 1"))
+    numbers["typing, none open"] = typed()
+    p.js("app.editor.focus()")
+    print("NUMBERS (ms; typing is median, 95th percentile):", numbers, flush=True)
+    check("accept all is under a second", numbers["accept all"] < 1000, numbers)
+    # The goal is 16 ms a key: the editor's own part, and what open changes add.
+    check("the editor's part of a key is under 16 ms", numbers["editor's share of a key"] < 16, numbers)
+    check("open changes add under 16 ms a key", numbers["typing, changes open"][0] < numbers["typing, none open"][0] + 16, numbers)
+    p.close()
+
+
+def main():
+    if not run.BINARY.exists():
+        raise SystemExit(f"FAIL build first: {run.BINARY} is missing")
+    names = [a for a in sys.argv[1:] if "/" not in a]
+    assert all("test_" + n in globals() for n in names), f"no such test among {names}"
+    tests = [f for n, f in globals().items() if n.startswith("test_") and (n[5:] in names if names else n != "test_speed")]
+    for part in [a for a in sys.argv[1:] if "/" in a]:
+        i, n = map(int, part.split("/"))
+        tests = tests[i - 1::n]
+    tmp = Path(tempfile.mkdtemp(prefix="vocalink-editing-"))
+    server, port = start_server(tmp)
+    run.server_dir, run.server_port = tmp, port
+    key = (tmp / "data" / "session").read_text()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            for test in tests:
+                print("--", test.__name__[5:], flush=True)
+                opened = []
+
+                def open_page(**options):
+                    opened.append(Page(browser, f"{address(port)}/?k={key}", **options))
+                    return opened[-1]
+
+                try:
+                    reset_prefs(port, key)
+                    test(open_page)
+                except Exception as e:
+                    check(test.__name__ + " finished", False, f"{type(e).__name__}: {e}")
+                    traceback.print_exc()
+                    for page in opened:
+                        try:
+                            page.shot("failed")
+                            page.context.close()
+                        except Exception:
+                            pass
+            browser.close()
+    finally:
+        server.kill()
+        server.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(f"\n{len(failed)} failed" + ("" if not failed else ": " + "; ".join(failed)))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
