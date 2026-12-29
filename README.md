@@ -46,7 +46,8 @@ all that suit, and deletes them again.
 1. Everywhere: Rust from <https://rustup.rs>, `cmake`, a C++ compiler and libclang.
    Mac: `xcode-select --install` (the script fetches `cmake`). Linux packages:
    the WebKitGTK 4.1 and GTK 3 development files, and Python 3. Windows: Visual
-   Studio's C++ tools, Python 3 and Inno Setup 6.
+   Studio's C++ tools, Python 3 and Inno Setup 6, and once `git config --global
+   core.longpaths true` (one of the sources has very long file names).
 2. `git clone https://github.com/uguryagmur/vocalink.git && cd vocalink`
 3. Mac: `./mac/build-app.sh`. Linux: `./run.sh`, or `./linux/package.sh` for the
    packages. Windows: `windows\package.ps1` (PowerShell).
@@ -135,11 +136,12 @@ something new, bold, headings, lists, change case, align, move, select, find,
 read aloud, draw a diagram, open, save, switch documents, count words.
 
 A sentence of your story that sounds like an instruction (“Remove the last three
-sentences, said the editor”) is written. In our test with 173 such passages the
-model for 16 GB and more carried out none of them and did 87 % of the real
-instructions right; the light one for 8 GB is less sure and asks more often
-(`experiments/assistant/RESULTS.md`). A model can also get a diagram wrong, so
-read it.
+sentences, said the editor”) is written. In our last test the model for 16 GB and
+more acted on none of 65 passages of ordinary dictation, and on 4 of 66 written to
+sound like orders to the app. It did 6 of 10 real instructions at once and offered
+2 more on a card. The light one for 8 GB does 1 of 10 at once and offers 6: one
+click more (`experiments/assistant/RESULTS.md`). A model can also get a diagram
+wrong, so read it.
 
 ### Spoken punctuation
 

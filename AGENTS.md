@@ -150,10 +150,10 @@ from memory.
 
 **Must hold:** free licence that allows commercial use; its architecture exists in
 the bundled `transcribe-cpp` / `llama-cpp-2`; thinking can be switched off. To be
-recommended it was measured here. Its margins (`llm/src/decide.rs`) are set so that
-it carries out no story passage of ours; then **new** cases, written by someone who
-saw no result, check them: the first check of 2026 found 7 of 107 where the old
-cases had said none. In doubt words are written and the instruction is offered.
+recommended it was measured here. Its margins (`llm/src/decide.rs`) let it carry out
+at most 1 in 100 of our story passages; then **new** cases, by someone who saw no
+result, check them: the first such check found 7 of 107 where the old cases had
+said none. In doubt words are written and the instruction is offered.
 
 **Memory.** A Mac's graphics chip may use about 2/3 of the memory (3/4 above
 36 GB); on other computers we use half. Speech model + assistant must fit into that
@@ -170,14 +170,14 @@ file size + 0.5 GB for speech, file size + KV cache + 1 GB for the assistant.
 recommendation. A bigger model goes first only when, on the same new cases (`run.py
 compare`), it is at least 3 points better, carried out no more of the story, and
 answers in about two seconds where it is recommended. So prefer mixture-of-experts
-models among big ones, and offer nothing above 9B without a graphics chip. A model
+models among big ones; without a graphics chip nothing else above 9B. A model
 nobody could try says so in its `note`.
 
 **Weight quantization.** Speech models: `Q8_0` (Whisper large v3: `Q5_K_M`, for its
 size). It equals F16 (within 0.02 points); `Q4_K_M` costs up to 0.6 points and is
 not faster. Assistant: `Q4_K_M` or, better, a quantization-aware (QAT) or
-`UD-Q4_K_XL` file. Below 4 bits instructions suffer; Q6 or Q8 only where memory is
-plentiful and our cases show a gain.
+`UD-Q4_K_XL` file. Below 4 bits only what our cases showed to be good (Qwen4 35B,
+`UD-IQ2_M`); Q6 or Q8 only where they show a gain.
 
 **KV-cache quantization.** Contexts here are short (4096 tokens), so `Q8_0` saves
 only 20-60 MB on the Qwen models, and the default is `F16`. Use `Q8` (keys and
@@ -219,7 +219,9 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - Cookies are shared between ports; ours has the port in its name. Open
   `http://127.0.0.1:PORT`, never `localhost`: `::1` comes first, and anyone may
   listen there. What the page remembers is the server's (`prefs.json`); tests reset it.
-- A git dependency in `Cargo.toml` can have paths too long for Windows: use releases.
+- `llama-cpp-2` comes from git, because no release knows Qwen4 yet; go back to
+  releases when one does. Its paths are too long for Windows without `git config
+  --global core.longpaths true` and a short `CARGO_HOME` (`windows.yml`).
 - `textutil` on a Mac drops named styles: `formats/looks.rs` writes headings by
   their look and recognises them again.
 - Windows: an AppContainer may read almost nothing, so each file a helper needs
@@ -228,20 +230,16 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - Linux: WebKitGTK is only in the second program `vocalink-window` (cargo feature
   `window`), so that `vocalink` starts without it. The microphone needs
   GStreamer's "good" plugins.
-- CMake caches keep old absolute paths when the folder is moved or copied:
-  `cargo clean --release -p llama-cpp-sys-2` (or the crate that fails).
-- Sub-agents stop after 90 minutes: cut their work to 70.
+- A moved or copied folder keeps old absolute paths: `cargo clean --release -p
+  llama-cpp-sys-2` (or the crate that fails), and touch the test files.
 - The app's window has no `confirm()`, `prompt()` or `alert()`: use `app.ask`.
 - A Mac does not report the release of a key pressed together with ⌘.
 - The speech engine is built for the processor of the build machine by default. For
   packages `linux/package.sh` switches that off; else it crashes elsewhere.
-- Cargo keeps test programs with old absolute paths when the folder is moved: touch
-  the test files.
 - Every download carries the licences of what is built in: `tools/third-party.py`
   collects them and fails for a new dependency without one. Add vendored code to `OURS`.
-- GitHub's Macs are scarce and can take a day to get; releases do not wait for
-  them. `tests/mac-types.sh` checks on Linux whether the Mac code
-  compiles (part of `./test.sh`, once `rustup target add aarch64-apple-darwin`).
+- GitHub's Macs can take a day to get; releases do not wait for them. On Linux
+  `tests/mac-types.sh` checks that the Mac code compiles (part of `./test.sh`).
 - GitHub's test machine has 2 cores: a browser test must wait for what it needs
   (`p.wait`), never for a time. Try it with `taskset -c 0-2`.
 

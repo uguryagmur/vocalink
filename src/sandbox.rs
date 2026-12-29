@@ -24,6 +24,23 @@ use std::{
     time::Duration,
 };
 
+/// All files of a model that comes in parts ("NAME-00001-of-00002.gguf"): only
+/// the first is named to the helper, which then opens the others beside it.
+#[cfg(any(windows, test))]
+fn parts(first: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let count = || {
+        let (name, count) = first.to_str()?.strip_suffix(".gguf")?.rsplit_once("-of-")?;
+        let name = name.strip_suffix("-00001")?;
+        Some((name, count, count.parse::<u32>().ok().filter(|n| *n <= 99)?))
+    };
+    match count() {
+        Some((name, count, n)) => (1..=n)
+            .map(|i| format!("{name}-{i:05}-of-{count}.gguf").into())
+            .collect(),
+        None => vec![first.into()],
+    }
+}
+
 /// The macOS sandbox rule for a process without network, as profile text.
 #[cfg(target_os = "macos")]
 pub const NO_NETWORK: &std::ffi::CStr = c"(version 1)(allow default)(deny network*)";
@@ -173,4 +190,30 @@ pub fn prove_no_connections() -> Result<()> {
         udp_blocked(here)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parts;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_model_in_parts_is_opened_whole() {
+        let all = |first: &str| parts(Path::new(first));
+        assert_eq!(
+            all("/m/Big-Q4-00001-of-00002.gguf"),
+            [
+                PathBuf::from("/m/Big-Q4-00001-of-00002.gguf"),
+                PathBuf::from("/m/Big-Q4-00002-of-00002.gguf")
+            ]
+        );
+        for single in [
+            "/m/Small-Q4.gguf",
+            "/m/a-of-b.gguf",
+            "/m/x-00001-of-.gguf",
+            "/m/voice.wav",
+        ] {
+            assert_eq!(all(single), [PathBuf::from(single)]);
+        }
+    }
 }

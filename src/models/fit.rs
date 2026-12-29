@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_graphics_chip_nothing_above_9b() {
+    fn without_a_graphics_chip_only_what_is_quick() {
         let table = [
             (8, [NANO, TURBO, GIGA, QWEN_ASR], "gemma-4-e2b"),
             (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
@@ -154,8 +154,14 @@ mod tests {
                 assert_eq!(found, (speech, assistant), "{gb} GB, {lang}");
             }
         }
-        let offered = suitable(Purpose::Assistant, "en", &linux(128));
-        assert!(offered.iter().all(|m| m.from_gb <= 24));
+        let offered = |gb| suitable(Purpose::Assistant, "en", &linux(gb));
+        let big = |gb| offered(gb).into_iter().filter(|m| m.from_gb > 24);
+        // Qwen4 was measured on a processor: about 2 seconds.
+        assert!(big(128).map(|m| m.id).eq(["qwen4-35b-a3b"]));
+        // On 32 GB there is room for it, but not for the best speech model too.
+        let (four, cohere) = (big(32).next().unwrap(), super::super::spec(COHERE).ok());
+        assert_eq!(fit(four, &linux(32), cohere), Fit::Tight);
+        assert_eq!(big(24).count(), 0);
     }
 
     #[test]

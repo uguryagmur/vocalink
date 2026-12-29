@@ -337,7 +337,7 @@
    "purpose": "assistant",
    "memory": 4100000000,
    "languages": null,
-   "note": "Reliable and quick: 89 % right in our test, and it never took the story for an instruction. About 2 seconds for an instruction, also without a graphics chip.",
+   "note": "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 4 of 66 story sentences made to sound like orders; Undo takes that back.",
    "needs_gpu": false,
    "from_gb": 16,
    "bytes": 4215695776
@@ -357,12 +357,12 @@
    "id": "qwen4-35b-a3b",
    "name": "Qwen4 35B (mixture of experts)",
    "purpose": "assistant",
-   "memory": 26400000000,
+   "memory": 16400000000,
    "languages": null,
-   "note": "The largest. We tried only a smaller version of it, because this one does not fit into our computer.",
-   "needs_gpu": true,
-   "from_gb": 48,
-   "bytes": 36616810784
+   "note": "Understands the most: in our test it did 9 of 10 instructions at once. About 2 seconds, also without a graphics chip.",
+   "needs_gpu": false,
+   "from_gb": 32,
+   "bytes": 26612994336
   },
   {
    "id": "qwen3.5-9b",
@@ -370,7 +370,7 @@
    "purpose": "assistant",
    "memory": 9100000000,
    "languages": null,
-   "note": "Very careful: it never took the story for an instruction in our first test. Two to three times slower than Gemma 4 E4B.",
+   "note": "Understands more: in our test it did 8 of 10 instructions at once. It acted on 5 of 66 story sentences made to sound like orders, Gemma 4 E4B on 4. It needs twice the memory and is slow without a graphics chip.",
    "needs_gpu": false,
    "from_gb": 24,
    "bytes": 5680522464
@@ -381,7 +381,7 @@
    "purpose": "assistant",
    "memory": 2600000000,
    "languages": null,
-   "note": "For computers with little memory: 79 % right in our test. It took the story for an instruction in 3 of 173 passages; Undo takes that back. About 1 second for an instruction.",
+   "note": "For computers with little memory, about 2 seconds. It is less sure: in our test it did 1 of 10 instructions at once and offered 6 more on a card, for you to confirm. It acted on 1 of 66 story sentences made to sound like orders.",
    "needs_gpu": false,
    "from_gb": 0,
    "bytes": 2620370976

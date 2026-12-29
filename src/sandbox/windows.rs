@@ -322,7 +322,7 @@ fn run_inside() -> Result<u32> {
         let argument = match path.exists() {
             // The copy starts in another folder.
             true => {
-                opened(path);
+                super::parts(path).iter().for_each(|part| opened(part));
                 std::path::absolute(path)?.into_os_string()
             }
             false => argument,

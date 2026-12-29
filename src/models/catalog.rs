@@ -385,11 +385,11 @@ pub const CATALOG: &[ModelSpec] = &[
         licence: "Apache-2.0",
         memory: 4_100_000_000,
         kv: Kv::F16,
-        note: "Reliable and quick: 89 % right in our test, and it never took the story for an instruction. About 2 seconds for an instruction, also without a graphics chip.",
+        note: "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 4 of 66 story sentences made to sound like orders; Undo takes that back.",
         retired: false,
         needs_gpu: false,
         from_gb: 16,
-        right: Some(89),
+        right: Some(68),
     },
     // Slower than E4B and not better at telling them apart.
     ModelSpec {
@@ -415,8 +415,10 @@ pub const CATALOG: &[ModelSpec] = &[
         // The held-out run is still going.
         right: None,
     },
-    // Memory: file + KV cache + 1 GB. The second file is a table read from disk
-    // as needed, not held in memory.
+    // The best at instructions by far, also squeezed to about 2 bits (UD-IQ2_M,
+    // the one measured). Quick on a processor too: of its experts few work at a
+    // time. Memory: the measured peak; the second file is a table that is read
+    // from disk as needed.
     ModelSpec {
         id: "qwen4-35b-a3b",
         name: "Qwen4 35B (mixture of experts)",
@@ -425,12 +427,12 @@ pub const CATALOG: &[ModelSpec] = &[
         revision: "b068eeccbecff93347583944ec4d42bca763b8ce",
         files: &[
             ModelFile {
-                path: "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
-                bytes: 25_096_552_544,
-                sha256: "a890a0e126b81d9718d67d35f848c6e92d63d25e34984d4d2d663cedb40fd9ce",
+                path: "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf",
+                bytes: 15_092_736_096,
+                sha256: "8d1e8959bfc6d8311ddb67caf71b3334fccff0d74550abccf89b92babd1327cd",
             },
             ModelFile {
-                path: "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+                path: "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf",
                 bytes: 11_520_258_240,
                 sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
             },
@@ -438,16 +440,16 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 26_400_000_000,
+        memory: 16_400_000_000,
         kv: Kv::F16,
-        note: "The largest. We tried only a smaller version of it, because this one does not fit into our computer.",
+        note: "Understands the most: in our test it did 9 of 10 instructions at once. About 2 seconds, also without a graphics chip.",
         retired: false,
-        needs_gpu: true,
-        from_gb: 48,
-        // The held-out run is still going.
-        right: None,
+        needs_gpu: false,
+        from_gb: 32,
+        right: Some(90),
     },
-    // The most careful one, but slow without a graphics chip.
+    // Better than E4B at instructions (p < 0.001), but it carried out one more
+    // story sentence, so by our rule it does not go first.
     ModelSpec {
         id: "qwen3.5-9b",
         name: "Qwen 3.5 9B",
@@ -464,12 +466,11 @@ pub const CATALOG: &[ModelSpec] = &[
         licence: "Apache-2.0",
         memory: 9_100_000_000,
         kv: Kv::F16,
-        note: "Very careful: it never took the story for an instruction in our first test. Two to three times slower than Gemma 4 E4B.",
+        note: "Understands more: in our test it did 8 of 10 instructions at once. It acted on 5 of 66 story sentences made to sound like orders, Gemma 4 E4B on 4. It needs twice the memory and is slow without a graphics chip.",
         retired: false,
         needs_gpu: false,
         from_gb: 24,
-        // The held-out run is still going.
-        right: None,
+        right: Some(83),
     },
     // Retired: slower than Gemma 4 E4B and not better. Who has it keeps it.
     ModelSpec {
@@ -492,7 +493,7 @@ pub const CATALOG: &[ModelSpec] = &[
         retired: true,
         needs_gpu: false,
         from_gb: 16,
-        right: Some(88),
+        right: Some(63),
     },
     // The recommendation for 8 GB.
     ModelSpec {
@@ -511,11 +512,11 @@ pub const CATALOG: &[ModelSpec] = &[
         licence: "Apache-2.0",
         memory: 2_600_000_000,
         kv: Kv::F16,
-        note: "For computers with little memory: 79 % right in our test. It took the story for an instruction in 3 of 173 passages; Undo takes that back. About 1 second for an instruction.",
+        note: "For computers with little memory, about 2 seconds. It is less sure: in our test it did 1 of 10 instructions at once and offered 6 more on a card, for you to confirm. It acted on 1 of 66 story sentences made to sound like orders.",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
-        right: Some(79),
+        right: Some(46),
     },
     // Retired: finds far fewer instructions than Gemma 4 E2B.
     ModelSpec {

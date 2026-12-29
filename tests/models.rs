@@ -37,9 +37,9 @@ fn an_assistant_says_how_often_it_was_right() {
     let engines = server.get("/api/engines?lang=en").json();
     let assistants = engines["assistant"].as_array().unwrap();
     let of = |id| assistants.iter().find(|m| m["id"] == id).unwrap();
-    assert_eq!(of("gemma-4-e4b")["right"], 89);
+    assert_eq!(of("gemma-4-e4b")["right"], 68);
     assert_eq!(of("gemma-4-e4b")["retired"], false);
-    assert_eq!(of("gemma-4-e2b")["right"], 79);
+    assert_eq!(of("gemma-4-e2b")["right"], 46);
 }
 
 #[test]
