@@ -42,3 +42,15 @@ impl std::fmt::Display for Fault {
 }
 
 impl std::error::Error for Fault {}
+
+/// A mistake in the code is told by its place only: the message may quote the
+/// text, and the log may be sent to others. RUST_BACKTRACE=1 tells all.
+pub fn quiet_panics() {
+    if std::env::var_os("RUST_BACKTRACE").is_some() {
+        return;
+    }
+    std::panic::set_hook(Box::new(|info| match info.location() {
+        Some(at) => eprintln!("a mistake in VocalInk at {at}"),
+        None => eprintln!("a mistake in VocalInk"),
+    }));
+}

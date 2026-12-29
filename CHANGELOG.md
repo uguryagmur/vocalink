@@ -23,7 +23,8 @@ Each release takes its notes from its section here.
 - In a web browser, a new tab with a typed address no longer works: start
   VocalInk again. Spell checking is off there until you switch it on.
 - Older versions of a document are thinned out: all of the last day stay, then
-  one an hour, one a day, one a week.
+  one an hour, one a day, one a week, and always those from which much text was
+  removed.
 - The assistant's model is let go after 15 minutes without use and loaded again
   when needed.
 - A recording that was not written down is kept until VocalInk has been used on
@@ -38,6 +39,12 @@ Each release takes its notes from its section here.
 - Words typed while a document was closing could be lost.
 - A recording could be called kept when it was not stored.
 - Find no longer stalls in a long book.
+- If VocalInk was started again, a browser tab left open saves its text as soon as
+  VocalInk is opened again in that browser. A tab still open from 0.2.0 cannot do
+  this: copy its text before you close it.
+- Undo on a card takes back only what that instruction did.
+- A document damaged on the disk while it is open is saved as a copy.
+- A full disk no longer leaves half an export.
 - The AI models and LibreOffice are shut in more tightly. The page no longer
   signs in with a cookie, which other programs on the computer could see.
 

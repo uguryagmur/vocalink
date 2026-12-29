@@ -72,7 +72,8 @@ What the app does:
 - **Cloud AI is optional**, with your own key: for dictation a service that speaks
   OpenAI's protocol, for instructions OpenAI's or Anthropic's. Dictation then sends
   your recordings and your list of names; instructions send what you say, the text
-  to change and around the cursor, and the title; a diagram sends the whole
+  to change and around the cursor, and the title; names of your other documents and
+  of your rules are not sent; a diagram sends the whole
   document, or the part you selected. The key is kept in a file only you can read
   and never shown again. AI Editing never uses a cloud service.
 - **The AI models cannot reach the internet.** Each runs in its own process that

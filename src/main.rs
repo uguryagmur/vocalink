@@ -456,6 +456,7 @@ fn start(a: Args) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    vocalink::fault::quiet_panics();
     no_core_dumps();
     #[cfg(any(windows, target_os = "macos"))]
     find_somewhere_to_write();

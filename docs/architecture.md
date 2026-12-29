@@ -87,14 +87,15 @@ there, without its query). Every `/api/` request but `ping` carries
 see it. `/?k=` takes the secret (new at every start, in the file `session`, for
 scripts and tests) or a one-time code, good once within ten minutes, and
 redirects to `/#s=SECRET`; the page keeps it in `sessionStorage` and clears the
-address. A browser is only ever started with a code, because other accounts can
+address. Once it has worked, it is passed to the other tabs of the address over a
+`BroadcastChannel`; a tab refused with 403 asks there and sends again. A browser is only ever started with a code, because other accounts can
 read its command line; on Linux a code counts only over a connection of the same
 user. Requests with `Sec-Fetch-Site: cross-site` are refused except a top-level
 visit. `/api/` answers are `no-store`; everything is `nosniff`, `same-origin`,
 `no-referrer`, with a content policy.
 
 Errors are `{"error": text for the user, "code": null | "offline" | "conflict" |
-"changed_on_disk" | "file_gone" | "no_file" | "cancelled" | "too_long" |
+"changed_on_disk" | "file_gone" | "no_file" | "cancelled" | "too_long" | "other_job" |
 "editing" | "internal", "stored"?: true}`.
 
 A second start writes nothing: with the secret it asks the running one.
@@ -109,7 +110,7 @@ A second start writes nothing: with the secret it asks the running one.
 | `POST /api/docs` `{title, mode?, settings?, blocks?}` | the new draft |
 | `GET`, `PUT`, `DELETE /api/docs/{id}` | the document; `{rev}` (409 `conflict` on an older revision); to the trash |
 | `POST /api/docs/{id}/untrash`, `/keep` | the document back; a draft becomes a library document |
-| `GET /api/trash`, `DELETE /api/trash`, `DELETE /api/trash/{id}` | `[{id, title, words, deleted}]`; delete for good |
+| `GET /api/trash`, `DELETE /api/trash`, `DELETE /api/trash/{id}` | `[{id, title, words, deleted, damaged?, versions?}]`; delete for good |
 | `GET /api/docs/{id}/versions`, `POST …/versions/{v}` | times, newest first; restore one |
 | `GET /api/docs/{id}/state` | `{rev, home, gone}` |
 | `GET /api/formats` | `[{id, name, extensions, mode, available, reason}]` |
@@ -231,8 +232,11 @@ shipped rulesets: `editing/rules.rs`, `editing/words/`.
 | `POST /api/rulesets` `{id?, name, about, text, level}`, `PUT`, `DELETE /api/rulesets/{id}` | the ruleset; `level`: `mistakes`, `light`, `free`; text at most 4,000 characters. Deleting a changed shipped one puts it back |
 | `POST /api/docs/{id}/editing/estimate` `{strategy, model, from?, to?}` | `{words, seconds, measured}` |
 | `POST /api/docs/{id}/editing` `{ruleset, strategy, model, wish?, from?, to?}` | as GET; block numbers, `to` included; 409 `editing` when a job is open |
-| `GET /api/docs/{id}/editing?after=N`, `DELETE` | `{state: none\|waiting\|running\|paused\|done\|failed, ruleset, strategy, model, words, done, seconds_left, notes, error, changes}`; stop |
-| `POST …/editing/decide` `{changes: [{id, state: open\|accepted\|rejected}]}`, `…/pause`, `…/resume` | |
+| `GET /api/docs/{id}/editing?after=N`, `DELETE` | `{state: none\|waiting\|running\|paused\|done\|failed, ruleset, strategy, model, words, done, seconds_left, notes, error, began, changes}`; stop |
+| `POST …/editing/decide` `{began?, changes: [{id, state: open\|accepted\|rejected}]}`; 409 `other_job` when `began` is another job's, `…/pause`, `…/resume` | |
+
+A piece that fails twice, or on which our own code stumbles, is skipped and named
+in `notes`; a job that cannot go on is `failed`, and the others run.
 
 A change is `{id, p, old, new, before, after, kind, why, state}`. On the page
 `editor/changes.js` shows changes as decorations, never part of the document;
