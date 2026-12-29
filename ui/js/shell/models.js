@@ -5,21 +5,58 @@ import { h, size } from "../core/dom.js";
 const HOST = "huggingface.co";
 
 // Chinese, Japanese and Korean are measured by the character.
+const characters = (lang) => ["zh", "ja", "ko"].includes(lang);
 export const accuracy = (m, lang) => (m.error_rate == null ? ""
-  : `about ${Math.round(100 - m.error_rate)} of 100 ${["zh", "ja", "ko"].includes(lang) ? "characters" : "words"} right`);
-export const memory = (m) => `needs ${size(m.memory)} of memory`;
-export const facts = (m, lang) => [size(m.bytes) + " download", memory(m), accuracy(m, lang), m.fit === "tight" && "a tight fit: close other programs",
-  m.fit === "too_big" && "too large for this computer", m.licence].filter(Boolean).join(" · ");
+  : `about ${Math.round(100 - m.error_rate)} of 100 ${characters(lang) ? "characters" : "words"} right`);
+export const count = (n) => Math.round(n).toLocaleString("en-US");
+// Speech is counted in words; Chinese and Japanese speed in characters.
+export const unit = (lang) => (["zh", "ja"].includes(lang) ? "characters" : "words");
+export const rate = (n) => count(n >= 10 ? n : Math.max(1, n));
+export const measuredOr = (m) => (m.speed.measured ? "measured" : "expected");
+
+// How good it is, out of 100.
+function quality(m, lang) {
+  if (m.purpose !== "assistant") return accuracy(m, lang);
+  const q = m.quality;
+  if (!q) return "not tested here";
+  const per = (n) => Math.round((100 * n) / q.of);
+  return `understands ${per(q.at_once)} of 100 instructions at once, offers ${per(q.offered)} more`;
+}
+
+const speed = (m, lang) => (m.speed?.write == null ? ""
+  : `writes ${rate(m.speed.write)} ${unit(lang)} a second here (${measuredOr(m)})`);
+
+// What somebody choosing needs to know: how good, how quick, what it costs.
+export function short(m, lang) {
+  const sentence = (parts) => parts.filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase());
+  const fit = { tight: "a tight fit: close other programs", too_big: "too large for this computer" }[m.fit];
+  const good = sentence([quality(m, lang)]);
+  return [
+    good && h("small", { class: "quality" }, good),
+    h("small", {}, sentence([speed(m, lang), `needs ${size(m.memory)} of memory`, `${size(m.bytes)} download`, fit])),
+  ];
+}
+
+// Why the recommended one of `list` is the one for this computer.
+export function why(m, list, lang) {
+  const fits = list.filter((x) => x.fit !== "too_big");
+  if (m.purpose !== "assistant") {
+    return fits.every((x) => m.error_rate - (x.error_rate ?? 100) < 0.3)
+      ? "Recommended because it makes the fewest mistakes in your language of the models for this computer."
+      : "Recommended because it is nearly as accurate as the best here, and light enough for this computer.";
+  }
+  const done = (x) => x.quality?.at_once ?? 0;
+  return fits.every((x) => done(x) <= done(m))
+    ? "Recommended because it understands the most instructions of the models that suit this computer."
+    : "Recommended because it balances understanding, care with your story, speed and memory best on this computer.";
+}
 
 // Licences under which anybody may use a model for anything.
 const OPEN = /^(Apache-2\.0|MIT|BSD-|GPL-|CC0-|CC-BY-4\.0|CC-BY-SA-|OpenMDW-)/;
 const TERMS = { "LFM Open License 1.0": "free unless a company earns 10 million dollars a year or more" };
 
-// What is worth knowing about a model, in sentences under its facts.
-export const explain = (m) => [
-  (m.why || m.note) && h("small", {}, m.why || m.note),
-  m.licence && !OPEN.test(m.licence) && h("small", {}, `Not an open-source licence${TERMS[m.licence] ? ": " + TERMS[m.licence] : ""}.`),
-];
+export const licenceWarning = (m) => m.licence && !OPEN.test(m.licence)
+  && h("small", {}, `Not an open-source licence${TERMS[m.licence] ? ": " + TERMS[m.licence] : ""}.`);
 
 export const progressBar = (m) => [
   h("progress", { max: m.bytes, value: m.progress, "aria-label": "Download of " + m.name }),
@@ -70,6 +107,8 @@ export async function remove(app, m) {
 // same, only the progress changes, and focus and fields stay as they are.
 const signature = (row) => {
   const copy = row.cloneNode(true);
+  // Unfolding is the user's doing, not a change.
+  copy.querySelector("details")?.removeAttribute("open");
   copy.querySelector("progress")?.removeAttribute("value");
   copy.querySelector(".percent")?.replaceChildren();
   return copy.outerHTML;
@@ -88,11 +127,12 @@ export function updateRows(root, fresh) {
       li.querySelector(".percent")?.replaceChildren(fresh[i].querySelector(".percent").textContent);
       return;
     }
-    const had = li.contains(document.activeElement) && document.activeElement.textContent;
+    const active = li.contains(document.activeElement) && document.activeElement;
+    const [id, had] = active ? [active.id, active.textContent] : ["", false];
     li.replaceWith(fresh[i]);
     if (had === false) return;
     const buttons = [...fresh[i].querySelectorAll("button:not(:disabled)")];
-    (buttons.find((b) => b.textContent === had) || buttons[0])?.focus();
+    ((id && fresh[i].querySelector("#" + CSS.escape(id))) || buttons.find((b) => b.textContent === had) || buttons[0])?.focus();
   });
   return true;
 }

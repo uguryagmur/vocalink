@@ -3,6 +3,7 @@
 //! and adding AI models".
 
 pub mod catalog;
+pub mod context;
 pub mod download;
 pub mod fit;
 pub mod speeds;
@@ -45,9 +46,6 @@ pub enum Languages {
     All,
 }
 
-/// The tokens a language model is given at once (`--context` of the assistant).
-pub const CONTEXT: u32 = 4096;
-
 /// What only language models have.
 #[derive(Debug, Clone, Copy)]
 pub struct Lm {
@@ -56,6 +54,9 @@ pub struct Lm {
     /// Tokens per second on our laptop without a graphics chip (catalog.rs).
     pub read: u16,
     pub write: u16,
+    /// MiB its working memory grows by for every 1024 tokens more than 4096
+    /// (F16; computed from the metadata of the files).
+    pub growth: u16,
     pub quality: Option<Quality>,
 }
 
@@ -161,4 +162,10 @@ pub fn spec(id: &str) -> Result<&'static ModelSpec> {
         .iter()
         .find(|m| m.id == id)
         .with_context(|| format!("unknown model {id}"))
+}
+
+/// The model whose first file this is.
+pub fn of_file(file: &std::path::Path) -> Option<&'static ModelSpec> {
+    let name = file.file_name()?;
+    CATALOG.iter().find(|m| name == m.files[0].name())
 }

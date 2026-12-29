@@ -4,7 +4,7 @@
 
 use crate::{
     fault::Fault,
-    models::{speeds, Kv, CATALOG},
+    models::{context, speeds, Kv, CATALOG},
     speech::commands::Doubt,
     worker::{Helper, Line},
 };
@@ -253,8 +253,8 @@ impl Assistant {
 
     /// `{"read", "write"}`: tokens per second on this computer, tried out in
     /// about ten seconds.
-    pub fn measure(&self, model: &Path) -> Result<Value> {
-        let reply = self.ask(model, json!({ "op": "measure" }), &self.job(""))?;
+    pub fn measure(&self, model: &Path, job: &Job) -> Result<Value> {
+        let reply = self.ask(model, json!({ "op": "measure" }), job)?;
         let found = reply["read"].is_number() && reply["write"].is_number();
         read(&reply, found.then(|| reply.clone()))
     }
@@ -387,9 +387,12 @@ fn next(shared: &Shared, idle: Option<Duration>) -> Option<Work> {
     }
 }
 
+/// The model file, the context it was started with, and its program.
+type Loaded = (PathBuf, u32, Helper);
+
 /// The thread that owns the program.
 fn own(shared: &Shared, limits: Limits) {
-    let mut loaded: Option<(PathBuf, Helper)> = None;
+    let mut loaded: Option<Loaded> = None;
     loop {
         let work = next(shared, loaded.is_some().then_some(limits.idle));
         match work {
@@ -400,7 +403,7 @@ fn own(shared: &Shared, limits: Limits) {
                 }
             }
             Some(Work::Unload { model, reply }) => {
-                if loaded.as_ref().is_some_and(|(path, _)| *path == model) {
+                if loaded.as_ref().is_some_and(|(path, ..)| *path == model) {
                     loaded = None;
                 }
                 let _ = reply.send(());
@@ -437,7 +440,7 @@ fn own(shared: &Shared, limits: Limits) {
 /// The limits of time start here, not while the question waited.
 fn answer(
     shared: &Shared,
-    loaded: &mut Option<(PathBuf, Helper)>,
+    loaded: &mut Option<Loaded>,
     model: &Path,
     question: &Value,
     load: Duration,
@@ -445,17 +448,19 @@ fn answer(
     job: &Job,
 ) -> Result<Value> {
     // Taken out, so that it is only put back after an answer. Another model's
-    // program is dropped before the next one loads.
+    // program, or one with another context, is dropped before the next loads.
+    let context = context::for_file(model);
     let current = loaded
         .take()
-        .filter(|(path, _)| path == model)
-        .and_then(|(_, mut h)| h.alive().then_some(h));
+        .filter(|(path, size, _)| path == model && *size == context)
+        .and_then(|(.., mut h)| h.alive().then_some(h));
     let mut helper = match current {
         Some(h) => h,
         None => {
             let program = shared.program.as_ref().context("the program is missing")?;
             let mut command = Command::new(program);
             command.arg(model);
+            command.args(["--context", &context.to_string()]);
             if wants_q8(model) {
                 command.args(["--kv", "q8"]);
             }
@@ -472,7 +477,7 @@ fn answer(
         {
             let mut queue = shared.queue();
             if job.cancelled() {
-                *loaded = Some((model.to_path_buf(), helper));
+                *loaded = Some((model.to_path_buf(), context, helper));
                 return Err(cancelled());
             }
             if let Some(running) = &mut queue.running {
@@ -486,7 +491,7 @@ fn answer(
     let error = reply["error"].as_str();
     let refused = reply["refused"] == true;
     if reply["cancelled"] == true || refused || error.is_none() {
-        *loaded = Some((model.to_path_buf(), helper));
+        *loaded = Some((model.to_path_buf(), context, helper));
     }
     match error {
         _ if reply["cancelled"] == true => Err(cancelled()),

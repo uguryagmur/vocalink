@@ -3,6 +3,7 @@
 use super::{files::blocking, App, Reply, Shared};
 use crate::{
     languages::LANGUAGES,
+    models::{self, context::CHOICES},
     net,
     settings::{check_key, Phrase, Service, Values, KEEP_DAYS},
 };
@@ -199,6 +200,7 @@ fn shown(app: &App) -> Value {
         "setup_done": values.setup_done,
         "recordings": values.recordings,
         "phrases": values.phrases,
+        "context": values.context,
         // A browser may check spelling on the internet; our own window cannot.
         "window": app.window,
         "version": env!("CARGO_PKG_VERSION"),
@@ -220,6 +222,8 @@ struct Patch {
     recordings: Option<u32>,
     /// The whole list: what is left out is deleted.
     phrases: Option<Vec<Phrase>>,
+    /// Tokens at once, for the models named.
+    context: BTreeMap<String, u32>,
     cloud: CloudPatch,
 }
 
@@ -293,6 +297,12 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
     if let Some(list) = &mut patch.phrases {
         check_phrases(list)?;
     }
+    for (id, &tokens) in &patch.context {
+        let max = models::spec(id)?.lm.map_or(0, |lm| lm.context_max);
+        if tokens > max || !CHOICES.contains(&tokens) {
+            return Err(anyhow!("this model cannot be given that much to read").into());
+        }
+    }
     patch.cloud.speech.check(&["openai"])?;
     patch.cloud.assistant.check(&["openai", "anthropic"])?;
     let network = patch.network;
@@ -305,6 +315,7 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
         if let Some(phrases) = patch.phrases {
             values.phrases = phrases;
         }
+        values.context.extend(patch.context);
         if let Some(language) = patch.language {
             values.language = language;
         }

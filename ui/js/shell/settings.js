@@ -8,7 +8,7 @@ import { THEMES } from "./view.js";
 import { FONTS, SIZES } from "./toolbar.js";
 import * as models from "./models.js";
 
-const SECTIONS = [["models", "Language & models"], ["voice", "Voice"], ["network", "Network & cloud"], ["look", "Look"], ["document", "Document"], ["shortcuts", "Shortcuts"]];
+const SECTIONS = [["models", "Language & models"], ["voice", "Voice"], ["editing", "AI Editing"], ["network", "Network & cloud"], ["look", "Look"], ["document", "Document"], ["shortcuts", "Shortcuts"]];
 const RELEASES = "https://github.com/uguryagmur/vocalink/releases";
 const PAGES = [["a4", "A4"], ["letter", "US Letter"], ["a5", "A5"], ["b5", "B5"], ["6x9", "6 × 9 in"]];
 
@@ -24,6 +24,27 @@ const check = (id, label, checked, change, note) => h("label", { class: "check" 
 
 export function createSettings(app) {
   let open = null;
+  // The unfolded model rows, and the model being measured.
+  const unfolded = new Set();
+  let measuring = null;
+  let redraw = () => {};
+  // Another package adds it; without it there is no section for it.
+  const sectionsShown = () => SECTIONS.filter(([id]) => id !== "editing" || app.editing);
+
+  const stopMeasuring = () => app.api(`/api/models/${measuring}/measure`, { method: "DELETE" }).catch(app.report);
+
+  async function measure(m) {
+    measuring = m.id;
+    redraw();
+    try {
+      await app.api(`/api/models/${m.id}/measure?lang=${app.lang}`, { method: "POST" });
+    } catch (e) {
+      if (e.code !== "cancelled") app.report(e);
+    }
+    measuring = null;
+    await app.refreshEngines().catch(app.report);
+    redraw();
+  }
 
   // "When I say … write …": the server keeps the list, as it is the user's text.
   function ownCommands() {
@@ -96,19 +117,78 @@ export function createSettings(app) {
   }
   app.on("engines", suggest);
 
-  function modelItem(m, key, used, recommended) {
+  // Tokens at once: the choice, and what each costs.
+  function contextChoice(m) {
+    if (!m.contexts?.length) return null;
+    const wait = (s) => (s == null ? "" : s < 90 ? `, ${s} s to read` : `, ${Math.round(s / 60)} min to read`);
+    const choose = async (tokens) => {
+      await app.changeSettings({ context: { [m.id]: tokens } });
+      await app.refreshEngines();
+    };
+    const id = `context-${m.id}`;
+    return [
+      h("label", { class: "context", for: id }, "How much it reads at once"),
+      h("select", { id, onchange: (e) => choose(+e.target.value).catch(app.report) }, m.contexts.map((c) =>
+        h("option", { value: String(c.tokens), selected: c.tokens === m.context, "data-chosen": c.tokens === m.context },
+          `${models.count(c.words)} ${models.unit(app.lang)}: ${size(c.memory)} of memory${wait(c.wait)}`))),
+      h("small", {}, "The time is for reading that much before the first word of an answer."),
+      h("small", { class: "note" }, `This model could read ${models.count(m.context_max)} tokens. VocalInk gives it ${models.count(m.context)}: ` +
+        "more needs memory and time, and models answer worse from very long texts. Long documents are edited piece by piece, so nothing is left out."),
+    ];
+  }
+
+  function measureButton(m) {
+    if (!m.downloaded || m.purpose !== "assistant") return null;
+    const id = `measure-${m.id}`;
+    if (measuring === m.id) {
+      return h("div", { class: "measure" }, h("progress", { "aria-label": `Measuring ${m.name}` }), h("span", { role: "status" }, "Measuring, about 15 seconds…"),
+        h("button", { id, type: "button", "aria-label": `Stop measuring ${m.name}`, onclick: stopMeasuring }, "Cancel"));
+    }
     const busy = app.voiceBusy();
-    return models.row(h("li", { class: "model", "data-id": m.id },
+    return h("div", { class: "measure" }, h("button", { id, type: "button", disabled: busy || measuring != null,
+      title: busy ? "Stop dictating first." : null, onclick: () => void measure(m) }, "Measure on this computer"));
+  }
+
+  function details(m) {
+    const lang = app.lang;
+    const assistant = m.purpose === "assistant";
+    const { read, write, tokens } = m.speed || {};
+    const q = m.quality;
+    return h("details", { open: unfolded.has(m.id), ontoggle: (e) => (e.target.open ? unfolded.add(m.id) : unfolded.delete(m.id)) },
+      h("summary", { id: `more-${m.id}`, "aria-label": `Details of ${m.name}` }, "Details"),
+      write != null && h("small", {}, `Reads ${models.rate(read)} and writes ${models.rate(write)} ${models.unit(lang)} a second, ${models.measuredOr(m)} on this computer ` +
+        `(${models.rate(tokens.read)} and ${models.rate(tokens.write)} tokens a second).`),
+      measureButton(m),
+      assistant && m.own != null && h("small", {}, `Holds ${size(m.own)} of memory` +
+        (m.cached ? `, and uses up to ${size(m.cached)} of file cache, which the computer takes back when something else needs it.` : ".")),
+      contextChoice(m),
+      m.note && h("small", {}, m.note),
+      !m.note && q && h("small", {}, `It acted on ${q.story} of ${q.story_of} story sentences made to sound like orders.`),
+      h("small", {}, `Licence: ${m.licence}.`));
+  }
+
+  function modelItem(m, key, used, recommended, list) {
+    const busy = app.voiceBusy();
+    return models.row(h("li", { class: "model" + (m.id === recommended ? " best" : ""), "data-id": m.id },
       h("div", { class: "about" },
         h("b", {}, m.name), m.id === recommended && h("span", { class: "badge" }, "Recommended"),
-        h("small", {}, models.facts(m, app.lang)), models.explain(m), m.error && h("small", { class: "bad" }, m.error)),
+        models.short(m, app.lang), m.id === recommended && h("small", { class: "why" }, models.why(m, list, app.lang)),
+        models.licenceWarning(m), m.error && h("small", { class: "bad" }, m.error)),
       h("div", { class: "actions" },
         m.downloaded
           ? [used === m.id ? h("span", { class: "badge used" }, "In use") : h("button", { "aria-label": `Use ${m.name}`, onclick: () => pref(key, m.id) }, "Use"),
             h("button", { class: "danger-text", "aria-label": `Delete ${m.name}`, disabled: busy, title: busy ? "Stop dictating first." : null, onclick: () => models.remove(app, m).catch(app.report) }, "Delete")]
           : m.progress != null
             ? [models.progressBar(m), h("button", { "aria-label": `Cancel ${m.name}`, onclick: () => models.cancel(app, m).catch(app.report) }, "Cancel")]
-            : [h("button", { "aria-label": `${m.error ? "Retry" : "Download"} ${m.name}`, onclick: () => models.download(app, [m]).catch(app.report) }, m.error ? "Retry" : "Download"), models.discard(app, m)])));
+            : [h("button", { "aria-label": `${m.error ? "Retry" : "Download"} ${m.name}`, onclick: () => models.download(app, [m]).catch(app.report) }, m.error ? "Retry" : "Download"), models.discard(app, m)]),
+      details(m)));
+  }
+
+  // Models that know the language and do not fit, closed until asked for.
+  function tooBig(others) {
+    return others.length > 0 && h("details", { class: "too-big", open: unfolded.has(""), ontoggle: (e) => (e.target.open ? unfolded.add("") : unfolded.delete("")) },
+      h("summary", { id: "too-big" }, `Too big for this computer (${others.length})`),
+      h("ul", {}, others.map((m) => h("li", {}, h("b", {}, m.name), ": " + m.reason + "."))));
   }
 
   const sections = {
@@ -123,20 +203,25 @@ export function createSettings(app) {
       const engine = app.prefs.get("engine") || "local";
       const assistant = assistantInUse(app);
       const assistants = engines.assistant;
+      const others = engines.others || [];
+      const unknown = engines.hidden - others.length;
       return [
         row("Language you speak", language, app.docs.current ? "For this document, and new ones." : null),
         row("Speech recognition", select("engine", [["local", "A model on this computer"], ["apple", "Apple dictation" + (engines.apple.available ? "" : ` (${engines.apple.reason})`), !engines.apple.available], ["cloud", "A service on the internet"]], engine, (v) => pref("engine", v))),
         h("h3", {}, "Writes down what you say"),
-        h("ul", { class: "models" }, engines.speech.map((m) => modelItem(m, "model." + lang, speech, engines.recommended.speech))),
+        h("ul", { class: "models" }, engines.speech.map((m) => modelItem(m, "model." + lang, speech, engines.recommended.speech, engines.speech))),
         h("h3", {}, "Understands instructions"),
         !engines.helper.available && h("p", { class: "muted" }, "Not available: " + engines.helper.reason + "."),
-        h("ul", { class: "models" }, assistants.map((m) => modelItem(m, "assistant", assistant, engines.recommended.assistant))),
+        h("ul", { class: "models" }, assistants.map((m) => modelItem(m, "assistant", assistant, engines.recommended.assistant, assistants))),
         row("Or use", select("assistant-other", [["", "The model above"], ["cloud", "A service on the internet"], ["off", "No assistant"]],
           ["cloud", "off"].includes(assistant) ? assistant : "", (v) => pref("assistant", v || null))),
-        engines.hidden > 0 && h("p", { class: "muted" }, `${engines.hidden} more models are not listed: they do not know this language or are too large for this computer.`),
+        tooBig(others),
+        unknown > 0 && h("p", { class: "muted" }, `${unknown} more models are not listed: they do not know this language.`),
         h("p", { class: "muted" }, "Free, downloaded once, then used offline. Downloading contacts huggingface.co, which sees your IP address."),
       ];
     },
+
+    editing: () => [app.editing.settings()],
 
     voice() {
       const lang = app.lang;
@@ -248,17 +333,18 @@ export function createSettings(app) {
   };
 
   function show(section = "models") {
+    if (!sectionsShown().some(([id]) => id === section)) section = "models";
     if (open) return open.go(section);
     let part = section, body, nav, closing;
     function render() {
       // What is being typed in a field stays.
       const active = body.contains(document.activeElement) ? document.activeElement : null;
-      if (active?.matches("input[type=text], input[type=url], input[type=password], textarea") && ["network", "voice"].includes(part)) return;
+      if (active?.matches("input[type=text], input[type=url], input[type=password], textarea") && ["network", "voice", "editing"].includes(part)) return;
       const scroll = body.scrollTop;
       const id = active?.id, model = active?.closest(".model")?.dataset.id;
       body.replaceChildren(h("h2", {}, SECTIONS.find(([s]) => s === part)[1]), ...sections[part]().flat().filter(Boolean));
       body.scrollTop = scroll;
-      if (id) body.querySelector("#" + id)?.focus();
+      if (id) body.querySelector("#" + CSS.escape(id))?.focus();
       else if (model) body.querySelector(`.model[data-id="${model}"] button`)?.focus();
       for (const b of nav.querySelectorAll("button[data-section]")) b.setAttribute("aria-current", String(b.dataset.section === part));
       app.decorate(body);
@@ -270,9 +356,18 @@ export function createSettings(app) {
       const fresh = h("div", {}, sections.models().flat().filter(Boolean));
       if (!models.updateRows(body, [...fresh.querySelectorAll("li.model")])) render();
     }
-    const offs = [app.on("settings", () => render()), app.on("engines", update)];
+    // Measuring is not offered while the user dictates, and gives way.
+    let busy = app.voiceBusy();
+    const dictation = () => {
+      if (app.voiceBusy() === busy) return;
+      busy = app.voiceBusy();
+      if (busy && measuring) stopMeasuring();
+      update();
+    };
+    const offs = [app.on("settings", () => render()), app.on("engines", update), app.on("dictation", dictation)];
     closing = dialog({ title: "Settings", className: "settings" }, (el, close) => {
-      nav = h("nav", { "aria-label": "Sections of the settings" }, SECTIONS.map(([id, title]) =>
+      redraw = () => open && update();
+      nav = h("nav", { "aria-label": "Sections of the settings" }, sectionsShown().map(([id, title]) =>
         h("button", { "data-section": id, onclick: () => open.go(id), autofocus: id === part }, title)),
         app.settings.version && h("p", { class: "version" }, `VocalInk ${app.settings.version}`,
           h("button", { class: "link", onclick: () => openLink(app, RELEASES).catch(app.report) }, "Releases page")));

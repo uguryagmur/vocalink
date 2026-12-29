@@ -2,7 +2,7 @@
 //! measured last, kept in `speeds.json` in the data folder, and before that a
 //! cautious guess. Stored in tokens, told in words of the user's language.
 
-use super::{ModelSpec, CONTEXT};
+use super::ModelSpec;
 use crate::{hardware::Hardware, store::write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,8 +20,8 @@ const REFERENCE_CORES: usize = 8;
 static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Tokens per second.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-struct Measured {
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Measured {
     read: f64,
     write: f64,
 }
@@ -32,6 +32,8 @@ pub struct Speed {
     pub read: Option<f64>,
     pub write: Option<f64>,
     pub measured: bool,
+    /// The same in the model's own measure, for who knows it.
+    pub tokens: Option<Measured>,
 }
 
 /// Where to keep them; without this call nothing is kept.
@@ -41,11 +43,7 @@ pub fn open(data: &Path) {
 
 /// After an answer of the model in this file, which may tell its speed.
 pub fn answered(model: &Path, speed: &Value) {
-    let spec = super::CATALOG.iter().find(|m| {
-        model
-            .file_name()
-            .is_some_and(|name| name == m.files[0].name())
-    });
+    let spec = super::of_file(model);
     let (read, write) = (speed["read"].as_f64(), speed["write"].as_f64());
     if let (Some(spec), true) = (spec, read.or(write).is_some()) {
         note(spec.id, read, write);
@@ -100,8 +98,8 @@ fn tokens_per_word(lang: &str) -> f64 {
 }
 
 /// About how many words the model reads at once, in the app.
-pub fn words(lang: &str) -> u64 {
-    (f64::from(CONTEXT) / tokens_per_word(lang) / 100.0).round() as u64 * 100
+pub fn words(lang: &str, context: u32) -> u64 {
+    (f64::from(context) / tokens_per_word(lang) / 100.0).round() as u64 * 100
 }
 
 /// Tokens per second in words, to one decimal.
@@ -128,6 +126,7 @@ fn speed(model: &ModelSpec, hardware: &Hardware, lang: &str, found: Option<Measu
         read: tokens.map(|s| in_words(s.read, lang)),
         write: tokens.map(|s| in_words(s.write, lang)),
         measured: found.is_some(),
+        tokens,
     }
 }
 
@@ -162,7 +161,10 @@ mod tests {
         );
         let speech = crate::models::spec("whisper-large-v3").unwrap();
         assert_eq!(speed(speech, &four, "en", None).write, None);
-        assert_eq!((words("en"), words("ru"), words("zh")), (2700, 1900, 5100));
+        assert_eq!(
+            (words("en", 4096), words("ru", 4096), words("zh", 4096)),
+            (2700, 1900, 5100)
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

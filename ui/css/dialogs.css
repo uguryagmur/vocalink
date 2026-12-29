@@ -69,6 +69,17 @@ ul.models { margin: 0; padding: 0; list-style: none; }
 .model .actions { display: flex; align-items: center; gap: 8px; }
 .model progress { width: 110px; }
 .percent { min-width: 3.5em; color: var(--muted); }
+.model small.quality { color: var(--text); }
+.model small.why { margin-top: 2px; color: var(--accent); }
+.model.best { padding-inline: 10px; border: 1px solid var(--accent); border-radius: 10px; }
+.model details { flex-basis: 100%; min-width: 0; }
+.model summary, .too-big summary { width: fit-content; min-height: 24px; color: var(--accent); cursor: pointer; }
+.model details > small, .model .measure, .model label.context { margin-top: 8px; }
+.model label.context { display: block; font-size: 13px; }
+.model select { max-width: 100%; }
+.measure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.too-big { margin-top: 10px; }
+.too-big li { margin: 4px 0; }
 
 .setup { width: calc(100vw / var(--size, 1)); max-width: calc(100vw / var(--size, 1)); height: calc(100vh / var(--size, 1)); max-height: calc(100vh / var(--size, 1)); border: 0; border-radius: 0; background: var(--back); overflow: auto; }
 .setup .card { width: min(640px, calc(94vw / var(--size, 1))); margin: calc(5vh / var(--size, 1)) auto; padding: 30px 34px; border: 1px solid var(--line); border-radius: 16px; background: var(--page); box-shadow: var(--shadow); }

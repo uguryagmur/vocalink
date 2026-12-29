@@ -404,6 +404,8 @@ pub const CATALOG: &[ModelSpec] = &[
     // graphics chip, 8 threads. `read` comes from the time to read the tools
     // (about 2500 tokens), `write` was timed for E4B and Qwen 3.5 4B; the other
     // `write` numbers are estimates.
+    // `growth`: audit of the AI layer, and for the small Qwen models the same
+    // computation (a full-attention layer in four); Gemma 4 26B is a guess.
     // The best at instructions by far, also squeezed to about 2 bits (UD-IQ2_M,
     // the one measured). Quick on a processor too: of its experts few work at a
     // time. Memory: measured while it answered (1.1 GB own, 13.6 GB of file
@@ -446,6 +448,7 @@ pub const CATALOG: &[ModelSpec] = &[
             context_max: 1_048_576,
             read: 67,
             write: 12,
+            growth: 25,
             quality: Some(Quality { at_once: 71, offered: 14, of: 92, story: 2, story_of: 66 }),
         }),
     },
@@ -478,6 +481,7 @@ pub const CATALOG: &[ModelSpec] = &[
             context_max: 131_072,
             read: 120,
             write: 18,
+            growth: 16,
             quality: Some(Quality { at_once: 56, offered: 17, of: 92, story: 4, story_of: 66 }),
         }),
     },
@@ -510,6 +514,7 @@ pub const CATALOG: &[ModelSpec] = &[
             context_max: 262_144,
             read: 70,
             write: 8,
+            growth: 50,
             quality: None,
         }),
     },
@@ -543,6 +548,7 @@ pub const CATALOG: &[ModelSpec] = &[
             context_max: 262_144,
             read: 43,
             write: 7,
+            growth: 32,
             quality: Some(Quality { at_once: 70, offered: 8, of: 92, story: 5, story_of: 66 }),
         }),
     },
@@ -574,6 +580,7 @@ pub const CATALOG: &[ModelSpec] = &[
             context_max: 262_144,
             read: 50,
             write: 14,
+            growth: 32,
             quality: Some(Quality { at_once: 32, offered: 44, of: 92, story: 4, story_of: 66 }),
         }),
     },
@@ -605,6 +612,7 @@ pub const CATALOG: &[ModelSpec] = &[
             context_max: 131_072,
             read: 500,
             write: 35,
+            growth: 6,
             quality: Some(Quality { at_once: 12, offered: 54, of: 92, story: 1, story_of: 66 }),
         }),
     },
@@ -637,6 +645,7 @@ pub const CATALOG: &[ModelSpec] = &[
             context_max: 262_144,
             read: 100,
             write: 25,
+            growth: 12,
             quality: None,
         }),
     },

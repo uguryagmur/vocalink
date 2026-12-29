@@ -60,14 +60,38 @@ fn an_assistant_says_how_often_it_was_right() {
     );
     assert_eq!(
         (&e4b["context"], &e4b["context_max"], &e4b["words"]),
-        (&json!(4096), &json!(131_072), &json!(2700))
+        (&json!(8192), &json!(131_072), &json!(5500))
     );
     assert_eq!(e4b["speed"]["measured"], false);
+    assert_eq!(e4b["speed"]["tokens"]["write"], 18.0);
+    let choices = e4b["contexts"].as_array().unwrap();
+    let tokens: Vec<_> = choices
+        .iter()
+        .map(|c| c["tokens"].as_u64().unwrap())
+        .collect();
+    assert_eq!(tokens, [4096, 8192, 16384, 32768]);
+    // What it holds grows with what it is given, and counts in the memory.
+    assert_eq!(e4b["memory"], choices[1]["memory"]);
+    assert_eq!(
+        choices[3]["memory"].as_u64().unwrap() - choices[0]["memory"].as_u64().unwrap(),
+        (28 * 16) << 20
+    );
+    assert!(choices[3]["wait"].as_f64() > choices[0]["wait"].as_f64());
     assert!(e4b["speed"]["write"].as_f64().unwrap() > 0.0);
     assert_eq!(e4b["reason"], Value::Null);
     let speech = &engines["speech"][0];
     assert_eq!(speech["context"], Value::Null);
     assert_eq!(speech["speed"]["write"], Value::Null);
+    // The choice is stored for this model, and only one that goes is taken.
+    let set = |body: &str| server.request("PATCH", "/api/settings", body.as_bytes());
+    assert_eq!(set(r#"{"context":{"gemma-4-e4b":5000}}"#).status, 400);
+    assert_eq!(set(r#"{"context":{"whisper-large-v3":4096}}"#).status, 400);
+    let kept = set(r#"{"context":{"gemma-4-e4b":16384}}"#);
+    assert_eq!(kept.json()["context"], json!({ "gemma-4-e4b": 16384 }));
+    let engines = server.get("/api/engines?lang=en").json();
+    let e4b = engines["assistant"].as_array().unwrap();
+    let e4b = e4b.iter().find(|m| m["id"] == "gemma-4-e4b").unwrap();
+    assert_eq!(e4b["context"], 16384);
 }
 
 #[test]
@@ -149,7 +173,7 @@ fn a_measurement_is_kept_and_deleting_unloads_first() {
     let file = store.path(spec);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     // Each start of the program is noted.
-    let script = "echo start >> \"$(dirname \"$0\")/../starts\"\necho '{\"ready\":true}'\n\
+    let script = "echo \"$@\" >> \"$(dirname \"$0\")/../starts\"\necho '{\"ready\":true}'\n\
         while read -r line; do echo '{\"read\":150,\"write\":30}'; done\n";
     std::fs::write(&file, script).unwrap();
     let handle = std::fs::File::options().write(true).open(&file).unwrap();
@@ -175,6 +199,8 @@ fn a_measurement_is_kept_and_deleting_unloads_first() {
         codes: Default::default(),
         quit: Default::default(),
     });
+    // Settings are one for the program: this is what the page would change.
+    let app_settings = vocalink::settings::Settings::open(&dir.0);
     runtime.spawn(async move { axum::serve(listener, web::router(app)).await });
     let ask = |method, path: &str| {
         let host = format!("Host: localhost:{port}");
@@ -192,8 +218,21 @@ fn a_measurement_is_kept_and_deleting_unloads_first() {
     let e4b = list.iter().find(|m| m["id"] == spec.id).unwrap();
     assert_eq!(
         e4b["speed"],
-        json!({ "read": 100.0, "write": 20.0, "measured": true })
+        json!({ "read": 100.0, "write": 20.0, "measured": true,
+            "tokens": { "read": 150.0, "write": 30.0 } })
     );
+    // The program was started with what it is given; another choice starts anew.
+    let args = || std::fs::read_to_string(dir.0.join("starts")).unwrap();
+    let first = args();
+    assert!(first.starts_with("--context "), "{first}");
+    app_settings
+        .change(|v| {
+            v.context.insert(spec.id.into(), 4096);
+        })
+        .unwrap();
+    assert_eq!(ask("POST", measure).0, 200);
+    assert!(args().ends_with("--context 4096\n"), "{}", args());
+    assert_eq!(ask("DELETE", "/api/models/gemma-4-e4b/measure").0, 200);
     assert!(dir.0.join("speeds.json").is_file());
     // A delete that fails has still unloaded the model: unloading comes first.
     let stuck = file.with_extension("part");
@@ -201,6 +240,6 @@ fn a_measurement_is_kept_and_deleting_unloads_first() {
     assert_eq!(ask("DELETE", "/api/models/gemma-4-e4b").0, 400);
     assert_eq!(ask("POST", measure).0, 200);
     let starts = std::fs::read_to_string(dir.0.join("starts")).unwrap();
-    assert_eq!(starts.lines().count(), 2);
+    assert_eq!(starts.lines().count(), 3);
     assert_eq!(ask("POST", "/api/models/whisper-small/measure").0, 400);
 }

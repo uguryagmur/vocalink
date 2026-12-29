@@ -124,6 +124,7 @@ class Fake:
         self.assistant = [model("helper-small", "Small helper", 1_500_000_000, error_rate=None)]
         self.downloaded, self.deleted = [], []
         self.recommended = "helper-small"
+        self.others = []
         self.voice = True
 
     def all(self):
@@ -132,7 +133,7 @@ class Fake:
     def attach(self, context):
         context.route("**/api/engines?*", lambda r: r.fulfill(json={
             "speech": self.speech, "assistant": self.assistant,
-            "recommended": {"speech": "speech-best", "assistant": self.recommended},
+            "recommended": {"speech": "speech-best", "assistant": self.recommended}, "others": self.others,
             "apple": {"available": False, "reason": "needs a Mac"}, "helper": {"available": True, "reason": None}, "hidden": 3}))
         context.route("**/api/models/*", self.model_route)
         context.route("**/api/voices?*", lambda r: r.fulfill(json=[{"name": "Test voice"}]))
@@ -311,7 +312,7 @@ def test_first_run(open_page):
     p.button("Continue")
     p.wait("document.querySelector('dialog[open]').innerText.includes('Your computer:')")
     text = p.dialog()
-    for part in ("Your computer:", "Best speech", "Recommended", "2.4 GB download", "needs 2.9 GB of memory", "about 97 of 100 words right",
+    for part in ("Your computer:", "Best speech", "Recommended", "2.4 GB download", "Needs 2.9 GB of memory", "About 97 of 100 words right",
                  "huggingface.co", "IP address", "More choices", "Small helper"):
         check("step 2 shows " + part, part in text, text)
     check("no Apple dictation where there is none", "Apple" not in text)
@@ -1348,9 +1349,14 @@ def test_settings_models(open_page):
     p.key("Control+Comma")
     p.wait("Boolean(document.querySelector('.model'))")
     text = p.dialog()
-    for part in ("Best speech", "Recommended", "2.4 GB download", "needs 2.9 GB of memory", "about 97 of 100 words right", "MIT", "Quick",
+    for part in ("Best speech", "Recommended", "2.4 GB download", "Needs 2.9 GB of memory", "About 97 of 100 words right",
+                 "fewest mistakes in your language",
                  "3 more models are not listed", "huggingface.co"):
         check("model list shows " + part, part in text, text)
+    check("the rest is folded away", "Licence: MIT" not in text and "Quick" not in text, text)
+    p.click('.model[data-id="speech-light"] summary')
+    check("and unfolds", "Licence: MIT" in p.dialog() and "Quick" in p.dialog(), p.dialog())
+    check("no section for editing without it", "AI Editing" not in p.dialog())
     p.shot("settings")
     row = lambda id: f'.model[data-id="{id}"]'
     p.click(row("speech-light") + " >> button:text-is('Download')")
@@ -1419,11 +1425,83 @@ def test_settings_models(open_page):
     p.close()
 
 
+def assistant_model(id, name, at_once, **more):
+    return {**model(id, name, 4_000_000_000, downloaded=True), "purpose": "assistant", "error_rate": None, "own": 3_100_000_000,
+            "cached": 1_100_000_000, "context": 8192, "context_max": 131072,
+            "contexts": [{"tokens": n, "words": n * 2 // 3, "memory": 4_200_000_000 + n * 16_000, "wait": n // 100} for n in (4096, 8192, 16384)],
+            "speed": {"read": 80.0, "write": 12.0, "measured": False, "tokens": {"read": 120.0, "write": 18.0}},
+            "quality": {"at_once": at_once, "offered": 17, "of": 92, "story": 4, "story_of": 66}, **more}
+
+
+def test_model_page(open_page):
+    p = open_page()
+    p.fake.assistant = [assistant_model("qwen3.5-9b", "Small helper", 56)]
+    p.fake.recommended = "qwen3.5-9b"
+    p.fake.others = [{"id": "huge", "name": "Huge helper", "reason": "needs about 22 GB of memory; this computer has 16"}]
+    measured = []
+
+    def measure(route):
+        if route.request.method == "DELETE":
+            measured.append("cancel")
+            route.fulfill(json={})
+            measured[0].fulfill(status=400, json={"error": "cancelled", "code": "cancelled"})
+        else:
+            measured.insert(0, route)
+
+    p.context.route("**/api/models/*/measure*", measure)
+    p.reload()
+    p.ready()
+    p.js("app.show('settings/models')")
+    row = '.model[data-id="qwen3.5-9b"]'
+    p.wait(f"Boolean(document.querySelector('{row} .quality'))")
+    text = p.inner_text(row)
+    for part in ("Understands 61 of 100 instructions at once, offers 18 more", "Writes 12 words a second here (expected)",
+                 "needs 2.0 GB of memory".replace("2.0", "4.5"), "Recommended because it understands the most"):
+        check("the row says " + part, part in text, text)
+    check("too big ones are closed", "Huge helper" not in p.dialog() and "Too big for this computer (1)" in p.dialog(), p.dialog())
+    p.click(".too-big summary")
+    check("with why", "Huge helper: needs about 22 GB of memory; this computer has 16." in p.dialog(), p.dialog())
+    p.focus(row + " summary")
+    p.key("Enter")
+    text = p.inner_text(row)
+    for part in ("Reads 80 and writes 12 words a second, expected", "120 and 18 tokens a second", "Holds 3.1 GB of memory", "1.1 GB of file cache",
+                 "This model could read 131,072 tokens. VocalInk gives it 8,192:", "Licence: MIT."):
+        check("the details say " + part, part in text, text)
+    equal("the context in use is chosen", p.js("document.getElementById('context-qwen3.5-9b').value"), "8192")
+    check("with what each costs", "5,461 words: 4.3 GB of memory, 81 s to read" in p.js("document.getElementById('context-qwen3.5-9b').textContent"),
+          p.js("document.getElementById('context-qwen3.5-9b').textContent"))
+    p.select_option("#context-qwen3\\.5-9b", "16384")
+    p.wait("app.settings.context['qwen3.5-9b'] === 16384")
+    check("the choice is stored for this model", True)
+    measuring = "#measure-qwen3\\.5-9b"
+    p.focus(measuring)
+    p.key("Enter")
+    p.wait(f"Boolean(document.querySelector('{row} progress'))")
+    equal("the keyboard stays on it, now to cancel", p.js("document.activeElement.textContent"), "Cancel")
+    check("the details stay unfolded", p.js(f"document.querySelector('{row} details').open"))
+    p.key("Enter")
+    p.wait(f"!document.querySelector('{row} progress')")
+    equal("cancelled", measured[1:], ["cancel"])
+    check("quietly", "cancelled" not in p.toasts(), p.toasts())
+    p.js("voice.on = true; voice.say({ state: 'listening' })")
+    p.wait(f"document.getElementById('measure-qwen3.5-9b').disabled")
+    check("not measured while dictating", True)
+    p.js("voice.on = false; voice.say({ state: 'idle' })")
+    p.wait(f"!document.getElementById('measure-qwen3.5-9b').disabled")
+    p.click(".settings .close")
+    p.wait("!document.querySelector('dialog.settings')")
+    p.js("app.editing = { settings: () => { const el = document.createElement('p'); el.textContent = 'Rulesets here'; return [el]; } }")
+    p.js("app.show('settings/editing')")
+    p.wait("document.querySelector('dialog.settings').textContent.includes('Rulesets here')")
+    check("the editing section shows what that package gives", "AI Editing" in p.dialog(), p.dialog())
+    p.close()
+
+
 def test_model_advice(open_page):
     p = open_page()
-    why = "Understands long instructions better than the others and answers in your language, but needs more memory."
-    p.fake.assistant = [{**model("helper-best", "Best helper", 3_000_000_000), "licence": "LFM Open License 1.0", "why": why, "right": 89},
-                        {**model("helper-small", "Small helper", 1_500_000_000, downloaded=True), "right": 79}]
+    why = "Recommended because it understands the most instructions of the models that suit this computer."
+    p.fake.assistant = [{**model("helper-best", "Best helper", 3_000_000_000), "purpose": "assistant", "licence": "LFM Open License 1.0", "right": 89},
+                        {**model("helper-small", "Small helper", 1_500_000_000, downloaded=True), "purpose": "assistant", "right": 79}]
     p.fake.recommended = "helper-best"
     p.reload()
     p.ready()
