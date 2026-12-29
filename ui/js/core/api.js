@@ -2,7 +2,7 @@
 
 export const GONE = "VocalInk is not running. Do not reload this page: start VocalInk again and your text will be saved.";
 // The program was started again since, and has another secret.
-const LOCKED = "VocalInk no longer knows this page. Open VocalInk again from your applications: this page then goes on by itself.";
+const LOCKED = "VocalInk no longer knows this page. Open VocalInk again from your applications. If this message stays, copy your text into the new window.";
 
 // The program's secret comes after the address's #, once. Each port keeps its
 // own, so no other program on this computer is sent it; a reload finds it.

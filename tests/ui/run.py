@@ -664,6 +664,11 @@ def test_quit(open_page):
     p.button("Delete")
     p.wait("Boolean(document.querySelector('.stopped'))")
     equal("then quits", [first in p.listed(), second in p.listed()], [True, True])
+    # A tab that has stopped would take them into a page nobody sees.
+    asked = []
+    p.context.route("**/api/files/pending", lambda r: (asked.append(1), r.fulfill(json={"docs": [], "notes": []})))
+    p.js("app.docs.takePending()")
+    equal("and asks for no opened files", asked, [])
     p.close()
 
 
@@ -692,7 +697,7 @@ def test_started_again(open_page):
         old = p.js("sessionStorage.getItem('vocalink.secret')")
         server, _ = start_server(tmp, port)
         p.wait("document.querySelector('#toasts').textContent.includes('Open VocalInk again')")
-        check("locked, it says what to do", "this page then goes on by itself" in p.toasts() and "not running" not in p.toasts(), p.toasts())
+        check("locked, it says what to do", "copy your text into the new window" in p.toasts() and "not running" not in p.toasts(), p.toasts())
         fresh = p.context.new_page()
         fresh.goto(f"{address(port)}/?k={key()}")
         p.wait("Boolean(document.body.dataset.ready)", pg=fresh)

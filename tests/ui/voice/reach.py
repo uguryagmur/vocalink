@@ -20,6 +20,16 @@ from run import BINARY, WRITE, address, check, equal, failed, reset_prefs, start
 # The 28 tools of the first step as they were measured (experiments/assistant).
 MEASURED = "fbb9814c770ce70abbc4ad4bbb4f17fa675227bd204ad8c5cbe4bb077766ebcc"
 
+# The settings whose values are the app's own, the same for everybody: only these
+# may be told to a service. A new one is added here, or marked `private` in
+# core/options.js.
+THE_APPS_OWN = """punctuation instructions review recordings rate theme interface_size zoom selection_bar focus typewriter
+    monospace sidebar goal paper orientation word_keys""".split()
+# The settings whose values a service is told.
+TOLD = """import('/js/actions.js').then(a => a.others(app, true)).then(l => l
+    .filter(t => t.name.startsWith('set_') && JSON.stringify(t.parameters.properties.value) !== '{"type":"string"}')
+    .map(t => t.name.slice(4)))"""
+
 # A page script that ends in an arrow function is called by Playwright: those that
 # only put one somewhere end in 0.
 
@@ -306,6 +316,8 @@ def test_suggestions(open_page):
 
     told = heard(p, [call("edit_with_ai", ruleset="Fiction", target={"unit": "paragraph", "which": "current"})])
     check("asking for suggestions is not taken for a change that failed", "Not done" not in told, told)
+    # It only opens a dialog: there is nothing an Undo could take back.
+    equal("so its card offers no Undo", p.locator(".toast").last.get_by_role("button", name="Undo").count(), 0)
     p.wait_for_selector("dialog.editing[open]")
     equal("with the rules and the piece that were named", p.js("""[document.querySelector('#editing-ruleset').selectedOptions[0].textContent,
         document.querySelector('dialog.editing input[name=scope]:checked').value]"""), ["Fiction", "selection"])
@@ -392,6 +404,52 @@ def test_no_names_to_a_service(open_page):
     equal("without the names of rules and of other documents", [n for n in ("divorce", "Fiction", "Secret plan") if n in sent], [])
     p.js("app.prefs.set('assistant', null)")
     heard(p, [call("delete_rules", name="Letters to Ada about the divorce")], "Yes")
+    p.context.close()
+
+
+def test_no_values_of_this_computer_to_a_service(open_page):
+    p = open_page()
+    p.fake.assistant = [run.assistant_model("helper-of-ours", "Our own helper", 56, context=4096)]
+    p.fake.recommended = "helper-of-ours"
+    p.reload()
+    p.ready()
+    p.new_doc("One is here.", title="Story")
+    p.js("app.docs.change({ font: 'Acme Merger Draft', size: 13.5 })")
+    mine = ("Acme Merger Draft", "13.5", "helper-of-ours", "Our own helper")
+    told = lambda cloud: json.dumps(p.js(f"import('/js/actions.js').then(a => a.others(app, {cloud}))"), ensure_ascii=False)
+    check("the model on this computer is told them", all(m in told("false") for m in ("Acme Merger Draft", "13.5", "helper-of-ours")), told("false"))
+    equal("a service is not", [m for m in mine if m in told("true")], [])
+    equal("and no value of a setting that is not the app's own", [o for o in p.js(TOLD) if o not in THE_APPS_OWN], [])
+    p.js("""import('/js/core/options.js').then(({ options }) => options.push({ id: "made_up", title: "Made up", effect: "view",
+        values: () => [["x", "A name of the user"]], get: () => "x", set: () => {} }))""")
+    equal("a new one that is not marked is found", [o for o in p.js(TOLD) if o not in THE_APPS_OWN], ["made_up"])
+    # What the service answers with the type only is still checked by the page.
+    p.js("""import('/js/core/options.js').then(async ({ optionOf, valueFor }) => (window.checked = [
+        await valueFor(app, optionOf("font"), "georgia"), await valueFor(app, optionOf("font"), "Comic").catch(() => "refused")]))""")
+    equal("an answer is checked as before", p.js("checked"), ["Georgia", "refused"])
+    p.context.close()
+
+
+def test_no_undone_for_nothing(open_page):
+    p = start(open_page, title="First")
+    first = p.doc()["id"]
+    # An empty one, which closes without a question.
+    p.js("app.docs.create({ title: 'Other', mode: 'rich' })")
+    other_doc = p.doc()["id"]
+    heard(p, [call("move_tab", to="left")])
+    p.js("(id) => app.docs.close(id, null)", other_doc)
+    equal("the moved document is closed", p.js("app.docs.tabs.map(d => d.id)"), [first])
+    press(p, "Undo")
+    p.wait("[...document.querySelectorAll('.toast span')].at(-1).textContent.includes('closed meanwhile')")
+    equal("the other tabs are as they were", p.js("app.docs.tabs.map(d => d.id)"), [first])
+    for tool, more in (("read_aloud", {"target": {"unit": "document", "which": "all"}}), ("pause_reading", {})):
+        p.js("""() => { const r = window.reader = { on: false }; app.reading = { get on() { return r.on; },
+            start: async () => void (r.on = true), pause() {}, stop: () => void (r.on = false) }; r.on = %s }""" % ("true" if tool == "pause_reading" else "false"))
+        heard(p, [call(tool, **more)])
+        p.js("() => { reader.on = false }")
+        press(p, "Undo")
+        p.wait("[...document.querySelectorAll('.toast span')].at(-1).textContent.includes('Reading has ended')")
+        check(f"{tool}: Undo after the end does not say Undone", "Undone" not in p.js("[...document.querySelectorAll('.toast span')].at(-1).textContent"))
     p.context.close()
 
 

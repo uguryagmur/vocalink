@@ -7,6 +7,8 @@
 //                       or nothing for `kind` "text"
 //   get(app), set(app, value)   always one of the values, as text
 //   lookup              its values are asked from the server: not told, only checked
+//   private: true       its values say something about this user or computer: a
+//                       service on the internet is told their type, never them
 //   steps               [down, up]: words for the value before and after this one
 //   effect              as in actions.js
 //   about               what the assistant is told besides the title
@@ -74,16 +76,16 @@ export const options = [
     values: (app) => (app.languages || []).map((l) => [l.code, l.name]),
     get: (app) => app.lang, set: (app, lang) => app.docs.change({ lang }) },
   // A service on the internet is chosen by hand only: it is not among the values.
-  { id: "engine", title: "Speech recognition", section: "models", fields: ["engine"], effect: "view",
+  { id: "engine", title: "Speech recognition", section: "models", fields: ["engine"], effect: "view", private: true,
     values: (app) => [["local", "A model on this computer"], ...(app.engines?.apple?.available ? [["apple", "Apple dictation"]] : [])],
     get: (app) => app.prefs.get("engine") || "local", set: (app, value) => pref(app, "engine", value) },
-  { id: "speech_model", title: "Speech model", section: "models", fields: [], effect: "view", about: "the model that writes down what is said",
+  { id: "speech_model", title: "Speech model", section: "models", fields: [], effect: "view", private: true, about: "the model that writes down what is said",
     values: (app) => named(app.engines?.speech),
     get: (app) => app.prefs.get("model." + app.lang) || "", set: (app, value) => pref(app, "model." + app.lang, value || null) },
-  { id: "assistant_model", title: "Assistant model", section: "models", fields: ["assistant-other"], effect: "view", about: "the model that understands instructions",
+  { id: "assistant_model", title: "Assistant model", section: "models", fields: ["assistant-other"], effect: "view", private: true, about: "the model that understands instructions",
     values: (app) => [...named(app.engines?.assistant), ["off", "No assistant"]],
     get: (app) => app.prefs.get("assistant") || "", set: (app, value) => pref(app, "assistant", value || null) },
-  { id: "context", title: "How much the assistant reads at once", section: "models", fields: ["context-*"], effect: "view",
+  { id: "context", title: "How much the assistant reads at once", section: "models", fields: ["context-*"], effect: "view", private: true,
     about: "in tokens; more needs memory and time", steps: ["less", "more"], when: (app) => Boolean(inUse(app)?.contexts?.length),
     values: (app) => (inUse(app)?.contexts || []).map((c) => [String(c.tokens), `${c.tokens.toLocaleString("en-US")} tokens`]),
     get: (app) => String(inUse(app)?.context ?? ""),
@@ -105,7 +107,7 @@ export const options = [
     get: (app) => String(app.settings.recordings ?? 1), set: (app, value) => app.changeSettings({ recordings: +value }) },
   { id: "phrases", title: "When I say … write …", section: "voice", fields: ["phrase-say", "phrase-write"], effect: "view", ai: { as: "own_command" } },
   { id: "voice", title: "Voice for reading aloud", section: "voice", fields: ["voice"], effect: "view",
-    lookup: true, values: async (app) => [["", "Default"], ...(await app.api(`/api/voices?lang=${app.lang}`)).map((v) => [v.name, v.name])],
+    lookup: true, private: true, values: async (app) => [["", "Default"], ...(await app.api(`/api/voices?lang=${app.lang}`)).map((v) => [v.name, v.name])],
     get: (app) => app.prefs.get("voice." + app.lang) || "", set: (app, value) => pref(app, "voice." + app.lang, value || null) },
   choice("rate", "Speed of the voice", "voice", ["rate"], "rate", "1", plain(["0.6", "0.7", "0.8", "0.9", "1", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]),
     { steps: ["slower", "faster"], about: "how fast text is read aloud" }),
@@ -135,9 +137,9 @@ export const options = [
     get: (app) => app.prefs.get("goal") || "0", set: (app, value) => pref(app, "goal", +value || null) },
 
   // ---------------------------------------------------------------- the document
-  ofDocument("font", "Font of the document", "docfont", "font", (app) => plain(fontsWith(settingOf(app, "font"))), { when: isRich }),
+  ofDocument("font", "Font of the document", "docfont", "font", (app) => plain(fontsWith(settingOf(app, "font"))), { when: isRich, private: true }),
   ofDocument("text_size", "Size of normal text", "docsize", "size", (app) => plain(sizesWith(settingOf(app, "size"))),
-    { when: isRich, about: "in points, for the whole document", set: (app, value) => app.docs.change({ size: +value }) }),
+    { when: isRich, private: true, about: "in points, for the whole document", set: (app, value) => app.docs.change({ size: +value }) }),
   ofDocument("paper", "Paper", "page-size", "page", () => PAPERS),
   ofDocument("orientation", "Direction of the paper", "orientation", "landscape", () => [["p", "Portrait"], ["l", "Landscape"]], {
     get: (app) => (settingOf(app, "landscape") ? "l" : "p"), set: (app, value) => app.docs.change({ landscape: value === "l" }) }),
