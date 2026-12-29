@@ -6,7 +6,7 @@ It starts its own server with temporary folders. Documents, files and settings
 are the real ones; only what needs models or the internet is answered here, and
 the voice modules are stand-ins (tests/ui/voice.py tests the real ones)."""
 
-import json, os, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
+import json, os, shutil, socket, struct, subprocess, sys, tempfile, time, traceback, urllib.request
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -343,7 +343,7 @@ def test_first_run(open_page):
     p.wait("document.querySelectorAll('.setup progress').length === 2")
     p.fake.speech[0].update(progress=None, error="The download stopped.")
     p.wait("document.querySelector('dialog.setup').textContent.includes('The download stopped.')")
-    p.button("Retry")
+    p.click(".setup button:text-is('Retry')")
     p.button("Just this once")
     for m in (p.fake.speech[0], p.fake.assistant[0]):
         m.update(downloaded=True, progress=None, error=None)
@@ -1306,7 +1306,7 @@ def test_microphone(open_page):
     state = lambda: p.get_attribute("#dictate", "data-state")
     equal("idle", [state(), p.inner_text("#mic-label")], ["idle", "Click and speak"])
     p.click("#dictate")
-    equal("listening", [state(), p.get_attribute("#dictate", "aria-pressed")], ["listening", "true"])
+    equal("listening", [state(), p.get_attribute("#dictate", "aria-pressed")], ["listening", None])
     equal("level ring", p.js("document.querySelector('#level').style.getPropertyValue('--level')"), "0.5")
     p.js("voice.say({ level: 0.2 })")
     equal("a level alone keeps the state", state(), "listening")
@@ -1706,6 +1706,7 @@ CONTRAST = r"""() => {
     for (const back of ['back', 'bar', 'field', 'page', 'soft']) for (const fore of ['text', 'muted']) pairs.push([fore, back, 4.5]);
     for (const back of ['back', 'bar', 'field', 'page']) pairs.push(['accent', back, 4.5]);
     pairs.push(['on-accent', 'accent', 4.5], ['error', 'bar', 4.5], ['error', 'field', 4.5], ['page', 'error', 4.5],
+        ['field-edge', 'field', 3], ['field-edge', 'bar', 3], ['field-edge', 'back', 3],
         ['text', 'highlight', 4.5], ['page', 'live', 3], ['live', 'page', 3], ['accent', 'soft', 3]);
     const bad = pairs.map(([fore, back, want]) => {
         const [a, b] = [light(fore), light(back)].sort((x, y) => y - x);
@@ -1943,6 +1944,494 @@ def test_screens(open_page):
             p.shot(f"{theme}-narrow-settings")
         p.close()
     check("screenshots saved", len(list(SCREENS.glob("*.png"))) >= 8)
+
+
+# ------------------------------------------------------------------ nothing is lost, and the rest of round 3
+
+# A microphone the test speaks into: blocks of samples, as the recorder sends them.
+MIC = """navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [], getAudioTracks: () => [{}] });
+AudioContext.prototype.createMediaStreamSource = () => ({ connect() {} });
+window.AudioWorkletNode = class { constructor() { window.mic = this; this.port = {}; } connect() {} };"""
+# Stretches of [seconds, loudness].
+SPEAK = """(parts) => { const rate = new AudioContext().sampleRate, n = Math.round(rate / 10);
+  for (const [seconds, level] of parts) for (let i = 0; i < seconds * 10; i++)
+    mic.port.onmessage({ data: Float32Array.from({ length: n }, (_, k) => level * Math.sin(k)) }); }"""
+
+
+def real_voice(open_page):
+    """The real voice modules, with a microphone of the test's."""
+    p = open_page()
+    p.context.unroute("**/js/voice/*.js")
+    p.context.add_init_script(MIC)
+    p.fake.speech[0]["downloaded"] = True
+    p.reload()
+    return p
+
+
+def held(p, pattern):
+    """Requests to `pattern` that wait until the test lets them go."""
+    waiting = []
+    p.context.route(pattern, waiting.append)
+    return waiting
+
+
+def until(p, ready, what):
+    end = time.time() + 10
+    while not ready():
+        if time.time() > end:
+            raise TimeoutError(what)
+        p.wait_for_timeout(50)
+
+
+def test_typed_while_closing(open_page):
+    p = open_page()
+    path = server_dir / "slow.txt"
+    path.write_text("Old.\n")
+    p.open_outside(path)
+    p.js("app.editor.focus()")
+    p.key("Control+End")
+    p.type("First.")
+    saving = held(p, "**/api/docs/*/save")
+    p.key("Control+w")
+    p.button("Save")
+    until(p, lambda: saving, "the file is being written")
+    p.type("Meanwhile.")
+    saving.pop().continue_()
+    p.wait("Boolean(document.querySelector('dialog[open]'))")
+    check("typed while the file was written: asked again", "Save the changes" in p.dialog(), p.dialog())
+    p.context.unroute("**/api/docs/*/save")
+    p.button("Save")
+    p.wait("app.docs.tabs.length === 0")
+    check("and it is in the file", "Meanwhile." in path.read_text(), path.read_text())
+
+    id = p.new_doc("kept words", title="Draft")
+    keeping = held(p, "**/api/docs/*/keep")
+    p.key("Control+w")
+    p.button("Keep in VocalInk")
+    until(p, lambda: keeping, "kept")
+    p.type(" and more")
+    keeping.pop().continue_()
+    p.wait("app.docs.tabs.length === 0")
+    doc = p.context.request.get(f"{p.base}/api/docs/{id}").json()
+    equal("typed while it was kept: stored before it goes", doc["blocks"][0]["runs"][0]["text"], "kept words and more")
+    p.close()
+
+
+def test_trashed_in_another_window(open_page):
+    p = open_page()
+    id = p.new_doc("words", title="Gone")
+    p.saved()
+    p.context.request.delete(f"{p.base}/api/docs/{id}", headers=WRITE)
+    p.errors.clear()
+    p.type(" and more")
+    p.wait("app.docs.current.title === 'Gone (copy)' && app.docs.stored")
+    equal("what is on the page is saved as a copy", p.stored(), ["words and more"])
+    p.errors.clear()
+    p.close()
+
+
+def test_recordings_are_stored_first(open_page):
+    p = real_voice(open_page)
+    p.new_doc(title="Talk")
+    stored, asked, done = [], [], []
+    answers = {"store": [500], "text": [{"text": "Hello there.", "raw": "Hello there."}, {"text": "", "raw": "", "empty": True}]}
+
+    def store(route):
+        if answers["store"]:
+            return route.fulfill(status=answers["store"].pop(), json={"error": "The disk is full.", "code": None})
+        stored.append(len(route.request.post_data_buffer))
+        route.fulfill(json={"n": len(stored), "stored": True})
+
+    def transcribe(route):
+        asked.append((route.request.url, route.request.post_data))
+        route.fulfill(json={"action": None, "warning": None, **answers["text"].pop(0)})
+
+    p.context.route("**/api/docs/*/recordings", store)
+    p.context.route("**/api/docs/*/recordings/done", lambda r: (done.extend(r.request.post_data_json["done"]), r.fulfill(json={})))
+    p.context.route("**/api/transcribe?*", transcribe)
+    say = lambda parts: (p.js("app.dictation.start()"), p.js(SPEAK, parts), p.js("app.dictation.stop()"))
+    say([[1, 0.3]])
+    p.wait("document.querySelector('#toasts').textContent.includes('Try again')")
+    text = p.toasts()
+    check("not stored: not said to be kept", "only in this window" in text and "kept" not in text, text)
+    equal("nothing is written down before it is stored", asked, [])
+    p.locator(".toast [aria-label='Close message']").click()
+    check("closing the message does not drop the sound", p.js("app.dictation.holding === 1 && !dispatchEvent(new Event('beforeunload', {cancelable: true}))"))
+    p.js("app.dictation.retry()")
+    p.wait("app.editor.blocks()[0].runs[0]?.text === 'Hello there.'")
+    until(p, lambda: done, "said to be written")
+    check("stored, then written down by its number, without the sound", len(stored) == 1 and "n=1" in asked[0][0] and asked[0][1] is None, asked)
+    equal("and called done", done, [1])
+    say([[1, 0.3]])
+    p.wait("document.querySelector('#toasts').textContent.includes('no words to write down')")
+    equal("a passage without words says so, and stays", done, [1])
+
+    stored.clear()
+    answers["text"] += [{"text": "One.", "raw": "One."}, {"text": "Two.", "raw": "Two."}, {"text": "Three.", "raw": "Three."}]
+    # Short breaks between words, as speech has, and one softer stretch at 18 s.
+    words = lambda n: [[0.9, 0.3], [0.1, 0.002]] * n
+    say(words(18) + [[0.4, 0.02]] + words(21))
+    until(p, lambda: len(stored) >= 2, "cut")
+    seconds = (stored[0] - 44) / 32000
+    check("speech without a pause is cut at its quietest moment", 17.9 < seconds < 18.6, [seconds, stored])
+    p.wait("!app.dictation.busy")
+
+    # Later, from the list of those not written down.
+    id = p.doc()["id"]
+    p.new_doc("Elsewhere.", title="Other")
+    p.context.route("**/api/recordings", lambda r: r.fulfill(json=[{"doc": id, "n": 7, "title": "Talk", "at": 0, "seconds": 2, "state": "failed"}]))
+    answers["text"][:] = [{"text": "Found again.", "raw": "Found again."}]
+    p.js("app.sidebar.show('library')")
+    p.click("#unwritten")
+    p.click(".kept button:text-is('Try again')")
+    p.wait("app.docs.current.title === 'Talk' && app.editor.blocks().at(-1).runs[0]?.text === 'Found again.'")
+    until(p, lambda: done[-1] == 7, "said to be written")
+    check("written at the end of its own document", "n=7" in asked[-1][0], asked[-1])
+    p.errors.clear()
+    p.close()
+
+
+def test_sound_file_takes_the_cursor_first(open_page):
+    p = real_voice(open_page)
+    p.new_doc("Mine.", title="Mine")
+    p.js("""() => { const decode = OfflineAudioContext.prototype.decodeAudioData;
+        OfflineAudioContext.prototype.decodeAudioData = function (data) {
+          return new Promise((go) => (window.decoded = () => go(decode.call(this, data)))); }; }""")
+    p.set_input_files("#file", files=[{"name": "Long.wav", "mimeType": "audio/wav", "buffer": wav_bytes(1)}])
+    p.button("Write it down")
+    p.wait("Boolean(window.decoded)")
+    equal("its document is there before the long reading", p.doc()["title"], "Long")
+    p.js("decoded()")
+    p.wait("!app.recording")
+    equal("and goes again when the file has no sound", p.tabs(), ["Mine"])
+    p.close()
+
+
+def test_leaving_measures_bytes(open_page):
+    p = open_page()
+    p.new_doc()
+    p.js("""() => { window.leaving = []; const api = app.api;
+        app.api = (path, options) => (options?.method === 'PUT' && leaving.push(options.keepalive), api(path, options));
+        app.editor.edit((tr) => { tr.insertText('ж'.repeat(40000)) }); dispatchEvent(new Event('pagehide')) }""")
+    p.wait("app.docs.stored")
+    equal("40,000 Cyrillic letters are more than a browser sends while leaving", p.js("leaving"), [False])
+    p.close()
+
+
+def test_a_damaged_document_is_listed(open_page):
+    p = open_page()
+    broken = {"id": "broken", "title": "", "damaged": True, "versions": 1}
+    asked = []
+    p.context.route("**/api/docs", lambda r: r.fulfill(json=[broken]) if r.request.method == "GET" else r.fallback())
+    p.context.route("**/api/docs/broken/**", lambda r: (asked.append(r.request.method), r.fulfill(json=[5] if r.request.method == "GET" else {})))
+    p.context.route("**/api/docs/broken", lambda r: r.fulfill(json={"id": "broken", "title": "Back", "mode": "rich", "rev": 1, "home": {"kind": "library"},
+                                                                    "settings": {"lang": "en"}, "blocks": [{"style": "p", "runs": [{"text": "here"}]}]}))
+    p.reload()
+    p.js("app.sidebar.show('library')")
+    p.wait("document.querySelector('#library').textContent.includes('A damaged document')")
+    p.click("#library button:text-is('Bring back')")
+    p.wait("app.docs.current?.title === 'Back'")
+    equal("its newest version is brought back", asked[:2], ["GET", "POST"])
+    p.close()
+
+
+def test_reading_keeps_little_sound(open_page):
+    p = real_voice(open_page)
+    spoken = []
+    silence = wav_bytes(0.02)
+    p.context.route("**/api/speak", lambda r: (spoken.append(r.request.post_data_json["text"]), r.fulfill(body=silence, content_type="audio/wav")))
+    p.new_doc("One. Two. Three. Four. Five. Six.")
+    start = "app.editor.select({ from: 1 }); app.reading.start('here')"
+    p.js(f"() => {{ {start} }}")
+    p.wait("!app.reading.on")
+    equal("each sentence once", len(spoken), 6)
+    spoken.clear()
+    # The last is held back, so that the first can be gone back to.
+    last = []
+    p.context.route("**/api/speak", lambda r: last.append(r) if r.request.post_data_json["text"] == "Six." else r.fallback())
+    p.js(f"() => {{ {start} }}")
+    until(p, lambda: last, "the last sentence is asked for")
+    p.wait_for_timeout(200)
+    spoken.clear()
+    p.js("app.reading.skip(-10)")
+    last[0].fulfill(body=silence, content_type="audio/wav")
+    p.context.unroute("**/api/speak")
+    p.context.route("**/api/speak", lambda r: (spoken.append(r.request.post_data_json["text"]), r.fulfill(body=silence, content_type="audio/wav")))
+    p.wait("!app.reading.on")
+    check("sound that was played is let go: it is made again", "One." in spoken, spoken)
+    p.close()
+
+
+def wav_bytes(seconds, rate=16000):
+    data = bytes(int(rate * seconds) * 2)
+    return (b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+            + b"data" + struct.pack("<I", len(data)) + data)
+
+
+KEPT = {
+    "trash": [{"id": "a1", "title": "Old letter", "words": 12, "deleted": 1_700_000_000_000}, {"id": "b2", "title": "רשימה", "words": 1, "deleted": 1_700_000_000_000}],
+    "recordings": [{"doc": "a1", "n": 3, "title": "Old letter", "at": 1_700_000_000_000, "seconds": 8.2, "state": "failed"}],
+}
+
+
+def kept_routes(p):
+    seen = []
+    kept = json.loads(json.dumps(KEPT))
+
+    def answer(route):
+        url, method = route.request.url.split("/api/")[1], route.request.method
+        seen.append(f"{method} {url}")
+        if method == "GET" and url in kept:
+            return route.fulfill(json=kept[url])
+        if url == "trash":
+            kept["trash"].clear()
+        elif url.startswith(("trash/", "docs/")):
+            kept["trash"] = [d for d in kept["trash"] if d["id"] != url.split("/")[1]]
+        elif method == "GET":
+            return route.fulfill(body=wav_bytes(0.05), content_type="audio/wav")
+        else:
+            kept["recordings"].clear()
+        route.fulfill(json={})
+
+    for pattern in ("**/api/trash", "**/api/trash/*", "**/api/recordings", "**/api/recordings/**", "**/api/docs/*/untrash"):
+        p.context.route(pattern, answer)
+    return seen
+
+
+def test_kept_lists(open_page):
+    p = open_page()
+    seen = kept_routes(p)
+    p.js("app.sidebar.show('library')")
+    p.click("#deleted")
+    p.wait("document.querySelectorAll('.kept li .actions').length === 2")
+    check("deleted documents with words", "Old letter" in p.dialog() and "12 words" in p.dialog(), p.dialog())
+    equal("titles keep their direction", p.get_attribute(".kept li b", "dir"), "auto")
+    p.click("[aria-label='Put back: Old letter']")
+    p.wait("document.querySelectorAll('.kept li .actions').length === 1")
+    check("put back", "POST docs/a1/untrash" in seen, seen)
+    check("the keyboard stays in the list", p.js("Boolean(document.activeElement.closest('.kept li'))"))
+    p.click("[aria-label='Delete for good: רשימה']")
+    check("deleting for good asks", "cannot be undone" in p.dialog(), p.dialog())
+    p.button("Cancel")
+    check("Cancel keeps it", "DELETE trash/b2" not in seen, seen)
+    p.click(".kept button:text-is('Delete all for good')")
+    p.button("Delete all")
+    p.wait("document.querySelector('.kept ul').textContent.includes('Nothing has been deleted')")
+    check("emptied", "DELETE trash" in seen, seen)
+    p.button("Close")
+    check("the list closes", p.no_dialog(), p.js("document.querySelectorAll('dialog[open]').length"))
+
+    p.key("Control+k")
+    p.type("not written down")
+    p.key("Enter")
+    p.wait("Boolean(document.querySelector('.kept li .actions'))")
+    equal("the palette opens only what was chosen", p.locator("dialog[open]").count(), 1)
+    check("recordings, from the palette", "Could not be written down" in p.dialog() and "8 seconds" in p.dialog(), p.dialog())
+    p.click(".kept button:text-is('Play')")
+    until(p, lambda: "GET recordings/a1/3" in seen, "played")
+    p.click(".kept button:text-is('Delete')")
+    p.click("dialog[open] >> nth=-1 >> button:text-is('Delete')")
+    p.wait("document.querySelector('.kept ul').textContent.includes('Every recording is written down')")
+    check("deleted", "DELETE recordings/a1/3" in seen, seen)
+    p.close()
+
+
+def test_kept_screens(open_page):
+    for name, options, size in (("light", {}, None), ("dark", {"color_scheme": "dark"}, None), ("sepia", {}, None),
+                                ("narrow", {"width": 360, "height": 740}, None), ("forced", {"forced_colors": "active"}, None)):
+        p = open_page(**options)
+        if name == "sepia":
+            p.js("app.view.set('theme', 'sepia')")
+        kept_routes(p)
+        p.js("app.sidebar.show('library')")
+        p.shot(f"{name}-library-kept")
+        for which, button in (("trash", "deleted"), ("recordings", "unwritten")):
+            p.click(f"#{button}")
+            p.wait("Boolean(document.querySelector('.kept li .actions'))")
+            check(f"{name}: {which} fits", p.js("[...document.querySelectorAll('.kept button')].every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth })"))
+            p.shot(f"{name}-{which}")
+            p.button("Close")
+        p.close()
+
+
+def test_messages_stay_usable(open_page):
+    p = open_page()
+    p.pg.clock.install()
+    p.reload()
+    p.js("app.changeSettings({ phrases: [{ say: 'sign off', write: 'Kind regards' }] })")
+    p.js("app.show('settings/voice')")
+    p.click(".phrases button:text-is('Delete')")
+    p.click(".toast button:text-is('Undo')", timeout=3000)
+    p.wait("app.settings.phrases.length === 1")
+    check("Undo can be pressed while a dialog is open", p.is_visible("dialog.settings"))
+    p.button("Done")
+    check("the cards outlive the dialog", p.js("document.querySelector('#toasts').parentNode === document.body"))
+
+    p.js("""() => { window.pressed = 0; app.message('Only here: the words', { kind: 'error', actions: [{ label: 'Copy', run: () => pressed++ }] });
+        for (const n of [1, 2, 3, 4, 5]) app.message('Message ' + n, { sticky: true }) }""")
+    check("a card with something to press is not pushed out", "Only here" in p.toasts() and "Message 5" in p.toasts(), p.toasts())
+    p.js("document.querySelector('#toasts').replaceChildren()")
+
+    p.js("() => { app.message('Held', { actions: [{ label: 'Undo', run() {} }] }) }")
+    p.pg.focus(".toast button:text-is('Undo')")
+    p.pg.clock.run_for(20000)
+    check("the time stops while the keyboard is on it", "Held" in p.toasts(), p.toasts())
+    p.js("document.activeElement.blur()")
+    p.pg.hover(".toast > span")
+    p.pg.clock.run_for(20000)
+    check("and while the pointer is", "Held" in p.toasts(), p.toasts())
+    p.pg.mouse.move(2, 2)
+    p.pg.clock.run_for(20000)
+    check("then it goes", "Held" not in p.toasts(), p.toasts())
+    p.close()
+
+
+def test_progress_keeps_focus_and_fields(open_page):
+    p = open_page()
+    p.new_doc()
+    p.fake.speech[0].update(downloaded=True)
+    p.fake.speech[1].update(progress=100_000_000)
+    p.js("app.refreshEngines()")
+    p.js("app.show('settings/models')")
+    delete = '.model[data-id="speech-best"] button.danger-text'
+    p.wait(f"Boolean(document.querySelector('{delete}'))")
+    p.pg.focus(delete)
+    p.fake.speech[1]["progress"] = 250_000_000
+    p.wait("""document.querySelector('.model[data-id="speech-light"]').textContent.includes('50 %')""")
+    equal("focus stays on Delete", p.js("document.activeElement.getAttribute('aria-label')"), "Delete Best speech")
+    p.click(".settings nav >> text=Network & cloud")
+    p.fill("#assistant-key", "sk-half")
+    p.pg.focus(".settings .close")
+    p.fake.speech[1]["progress"] = 300_000_000
+    p.wait("app.engines.speech[1].progress === 300000000")
+    equal("a half-typed key stays", p.input_value("#assistant-key"), "sk-half")
+    p.button("Done")
+
+    p.fake.speech[0].update(downloaded=False, progress=240_000_000)
+    p.js("app.run('setup')")
+    p.wait("Boolean(document.querySelector('dialog.setup[open]'))")
+    p.button("Continue")
+    p.wait("Boolean(document.querySelector('.setup .primary'))")
+    p.click(".setup .primary")
+    p.button("Just this once")
+    p.wait("Boolean(document.querySelector('.setup progress'))")
+    cancel = ".setup [data-id='speech-best'] button"
+    p.pg.focus(cancel)
+    p.fake.speech[0]["progress"] = 1_200_000_000
+    p.js("app.refreshEngines()")
+    p.wait("document.querySelector('.setup').textContent.includes('50 %')")
+    equal("in the setup too", p.js("document.activeElement.getAttribute('aria-label')"), "Cancel Best speech")
+    for _ in range(3):
+        p.key("Escape")
+    check("Esc three times does not end the first run", p.is_visible("dialog.setup"))
+    p.close()
+
+
+def test_a_fault_is_said_once(open_page):
+    p = open_page()
+    p.js("() => { setTimeout(() => { null.x }); setTimeout(() => { null.y }); Promise.reject(new Error('z')); }")
+    p.wait("document.querySelector('#toasts').textContent.includes('Something went wrong inside VocalInk')")
+    p.wait_for_timeout(200)
+    equal("one plain message", p.locator(".toast").count(), 1)
+    equal("one line in the console of ours", len([e for e in p.errors if "VocalInk fault" in e]), 1)
+    p.errors.clear()
+    p.close()
+
+
+def test_interface_size(open_page):
+    p = open_page(width=1280, height=800)
+    p.new_doc("Some words to see")
+    p.js("app.show('settings/look')")
+    p.select_option("#size", "2")
+    p.wait("getComputedStyle(document.documentElement).zoom === '2'")
+    inside = """(q) => [...document.querySelectorAll(q)].filter(e => e.checkVisibility()).filter(e => { const r = e.getBoundingClientRect();
+        return r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1 }).map(e => e.textContent || e.id)"""
+    equal("200 %: the settings fit", p.js(inside, ".settings nav button, .settings .close, dialog.settings"), [])
+    p.shot("size-200-settings")
+    p.button("Done")
+    equal("200 %: the bars and the microphone fit", p.js(inside, "#top > button, #status button, #dictate"), [])
+    check("200 %: nothing sticks out sideways", p.js("document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
+    p.js("app.editor.focus()")
+    p.key("Shift+Home")
+    p.wait("!document.querySelector('#selbar').hidden")
+    equal("200 %: the bar at selected text too", p.js(inside, "#selbar"), [])
+    near = p.js("(() => { const a = getSelection().getRangeAt(0).getBoundingClientRect(), b = document.querySelector('#selbar').getBoundingClientRect(); return [a.top - b.bottom, b.top - a.bottom] })()")
+    check("and beside the selection", any(0 <= gap < 40 for gap in near), near)
+    p.shot("size-200")
+    p.reload()
+    equal("it is remembered", p.js("getComputedStyle(document.documentElement).zoom"), "2")
+    p.close()
+
+
+def test_for_every_eye_and_hand(open_page):
+    p = open_page(forced_colors="active")
+    p.new_doc("Words", title="One")
+    p.new_doc("More words", title="Two")
+    p.key("Shift+Home")
+    p.click("#formatbar [data-mark=b]")
+    p.wait("document.querySelector('#formatbar [data-mark=b]').getAttribute('aria-pressed') === 'true'")
+    outline = lambda q: p.js("(q) => getComputedStyle(document.querySelector(q)).outlineStyle", q)
+    equal("contrast theme: Bold on and Italic off look different", [outline("#formatbar [data-mark=b]"), outline("#formatbar [data-mark=i]")], ["solid", "none"])
+    p.key("Control+k")
+    equal("contrast theme: the chosen entry shows", outline(".palette li[aria-selected=true]"), "solid")
+    p.key("Escape")
+    p.key("Control+Shift+F")
+    for bar, button in (("#formatbar", "#formatbar [data-mark=b]"), ("#status", "#language")):
+        p.pg.focus(button)
+        p.wait(f"getComputedStyle(document.querySelector('{bar}')).opacity === '1'", timeout=3)
+        check(f"focus mode: {bar} shows while the keyboard is in it", True)
+    p.key("Control+Shift+F")
+    equal("the save status does not chatter", p.js("document.querySelector('#saved').closest('[role=status], [aria-live]')"), None)
+    small = p.js("""[...document.querySelectorAll('#top button, #status button, #dock button')].filter(e => e.checkVisibility())
+        .map(e => [e.ariaLabel || e.id || e.textContent, e.offsetWidth, e.offsetHeight]).filter(([, w, h]) => w < 24 || h < 24)""")
+    equal("targets of 24 px", small, [])
+    p.pg.focus("#tabs [aria-selected=true]")
+    p.key("Alt+Shift+ArrowLeft")
+    equal("a tab moves by keyboard", [p.tabs(), p.js("document.activeElement.textContent")], [["Two", "One"], "Two"])
+    p.key("Control+k")
+    p.type("move tab right")
+    p.key("Enter")
+    p.wait("app.docs.tabs[1].title === 'Two'")
+    check("and from the palette", True)
+    equal("titles keep their direction", p.get_attribute("#tabs .name span", "dir"), "auto")
+    equal("the microphone says its state in its name only", p.get_attribute("#dictate", "aria-pressed"), None)
+    p.js("() => void app.allowNetwork('words.example', 'Why.')")
+    p.wait("Boolean(document.querySelector('dialog[open]'))")
+    check("the network question is read with who sees the address",
+          "words.example" in p.js("document.getElementById(document.querySelector('dialog[open]').getAttribute('aria-describedby'))?.textContent || ''"))
+    p.button("Not now")
+    accuracy = p.js("async () => { const m = await import('/js/shell/models.js'); return ['ja', 'en'].map(l => m.accuracy({ error_rate: 4 }, l)) }")
+    equal("characters where characters are counted", accuracy, ["about 96 of 100 characters right", "about 96 of 100 words right"])
+    p.close()
+
+
+def test_spelling_and_version(open_page):
+    p = open_page()
+    window = [False]
+    def settings(route):
+        answer = route.fetch()
+        route.fulfill(json={**answer.json(), "window": window[0], "version": "9.8.7"})
+    p.context.route("**/api/settings", settings)
+    p.reload()
+    p.new_doc("words")
+    spelling = "document.querySelector('#mount .vi-page').getAttribute('spellcheck')"
+    equal("in a browser spelling is not checked", p.js(spelling), "false")
+    p.new_doc("more", mode="markdown")
+    equal("in the next document neither", p.js(spelling), "false")
+    p.js("app.show('settings/look')")
+    check("the setting names the risk", "send what you write to their maker" in p.dialog(), p.dialog())
+    p.click("#spelling")
+    p.wait(spelling + " === 'true'")
+    check("on when asked for", True)
+    check("the version is at the end of the settings", "VocalInk 9.8.7" in p.dialog(), p.dialog())
+    p.click(".settings >> text=Releases page")
+    p.wait("document.querySelectorAll('dialog[open]').length === 2")
+    check("the releases page asks first", "github.com" in p.dialog() and "IP address" in p.dialog(), p.dialog())
+    p.button("Not now")
+    window[0] = True
+    p.reload()
+    equal("the app's window checks spelling", p.js(spelling), "true")
+    p.close()
 
 
 def main():

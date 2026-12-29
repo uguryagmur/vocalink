@@ -41,7 +41,7 @@ export function createEmpty(app) {
   function card(d) {
     const el = h("button", { class: "card", "data-id": d.id, onclick: () => app.docs.open(d.id).catch(app.report) },
       h("span", { class: "preview", "aria-hidden": "true" }),
-      h("span", { class: "name" }, d.title || "Untitled"),
+      h("span", { class: "name", dir: "auto" }, d.title || "Untitled"),
       h("small", {}, `${kind(d)} · ${when(d.modified)}`, h("span", { class: "words" })));
     const known = read.get(d.id);
     if (known?.modified === d.modified) fill(el, known.doc);
@@ -78,7 +78,8 @@ export function createEmpty(app) {
     $("#scroll").hidden = none;
     if (!none) return void (drawn = "");
     const mine = ++turn;
-    const all = await app.api("/api/docs");
+    // A damaged one is shown, and can be brought back, in the library.
+    const all = (await app.api("/api/docs")).filter((d) => !d.damaged);
     if (mine !== turn || app.docs.current) return;
     const state = JSON.stringify(all.map((d) => [d.id, d.modified, d.title]));
     if (again && state === drawn) return;

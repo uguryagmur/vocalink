@@ -3,6 +3,7 @@
 import { dialog } from "../core/dialogs.js";
 import { h } from "../core/dom.js";
 import { keysLabel, keysOf } from "./keys.js";
+import { showRecordings, showTrash } from "./kept.js";
 
 // How well the letters of `query` are found in `text`, in order; -1 if not all.
 export function score(query, text) {
@@ -36,7 +37,13 @@ function entries(app) {
       app.editor.focus();
     },
   })) : [];
-  return [...actions, ...docs, ...headings];
+  const kept = [["Recently deleted documents", showTrash], ["Recordings not written down", showRecordings]]
+    .map(([text, show]) => ({ text, keys: [], run: () => show(app) }));
+  // Also without dragging the tabs.
+  const at = app.docs.tabs.findIndex((d) => d.id === app.docs.current?.id);
+  const moves = [["Move tab left", at - 1], ["Move tab right", at + 1]].filter(([, to]) => at >= 0 && to >= 0 && to < app.docs.tabs.length)
+    .map(([text, to]) => ({ text, keys: [], run: () => app.docs.move(app.docs.current.id, to) }));
+  return [...actions, ...kept, ...moves, ...docs, ...headings];
 }
 
 export function showPalette(app) {
@@ -62,7 +69,7 @@ export function showPalette(app) {
       found = query ? all.map((e) => [score(query, e.text), e]).filter(([s]) => s >= 0).sort((a, b) => b[0] - a[0]).map(([, e]) => e) : all;
       at = 0;
       list.replaceChildren(...found.map((entry, i) => h("li", { role: "option", id: "palette-" + i, onclick: () => run(entry), onmousemove: () => at !== i && ((at = i), mark()) },
-        h("span", {}, entry.text), h("span", { class: "keys" }, entry.keys.slice(0, 1).map((k) => h("kbd", {}, k))))));
+        h("span", { dir: "auto" }, entry.text), h("span", { class: "keys" }, entry.keys.slice(0, 1).map((k) => h("kbd", {}, k))))));
       if (!found.length) list.replaceChildren(h("li", { class: "none" }, "Nothing found."));
       mark();
     }
@@ -70,9 +77,10 @@ export function showPalette(app) {
     input.onkeydown = (e) => {
       const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (by && found.length) at = (at + by + found.length) % found.length;
-      else if (e.key === "Enter") return run(found[at]);
-      else return;
+      else if (e.key !== "Enter") return;
+      // Also for Enter: it must not go on to press what gets the focus back.
       e.preventDefault();
+      if (e.key === "Enter") return run(found[at]);
       mark();
     };
     // A click beside it closes.

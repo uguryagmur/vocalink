@@ -59,6 +59,8 @@ export function createReading(app) {
       while (mine.i < mine.to) {
         const i = mine.i;
         mine.moved = false;
+        // Sound is large: only the current and the next two are kept.
+        for (const at of fetched.keys()) if (at < i || at > i + 2) fetched.delete(at);
         const buffer = await sound(i);
         if (session !== mine) return;
         if (mine.moved) continue;

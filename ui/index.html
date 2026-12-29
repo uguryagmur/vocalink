@@ -40,6 +40,10 @@
     <input id="search" type="search" placeholder="Search documents" aria-label="Search documents">
     <ul id="library"></ul>
     <p id="library-empty" class="muted" hidden></p>
+    <div id="kept">
+      <button id="deleted" class="link">Recently deleted</button>
+      <button id="unwritten" class="link">Recordings not written down</button>
+    </div>
   </div>
   <div id="outline-part" hidden>
     <ul id="outline"></ul>
@@ -82,7 +86,7 @@
 <footer id="status">
   <button class="plain of-doc" id="count" popovertarget="progress" title="Words written, today and before"></button>
   <span class="of-doc wide" id="minutes"></span>
-  <span class="of-doc" id="saved" role="status"></span>
+  <span class="of-doc" id="saved"></span>
   <span class="gap"></span>
   <button id="goal" class="plain of-doc" title="Words to write today"><span id="goal-text"></span><meter min="0" max="1" value="0" aria-hidden="true" hidden></meter></button>
   <button id="language" class="plain" title="Language"></button>

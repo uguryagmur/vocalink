@@ -1,10 +1,9 @@
 // The open documents: what they hold, saving, files, closing.
 
-import { GONE } from "../core/api.js";
 import { dialog } from "../core/dialogs.js";
-import { h } from "../core/dom.js";
+import { $, h } from "../core/dom.js";
+import { createSaving, session } from "./saving.js";
 
-const SOON = 700, RETRY = 3000;
 // How long a file may take to say whether it is there: a drive can hang.
 const PATIENCE = 3000;
 const MISSING = "The file is gone. Save it again, save it somewhere else, or keep it in VocalInk.";
@@ -14,7 +13,7 @@ const SOUND = /\.(wav|mp3|m4a|ogg|oga|opus|flac|aac|weba)$/i;
 export function createDocs(app) {
   // id -> { doc, changes, saved, timer, chain }
   const open = new Map();
-  let order = [], current = null, quitting = false, gone = null;
+  let order = [], current = null, quitting = false;
 
   const entryOf = (id = current) => open.get(id);
   const hasText = (id) => app.editor.blocks(id).some((b) => b.runs.some((r) => r.text.trim()));
@@ -23,6 +22,8 @@ export function createDocs(app) {
     if (doc.home.kind === "file") return gone || doc.rev !== doc.home.saved_rev || changes !== saved;
     return false;
   };
+  // Settling has to be done (again): a change is not stored, or its file is older.
+  const stale = (entry) => entry.changes !== entry.saved || (entry.doc.home.kind !== "library" && unsaved(entry));
   const view = (entry) => ({ ...entry.doc, unsaved: unsaved(entry), pending: entry.changes !== entry.saved });
   const name = (doc) => doc.title || "Untitled";
 
@@ -63,100 +64,24 @@ export function createDocs(app) {
     app.emit("documents");
   }
 
-  // ---------------------------------------------------------------- saving
-
-  function changed(id) {
-    const entry = open.get(id);
-    if (!entry) return;
-    entry.changes++;
-    // Not put off by further typing: every change is stored within a second.
-    entry.timer ||= setTimeout(() => save(entry), SOON);
-    app.emit("changed", id);
+  // A copy takes the place of the document it was made of.
+  function replaced(old, next) {
+    const { id } = next.doc;
+    open.set(id, next);
+    order[order.indexOf(old)] = id;
+    open.delete(old);
+    if (current === old) display(id);
+    app.editor.close(old);
+    forget(old);
   }
-
-  // Saves run one after another, so revisions never race.
-  function save(entry, keepalive) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
-    return (entry.chain = entry.chain.then(async () => {
-      if (entry.changes === entry.saved) return;
-      const upTo = entry.changes;
-      const { doc } = entry;
-      doc.blocks = app.editor.blocks(doc.id);
-      try {
-        const body = JSON.stringify(doc);
-        const { rev } = await app.api(`/api/docs/${doc.id}`, {
-          method: "PUT", json: doc,
-          // A browser only sends small requests on while the page goes away.
-          keepalive: keepalive && body.length < 60_000,
-        });
-        doc.rev = rev;
-        entry.saved = upTo;
-        gone?.close();
-        gone = null;
-        entry.failed = false;
-      } catch (e) {
-        entry.failed = true;
-        if (e.code === "conflict") await copy(entry, upTo).catch(failed);
-        else failed(e);
-        if (entry.saved < upTo && open.get(doc.id) === entry) entry.timer ||= setTimeout(() => save(entry), RETRY);
-      }
-      app.emit("changed", entry.doc.id);
-    }));
-  }
-
-  function failed(e) {
-    if (e.code === "gone") gone = app.message(GONE, { kind: "error", sticky: true });
-    else app.message(e.message, { kind: "error" });
-  }
-
-  // Another window saved this document meanwhile: keep both versions.
-  async function copy(entry, upTo) {
-    const old = entry.doc;
-    const doc = await app.api("/api/docs", { method: "POST", json: { ...old, title: name(old) + " (copy)" } });
-    // Typed while the copy was made.
-    doc.blocks = app.editor.blocks(old.id);
-    app.editor.open(doc);
-    const later = entry.changes !== upTo;
-    const next = { doc, changes: later ? 1 : 0, saved: 0, timer: null, chain: Promise.resolve() };
-    open.set(doc.id, next);
-    order[order.indexOf(old.id)] = doc.id;
-    open.delete(old.id);
-    if (current === old.id) display(doc.id);
-    app.editor.close(old.id);
-    forget(old.id);
-    if (later) save(next);
-    listed();
-    say(doc.id, `This document was also changed in another window. What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
-  }
-
-  // These recordings of a document are dealt with. The server keeps the others
-  // longer, so it is told only when what came of them is stored.
-  async function dealtWith(id, recordings) {
-    const entry = open.get(id);
-    if (entry) await save(entry);
-    if (entry && entry.changes !== entry.saved && open.get(id) === entry) return false;
-    await app.api(`/api/docs/${id}/recordings`, { method: "POST", json: { done: recordings } });
-    return true;
-  }
-
-  // What was typed is stored by the server. False, and said, when it is not.
-  async function flush(id = current) {
-    const entry = open.get(id);
-    if (!entry) return true;
-    await save(entry);
-    // A conflict has moved the text to a copy, which is stored.
-    if (!open.has(id) || entry.changes === entry.saved) return true;
-    app.message("Your latest changes could not be saved yet, so the document stays open.", { kind: "error" });
-    return false;
-  }
+  const { changed, save, flush, dealtWith } = createSaving(app, { open, name, replaced, listed, say });
 
   // ---------------------------------------------------------------- tabs
 
   function add(doc) {
     if (open.has(doc.id)) return;
     app.editor.open(doc);
-    open.set(doc.id, { doc, changes: 0, saved: 0, timer: null, chain: Promise.resolve() });
+    open.set(doc.id, session(doc));
     order.push(doc.id);
   }
 
@@ -237,7 +162,21 @@ export function createDocs(app) {
     listed();
   }
 
-  const trash = (id) => app.api(`/api/docs/${id}`, { method: "DELETE" }).then(() => drop(id));
+  // Nothing can be typed between the last save and the document leaving.
+  async function trash(id) {
+    const page = $("#mount");
+    const writing = page.contains(document.activeElement);
+    page.inert = true;
+    try {
+      if (!(await flush(id))) return false;
+      await app.api(`/api/docs/${id}`, { method: "DELETE" });
+      drop(id);
+      return true;
+    } finally {
+      page.inert = false;
+      if (writing && current) app.editor.focus();
+    }
+  }
 
   // Settles what is not saved before a document goes. False: the user wants to stay.
   // `own`, here and below: the spoken instruction that asks, see app.quietVoice.
@@ -246,10 +185,7 @@ export function createDocs(app) {
     const entry = open.get(id);
     if (!entry) return true;
     const { doc } = entry;
-    if (doc.home.kind === "draft" && !hasText(id)) {
-      await trash(id);
-      return true;
-    }
+    if (doc.home.kind === "draft" && !hasText(id)) return trash(id);
     // A program that has stopped has nothing left to ask about.
     // No answer in time: go on as if the file were there.
     const state = doc.home.kind === "file" && (await Promise.race([
@@ -275,11 +211,8 @@ export function createDocs(app) {
           { label: "Save", value: "save", kind: "primary" }],
     });
     if (!choice) return false;
-    if (choice === "trash") {
-      // Delete means trash: the words can still be found there.
-      await trash(id);
-      return true;
-    }
+    // Delete means trash: the words can still be found there.
+    if (choice === "trash") return trash(id);
     if (choice === "save") {
       const done = await (draft ? saveAs(id) : saveFile(id, false, own));
       if (!done) return false;
@@ -299,10 +232,20 @@ export function createDocs(app) {
     listed();
   }
 
+  // Settled, and settled again for what was typed while that was done: nothing
+  // is dropped that is not stored, and a file that is older again is asked about.
+  async function settled(id, own) {
+    do {
+      if (!(await settle(id, own))) return false;
+      if (!(await flush(id))) return false;
+    } while (open.has(id) && stale(open.get(id)));
+    return true;
+  }
+
   async function close(id = current, own) {
     if (!open.has(id)) return false;
     if (!(await app.quietVoice(id, own)) || !open.has(id)) return false;
-    if (!(await settle(id, own))) return false;
+    if (!(await settled(id, own))) return false;
     drop(id);
     return true;
   }
@@ -529,7 +472,7 @@ export function createDocs(app) {
     if (!(await app.quietVoice(id))) return;
     if (open.has(id) && !(await flush(id))) return;
     const doc = await app.api(`/api/docs/${id}`);
-    await trash(id);
+    if (!(await trash(id))) return;
     listed();
     app.message(`Moved “${name(doc)}” to the trash.`, {
       actions: [{
@@ -546,8 +489,8 @@ export function createDocs(app) {
   async function quit() {
     if (quitting) return;
     // A question that waits for its answer must not be covered by another one.
-    const open = document.querySelector("dialog.question[open], dialog.formats[open]");
-    if (open) return void open.querySelector("button, input")?.focus();
+    const asking = document.querySelector("dialog.question[open], dialog.formats[open]");
+    if (asking) return void asking.querySelector("button, input")?.focus();
     quitting = true;
     try {
       if (app.recording && !(await app.ask({
@@ -555,8 +498,15 @@ export function createDocs(app) {
         buttons: [{ label: "Cancel", value: false }, { label: "Quit", value: true, kind: "primary" }],
       }))) return;
       if (!(await app.quietVoice())) return;
-      for (const id of [...order]) if (!(await settle(id))) return;
-      for (const id of [...order]) if (!(await flush(id))) return;
+      if (app.dictation?.holding && !(await app.ask({
+        title: "Quit and lose a recording?", text: "What you said could not be stored yet. It is only in this window.",
+        buttons: [{ label: "Cancel", value: false, kind: "primary" }, { label: "Quit", value: true }],
+      }))) return;
+      do {
+        for (const id of [...order]) if (!(await settled(id))) return;
+      } while (order.some((id) => stale(open.get(id))));
+      // Nothing can be typed that would no longer be stored.
+      document.body.inert = true;
       // A program that is gone already has stopped; anything else has not.
       await app.api("/api/quit", { method: "POST" }).catch((e) => {
         if (e.code !== "gone") throw e;
@@ -566,6 +516,7 @@ export function createDocs(app) {
       document.body.append(h("p", { class: "stopped" }, "VocalInk has stopped. You can close this window."));
       window.ipc?.postMessage("exit");
     } finally {
+      document.body.inert = false;
       quitting = false;
     }
   }
@@ -578,7 +529,7 @@ export function createDocs(app) {
     const last = app.prefs.get("doc");
     // The old page remembered only one document.
     if (!ids.length && last) ids = [last];
-    const known = new Set((await app.api("/api/docs")).map((d) => d.id));
+    const known = new Set((await app.api("/api/docs")).filter((d) => !d.damaged).map((d) => d.id));
     for (const id of ids.filter((id) => known.has(id))) {
       try {
         add(await app.api(`/api/docs/${id}`));
@@ -599,7 +550,7 @@ export function createDocs(app) {
 
   addEventListener("focus", () => look().catch(() => {}));
   addEventListener("beforeunload", (e) => {
-    if (![...open.values()].some((x) => x.changes !== x.saved) && !app.voiceBusy()) return;
+    if (![...open.values()].some((x) => x.changes !== x.saved) && !app.voiceBusy() && !app.dictation?.holding) return;
     e.preventDefault();
     e.returnValue = true; // Safari
   });
@@ -620,7 +571,8 @@ export function createDocs(app) {
       return [...open.values()].every((x) => x.changes === x.saved);
     },
     failed: (id = current) => Boolean(open.get(id)?.failed),
-    changed, flush, dealtWith, create, show, close, move, openFile, upload, takePending, saveAs, setTitle, change, remove, quit, restore,
+    changed, dealtWith, create,
+    flush: (id = current) => flush(id), show, close, move, openFile, upload, takePending, saveAs, setTitle, change, remove, quit, restore,
     open: openDoc,
     save: saveFile,
     export: exportDoc,

@@ -30,6 +30,8 @@ export function createSetup(app) {
       el.append(body);
       // Only the buttons end the first run.
       el.addEventListener("cancel", (e) => e.preventDefault());
+      // A browser closes it anyway on the second or third Esc: not let through.
+      el.addEventListener("keydown", (e) => e.key === "Escape" && e.preventDefault());
 
       async function finish(start) {
         await app.changeSettings({ setup_done: true, language: lang });
@@ -76,7 +78,7 @@ export function createSetup(app) {
       const card = (kind, m) => [h("label", { class: "choice" },
         h("input", { type: "radio", name: kind, value: m.id, checked: picked[kind] === m.id, onchange: () => ((picked[kind] = m.id), render()) }),
         h("span", {}, h("b", {}, m.name), m.id === engines.recommended[kind] && h("span", { class: "badge" }, "Recommended"),
-          m.downloaded && h("span", { class: "badge used" }, "Already here"), h("small", {}, models.facts(m)), models.explain(m))),
+          m.downloaded && h("span", { class: "badge used" }, "Already here"), h("small", {}, models.facts(m, lang)), models.explain(m))),
       // Outside the label: a button of its own.
       m.partial > 0 && h("p", { class: "note" }, `${size(m.partial)} of ${m.name} is here from a download that did not finish. `, models.discard(app, m))];
 
@@ -129,11 +131,11 @@ export function createSetup(app) {
         const done = all.every((m) => m.downloaded);
         return [
           h("h1", {}, done ? "Ready" : "Downloading"),
-          h("ul", { class: "models" }, all.map((m) => h("li", { class: "model" },
+          h("ul", { class: "models" }, all.map((m) => models.row(h("li", { class: "model", "data-id": m.id },
             h("div", { class: "about" }, h("b", {}, m.name), m.error && h("small", { class: "bad" }, m.error)),
             h("div", { class: "actions" }, m.downloaded ? h("span", { class: "badge used" }, "Done")
-              : m.progress != null ? [models.progressBar(m), h("button", { onclick: () => models.cancel(app, m).then(() => ((step = 2), next())).catch(app.report) }, "Cancel")]
-                : [h("button", { onclick: () => models.download(app, [m]).catch(app.report) }, "Retry"), models.discard(app, m)])))),
+              : m.progress != null ? [models.progressBar(m), h("button", { "aria-label": `Cancel ${m.name}`, onclick: () => models.cancel(app, m).then(() => ((step = 2), next())).catch(app.report) }, "Cancel")]
+                : [h("button", { "aria-label": `Retry ${m.name}`, onclick: () => models.download(app, [m]).catch(app.report) }, "Retry"), models.discard(app, m)]))))),
           h("div", { class: "buttons" }, skip(), h("button", { class: "primary", disabled: !done, onclick: () => ((step = 4), render()) }, "Continue")),
         ];
       }
@@ -148,19 +150,31 @@ export function createSetup(app) {
         ];
       }
 
+      // While it downloads only what changed is drawn: the keyboard stays.
+      let drawn = "";
+      function update() {
+        const nodes = [languageStep, modelStep, progressStep, tryStep][step - 1]().filter(Boolean);
+        const next = h("div", {}, nodes);
+        if (step === 3 && models.updateRows(body, [...next.querySelectorAll("li.model")])) {
+          body.querySelector("h1").textContent = next.querySelector("h1").textContent;
+          body.querySelector(".buttons .primary").disabled = next.querySelector(".buttons .primary").disabled;
+        } else if (step !== 2 || next.innerHTML !== drawn) render();
+      }
+
       function render() {
         const active = document.activeElement;
         const keep = body.contains(active) && active.matches("input[type=radio]") ? [active.name, active.value] : null;
         const more = [...body.querySelectorAll("details")].map((d) => d.open);
         body.dataset.step = step;
         body.replaceChildren(...[languageStep, modelStep, progressStep, tryStep][step - 1]().filter(Boolean));
+        drawn = body.innerHTML;
         body.querySelectorAll("details").forEach((d, i) => (d.open = Boolean(more[i])));
         if (keep) body.querySelector(`input[name="${keep[0]}"][value="${keep[1]}"]`)?.focus();
         else body.querySelector("[autofocus]")?.focus();
       }
       const off = app.on("engines", () => {
         if (step !== 2 && step !== 3) return;
-        app.api(`/api/engines?lang=${lang}`).then((found) => ((engines = found), render())).catch(app.report);
+        app.api(`/api/engines?lang=${lang}`).then((found) => ((engines = found), update())).catch(app.report);
       });
       render();
     });

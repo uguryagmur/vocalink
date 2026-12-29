@@ -3,8 +3,22 @@
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
 
+// The dialog in front, if one is open: nothing outside it can be used.
+const topDialog = () => [...document.querySelectorAll("dialog[open]")].at(-1);
+
+// The cards go where they can be pressed: into the dialog in front.
+function place() {
+  const box = document.querySelector("#toasts");
+  const where = topDialog() || document.body;
+  if (box.parentNode !== where) where.append(box);
+}
+
 // Back to the writing, for a keyboard that was on a card: never to nowhere.
-export const home = () => window.app?.editor.focus();
+export function home() {
+  const dialog = topDialog();
+  if (!dialog) return window.app?.editor.focus();
+  dialog.querySelector("[autofocus], input, button:not(.toast button)")?.focus();
+}
 
 // One card is in front: where space is short, only that one shows (shell.css).
 function front(toast) {
@@ -72,12 +86,32 @@ export function message(text, { kind = "info", actions = [], sticky = false, dis
       remove(toast, next);
       dismissed?.();
     } }, icon("close")));
+  // What waits to be pressed is never pushed out by what comes after it.
+  if ((sticky || kind === "error") && actions.length) toast.dataset.keep = "";
   box.append(toast);
-  while (box.children.length > 4) remove(box.firstChild);
+  while (box.children.length > 4) {
+    const old = [...box.children].find((card) => card !== toast && !("keep" in card.dataset));
+    if (!old) break;
+    remove(old);
+  }
   front();
+  place();
   // Longer texts, and those with something to press, stay longer.
-  if (!sticky && kind !== "error") setTimeout(close, Math.max(actions.length ? 9000 : 4000, text.length * 70));
+  if (!sticky && kind !== "error") expire(toast, close, Math.max(actions.length ? 9000 : 4000, text.length * 70));
   return { close };
+}
+
+// The time stops while the pointer or the keyboard is on the card.
+function expire(toast, close, after) {
+  let timer = setTimeout(close, after), over = false, inside = false;
+  const wait = () => {
+    clearTimeout(timer);
+    if (!over && !inside) timer = setTimeout(close, after);
+  };
+  toast.addEventListener("pointerenter", () => ((over = true), wait()));
+  toast.addEventListener("pointerleave", () => ((over = false), wait()));
+  toast.addEventListener("focusin", () => ((inside = true), wait()));
+  toast.addEventListener("focusout", (e) => ((inside = toast.contains(e.relatedTarget)), wait()));
 }
 
 // Takes a card away. A keyboard that was on it goes to `next`, else to the text.
@@ -107,6 +141,9 @@ export function dialog({ title, className = "" }, build) {
     };
     el.addEventListener("close", () => {
       el.remove();
+      // The cards that were in it, back to the dialog or page below.
+      const toasts = el.querySelector("#toasts");
+      if (toasts) (topDialog() || document.body).append(toasts);
       if (before?.isConnected) before.focus({ preventScroll: true });
       if (before?.isContentEditable && range && before.contains(range.startContainer)) {
         selection.removeAllRanges();
@@ -117,6 +154,7 @@ export function dialog({ title, className = "" }, build) {
     build(el, close);
     document.body.append(el);
     el.showModal();
+    place();
     el.querySelector("[autofocus]")?.focus();
   });
 }
@@ -126,14 +164,16 @@ export function ask({ title, text, buttons = [{ label: "OK", value: true, kind: 
     const field = input !== undefined && h("input", { type: "text", value: input, "aria-label": title, autofocus: true });
     const primary = buttons.find((b) => b.kind === "primary" || b.kind === "danger") || buttons[0];
     const answer = (value) => close(field && value !== null ? { value, input: field.value } : value);
+    // Read out with the question: it says, for one, who will see the address.
+    if (text) el.setAttribute("aria-describedby", "asked");
     el.append(h("form", {
       onsubmit: (e) => {
         e.preventDefault();
         answer(primary.value);
       },
     },
-      h("h2", {}, title),
-      text && h("p", {}, text),
+      h("h2", { dir: "auto" }, title),
+      text && h("p", { id: "asked" }, text),
       body,
       field,
       h("div", { class: "buttons" }, buttons.map((b) =>
@@ -146,6 +186,18 @@ export function ask({ title, text, buttons = [{ label: "OK", value: true, kind: 
     field && queueMicrotask(() => field.select());
   });
 }
+
+// A fault of the program that nothing caught: said once, in plain words.
+let faulted = false;
+function fault(error) {
+  // Refusals of the server have said what to do; they are not faults here.
+  if (faulted || !error || error.code !== undefined) return;
+  faulted = true;
+  console.error("VocalInk fault:", error);
+  message("Something went wrong inside VocalInk. If something does not work, quit VocalInk and start it again.", { kind: "error", sticky: true });
+}
+addEventListener("error", (e) => fault(e.error));
+addEventListener("unhandledrejection", (e) => fault(e.reason));
 
 export function makeNetwork(app) {
   async function allowNetwork(host, why) {

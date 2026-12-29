@@ -16,3 +16,10 @@ export function h(tag, attrs = {}, ...children) {
 export const $ = (selector) => document.querySelector(selector);
 
 export const size = (bytes) => (bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB");
+
+// With a larger interface, rectangles are measured in the screen's pixels and
+// places are given in the page's: this turns the first into the second.
+export function onPage({ left, right, top, bottom, width, height }) {
+  const by = document.body.getBoundingClientRect().width / document.body.offsetWidth || 1;
+  return { left: left / by, right: right / by, top: top / by, bottom: bottom / by, width: width / by, height: height / by };
+}

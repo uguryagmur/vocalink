@@ -4,9 +4,11 @@ import { h, size } from "../core/dom.js";
 
 const HOST = "huggingface.co";
 
-export const accuracy = (m) => (m.error_rate == null ? "" : `about ${Math.round(100 - m.error_rate)} of 100 words right`);
+// Chinese, Japanese and Korean are measured by the character.
+export const accuracy = (m, lang) => (m.error_rate == null ? ""
+  : `about ${Math.round(100 - m.error_rate)} of 100 ${["zh", "ja", "ko"].includes(lang) ? "characters" : "words"} right`);
 export const memory = (m) => `needs ${size(m.memory)} of memory`;
-export const facts = (m) => [size(m.bytes) + " download", memory(m), accuracy(m), m.fit === "tight" && "a tight fit: close other programs",
+export const facts = (m, lang) => [size(m.bytes) + " download", memory(m), accuracy(m, lang), m.fit === "tight" && "a tight fit: close other programs",
   m.fit === "too_big" && "too large for this computer", m.licence].filter(Boolean).join(" · ");
 
 // Licences under which anybody may use a model for anything.
@@ -26,7 +28,7 @@ export const progressBar = (m) => [
 
 // For a download that stopped half way: what it left can go.
 export const discard = (app, m) => m.partial > 0
-  && h("button", { class: "danger-text", onclick: () => remove(app, m).catch(app.report) }, "Delete");
+  && h("button", { class: "danger-text", "aria-label": `Delete ${m.name}`, onclick: () => remove(app, m).catch(app.report) }, "Delete");
 
 // Starts a download, asking first when the network is off. False: not wanted.
 export async function download(app, models) {
@@ -62,4 +64,35 @@ export async function remove(app, m) {
     if (app.prefs.get(key) === m.id) app.prefs.set(key, null);
   }
   app.emit("settings");
+}
+
+// What a row shows, without how far its download has got: while that is the
+// same, only the progress changes, and focus and fields stay as they are.
+const signature = (row) => {
+  const copy = row.cloneNode(true);
+  copy.querySelector("progress")?.removeAttribute("value");
+  copy.querySelector(".percent")?.replaceChildren();
+  return copy.outerHTML;
+};
+export const row = (li) => ((li.dataset.sig = signature(li)), li);
+
+// The model rows under `root` as `fresh` has them. False when they are not the
+// same models, and the whole list has to be drawn again.
+export function updateRows(root, fresh) {
+  const old = [...root.querySelectorAll("li.model")];
+  if (old.length !== fresh.length || old.some((li, i) => li.dataset.id !== fresh[i].dataset.id)) return false;
+  old.forEach((li, i) => {
+    if (li.dataset.sig === fresh[i].dataset.sig) {
+      const bar = li.querySelector("progress");
+      if (bar) bar.value = fresh[i].querySelector("progress").value;
+      li.querySelector(".percent")?.replaceChildren(fresh[i].querySelector(".percent").textContent);
+      return;
+    }
+    const had = li.contains(document.activeElement) && document.activeElement.textContent;
+    li.replaceWith(fresh[i]);
+    if (had === false) return;
+    const buttons = [...fresh[i].querySelectorAll("button:not(:disabled)")];
+    (buttons.find((b) => b.textContent === had) || buttons[0])?.focus();
+  });
+  return true;
 }

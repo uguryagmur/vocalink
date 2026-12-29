@@ -2,20 +2,20 @@
    user's own voice commands in the settings. */
 
 .review, .recording-job {
-  position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: 150px; width: min(640px, calc(100vw - 32px));
+  position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); bottom: 150px; width: min(640px, calc(100vw / var(--size, 1) - 32px));
   padding: 12px 16px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--field); box-shadow: var(--shadow);
 }
 /* The cards go to the top meanwhile: both would need the lower right corner. */
 body:has(> .review) #toasts { bottom: auto; top: 96px; }
-.review-text { max-height: 35vh; overflow: auto; margin: 0 0 8px; white-space: pre-wrap; font: 16px/1.6 var(--serif); }
+.review-text { max-height: calc(35vh / var(--size, 1)); overflow: auto; margin: 0 0 8px; white-space: pre-wrap; font: 16px/1.6 var(--serif); }
 .review-text del { color: var(--error); text-decoration: line-through; }
 .review-text ins { background: var(--highlight); text-decoration: underline; }
 /* No room beside: the offer at the top, the card under it, the microphone free. */
 @media (max-width: 600px), (max-height: 520px) {
-  .review { top: 46px; bottom: auto; display: flex; flex-direction: column; max-height: 36vh; padding: 8px 10px; width: calc(100vw - 16px); }
+  .review { top: 46px; bottom: auto; display: flex; flex-direction: column; max-height: calc(36vh / var(--size, 1)); padding: 8px 10px; width: calc(100vw / var(--size, 1) - 16px); }
   .review .review-text { flex: 1; min-height: 0; margin-bottom: 4px; }
-  body:has(> .review) #toasts { top: calc(54px + 36vh); }
-  body:has(> .review) .toast { max-height: calc(64vh - 210px); }
+  body:has(> .review) #toasts { top: calc(54px + calc(36vh / var(--size, 1))); }
+  body:has(> .review) .toast { max-height: calc(64vh / var(--size, 1) - 210px); }
 }
 .review-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--gap); }
 .recording-job { bottom: 16px; z-index: 19; display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap); }
@@ -25,6 +25,6 @@ body:has(> .review) #toasts { bottom: auto; top: 96px; }
 .phrases { list-style: none; margin: 0; padding: 0; }
 .phrases li { display: flex; align-items: center; gap: var(--gap); padding: 2px 0; }
 .phrases span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.phrase textarea { width: 100%; resize: vertical; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
+.phrase textarea { width: 100%; resize: vertical; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--field-edge); border-radius: var(--radius); padding: 6px 8px; }
 
 @media print { .review, .recording-job { display: none; } }

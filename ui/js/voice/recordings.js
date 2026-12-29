@@ -5,6 +5,7 @@
 import { paragraph } from "../editor/convert.js";
 import { schema } from "../editor/schema.js";
 import { h } from "../core/dom.js";
+import { quietest } from "./quiet.js";
 import { encodeWav, RATE } from "./wav.js";
 
 // The whole file is decoded at once: longer ones could fill the memory.
@@ -108,15 +109,8 @@ export function cut(samples) {
         break;
       }
     }
-    if (at === most && most < loud.length) {
-      // No pause: at the quietest moment of the second half.
-      let least = Infinity;
-      for (let i = from + 600; i < most - 5; i++) {
-        let sum = 0;
-        for (let j = i - 5; j <= i + 5; j++) sum += loud[j];
-        if (sum < least) [least, to] = [sum, i];
-      }
-    }
+    // No pause: at the quietest moment of the second half.
+    if (at === most && most < loud.length) to = quietest(loud, from + 595, most, 5);
     if (loud.slice(from, to).some((x) => x > 0.001)) out.push([from * FRAME, Math.min(samples.length, to * FRAME)]);
     from = to;
   }
@@ -129,7 +123,7 @@ const time = (sample) => {
 };
 
 // One paragraph at the end of document `id`, shown or not.
-function append(app, id, line) {
+export function append(app, id, line) {
   const shown = app.editor.current;
   if (shown !== id) app.editor.show(id);
   app.editor.edit((tr) => {
@@ -149,13 +143,20 @@ async function writeDown(app, file, stamps) {
     label, bar, h("button", { type: "button", onclick: () => ((cancelled = true), panel.remove()) }, "Cancel"));
   document.body.append(panel);
   try {
-    const samples = await decode(file);
+    // Before the long decoding: a document that appeared after it would take
+    // the cursor, and what is being typed, away.
+    await app.docs.create({ title: file.name.replace(/\.[^.]+$/, ""), mode: "rich" });
+    const id = app.docs.current.id, lang = app.lang;
+    // Nothing to write down: the empty document goes again.
+    const none = async (e) => {
+      await app.docs.close(id);
+      throw e;
+    };
+    const samples = await decode(file).catch(none);
     const pieces = cut(samples);
     if (cancelled) return;
-    if (!pieces.length) return void app.message(`There is no sound in “${file.name}”.`, { kind: "error" });
-    await app.docs.create({ title: file.name.replace(/\.[^.]+$/, ""), mode: "rich" });
-    const id = app.docs.current.id;
-    const send = app.dictation.writer(id, app.lang);
+    if (!pieces.length) return await none(new Error(`There is no sound in “${file.name}”.`));
+    const send = app.dictation.writer(id, lang);
     const open = () => app.docs.tabs.some((d) => d.id === id);
     bar.max = pieces.length;
     let failures = 0;
