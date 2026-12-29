@@ -103,7 +103,13 @@ export function createEditing(app) {
     const entry = jobs.get(id);
     const answer = await app.api(`/api/docs/${id}/editing?after=${entry?.after || 0}`);
     // Stopped or begun anew while the answer was on its way.
-    if (jobs.get(id) === entry) take(id, answer);
+    if (jobs.get(id) !== entry) return;
+    // Begun anew in another window: the old suggestions go, and all of the new come.
+    if (entry && answer.state !== "none" && answer.began !== entry.began) {
+      forget(id);
+      return ask(id);
+    }
+    take(id, answer);
   }
 
   // About once a second, only while a job runs and somebody can see it.
@@ -118,7 +124,7 @@ export function createEditing(app) {
         await ask(id);
       } catch (e) {
         // A program that has stopped says so when something is done.
-        if (e.code !== "gone") app.report(e);
+        if (e.code !== "gone" && e.code !== "locked") app.report(e);
       }
       asking = false;
       follow();
@@ -154,12 +160,13 @@ export function createEditing(app) {
       unsure = setTimeout(() => tell(id), wait + 20);
     }
     if (!list.length) return;
-    telling = telling.then(() => app.api(`/api/docs/${id}/editing/decide`, {
-      method: "POST", json: { changes: list.map(({ id, state }) => ({ id, state })) },
+    telling = telling.then(() => jobs.get(id) === entry && app.api(`/api/docs/${id}/editing/decide`, {
+      method: "POST", json: { began: entry.began, changes: list.map(({ id, state }) => ({ id, state })) },
     })).catch(async (e) => {
+      if (e.code === "other_job" && jobs.get(id) === entry) forget(id);
       // Stopped in another window: its suggestions go here too.
       await ask(id).catch(() => {});
-      if (!jobs.has(id)) return;
+      if (jobs.get(id) !== entry) return follow();
       for (const c of list) entry.told.set(c.id, c.was);
       app.report(e);
     });
@@ -272,7 +279,9 @@ export function createEditing(app) {
   const live = h("p", { class: "sr-only", role: "status" });
   panel.append(
     h("header", {}, title, h("button", { class: "link", onclick: () => ((hidden = true), draw(), app.editor.focus()) }, "Hide")),
-    status, bar, controls, notes, h("div", { class: "changes-bulk" }, kinds, all), list, live);
+    status, bar, controls, notes, h("div", { class: "changes-bulk" }, kinds, all), list);
+  // Heard also while the panel is hidden.
+  document.body.append(live);
   const say = (text) => (live.textContent = text);
 
   const items = new Map();
@@ -554,6 +563,7 @@ export function createEditing(app) {
     render();
     choose(id);
   });
+  app.on("renewed", () => [...jobs.keys()].forEach(tell));
   document.addEventListener("visibilitychange", () => {
     clearTimeout(timer);
     timer = null;

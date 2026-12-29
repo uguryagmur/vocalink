@@ -30,6 +30,9 @@ export { WORDS };
 
 // The document and the selection, without changing anything.
 export const stateOf = (app) => app.editor.edit((tr) => ({ doc: tr.doc, from: tr.selection.from, to: tr.selection.to }));
+// The same, with what was decided on suggestions: that is a step of the history
+// that leaves the text as it is.
+export const sameAs = (app, doc, decided) => stateOf(app).doc.eq(doc) && (decided === undefined || app.editor.decided === decided);
 export const passage = (app, from, to) => app.editor.edit((tr) =>
   tr.doc.textBetween(from, to, app.docs.current.mode === "rich" ? "\n\n" : "\n", (leaf) => leaf.type.spec.leafText(leaf)));
 

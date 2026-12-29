@@ -1,9 +1,10 @@
 // Decides what a spoken passage is: words to write, or an instruction to carry
 // out. Instructions run as one unit that can be undone.
 
-import { byId, OTHER, others, perform as act, reopen, situation, stateOf, titled, tools, understood, wantsTarget } from "../actions.js";
+import { byId, OTHER, others, perform as act, reopen, sameAs, situation, stateOf, titled, tools, understood, wantsTarget } from "../actions.js";
 import { quoted, working } from "../actions/base.js";
 import { assistantInUse } from "../core/engines.js";
+import { optionOf } from "../core/options.js";
 import * as intent from "./intent.js";
 import { learnNames } from "./names.js";
 import { throughNetwork } from "./network.js";
@@ -15,6 +16,8 @@ const HINT = "To give instructions in your own words, download an assistant mode
 const sentence = (s) => (/[.!?…]$/.test(s) ? s : s + ".");
 // What a list of calls would do, in words.
 const would = (calls) => calls.map(({ tool, args = {} }) => tool === OTHER.name ? quoted(args.what || "") : byId(tool)?.would?.(args) || byId(tool)?.title || tool).join(", then ");
+// What a call acts on; a setting may belong to the document.
+const effectOf = ({ tool, args }) => ((tool === "set_option" && optionOf(args?.option)) || byId(tool))?.effect;
 // After these, what follows belongs to the document they show.
 const MOVES = ["new_document", "open_document", "switch_document"];
 
@@ -28,7 +31,7 @@ export function createAssistant(app) {
     used: ({ said }, before, after) => {
       if (!said?.passage) return;
       const id = app.docs.current.id;
-      const revert = { on: "text", id, before, after, run: () => void app.editor.undo() };
+      const revert = { on: "text", id, before, after, decided: app.editor.decided, run: () => void app.editor.undo() };
       // Said among other words: this card is for the instruction alone, or
       // "Write it instead" would write the rest a second time.
       const { heard } = said;
@@ -104,8 +107,9 @@ export function createAssistant(app) {
       if (!model()) throw new Error("I did not understand that. " + HINT);
       app.emit("dictation", { state: "thinking" });
       // The names of the other documents are nobody else's business.
-      const state = model() === "cloud" ? "" : situation(app);
-      const reply = await ask(false, { utterance: heard, what, lang, other: true, tools: await others(app), state });
+      const cloud = model() === "cloud";
+      const state = cloud ? "" : situation(app);
+      const reply = await ask(false, { utterance: heard, what, lang, other: true, tools: await others(app, cloud), state });
       if (!reply) throw new Error("Nothing was sent to the assistant");
       if (reply.warning) throw new Error(reply.warning);
       calls = reply.calls;
@@ -117,11 +121,14 @@ export function createAssistant(app) {
   // The calls with those of the second step in place of each `other_command`.
   async function resolved(calls, { words = "", heard = words, passage }) {
     const list = [];
-    const before = app.docs.current && stateOf(app).doc;
+    const id = app.docs.current?.id;
+    const before = id && stateOf(app).doc;
     for (const call of calls) {
       if (call.tool === OTHER.name) list.push(...await other(call.args?.what || "", heard, passage?.lang || app.lang));
       else list.push(call);
     }
+    // "This document" is the one it was said to.
+    if (app.docs.current?.id !== id && list.some((c) => effectOf(c) !== "view")) throw new Error("You changed documents");
     // The page may have been written on while the model was thinking.
     const now = app.docs.current && stateOf(app).doc;
     if (calls.some((c) => c.tool === OTHER.name) && now && !(before && now.eq(before)) && list.some((c) => byId(c.tool)?.effect === "text")) {
@@ -157,10 +164,10 @@ export function createAssistant(app) {
         if (said) done.push(said);
         const same = id && app.docs.current?.id === id;
         const after = same ? stateOf(app).doc : before;
-        if (revert) reverts.push({ on: byId(tool).on, id, before, after, at, run: revert, args, told: said });
+        if (revert) reverts.push({ on: byId(tool).on, id, before, after, at, run: revert, args, told: said, decided: same ? app.editor.decided : undefined });
         else if (same && !after.eq(before)) {
           const change = {
-            on: "text", id, before, after, at,
+            on: "text", id, before, after, at, decided: app.editor.decided,
             run: () => {
               const done = app.editor.undo();
               // Words it had written like dictation are not the last any more,
@@ -182,6 +189,7 @@ export function createAssistant(app) {
     const alone = reverts.every((r) => r.on !== "text" || changes.includes(r));
     if (steps === 1 && alone && changes.length > 1 && changes.every((c) => c.id === id)) {
       changes[0].after = stateOf(app).doc;
+      changes[0].decided = app.editor.decided;
       for (const change of changes.slice(1)) reverts.splice(reverts.indexOf(change), 1);
     }
     return { done, failed, undo: reverts.length ? { id, after: id && stateOf(app).doc, reverts, text: changes.length > 0 } : null };
@@ -199,9 +207,9 @@ export function createAssistant(app) {
       return false;
     };
     try {
-      for (const { on, id, before, after, at, run } of [...undo.reverts].reverse()) {
+      for (const { on, id, before, after, at, run, decided } of [...undo.reverts].reverse()) {
         if (on && app.docs.current?.id !== id) await reopen(app, id);
-        if (on === "text" && !stateOf(app).doc.eq(after)) {
+        if (on === "text" && !sameAs(app, after, decided)) {
           warn("The page was changed since, so use Undo to go back step by step");
           return putBack();
         }
@@ -326,7 +334,7 @@ export function createAssistant(app) {
     const { doc: before, from, to } = stateOf(app);
     const why = write(words);
     const after = stateOf(app).doc;
-    if (!after.eq(before)) job.log.push({ on: "text", id: job.target, before, after, at: { from, to }, words, run: () => void app.editor.undoDictated() });
+    if (!after.eq(before)) job.log.push({ on: "text", id: job.target, before, after, at: { from, to }, words, decided: app.editor.decided, run: () => void app.editor.undoDictated() });
     return why;
   }
 

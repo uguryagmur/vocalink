@@ -7,7 +7,9 @@ import { when } from "./sidebar.js";
 
 const STATES = { waiting: "Not written down yet", failed: "Could not be written down", empty: "No words were heard" };
 const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-const named = (d) => d.title || "Untitled";
+const named = (d) => d.title || (d.damaged ? "A damaged document" : "Untitled");
+// What is left of a document whose file cannot be read.
+const readable = (d) => `It cannot be read, ${d.versions ? `but ${count(d.versions, "earlier version")} can` : "and has no earlier version"}`;
 
 // A list in a dialog that is read again after whatever a button did.
 function listDialog(app, { title, note, load, row, empty, foot = () => [] }) {
@@ -51,10 +53,11 @@ export function showTrash(app) {
     note: "Deleted documents stay here until you delete them for good.",
     empty: "Nothing has been deleted.",
     load: () => app.api("/api/trash"),
-    row: (d, { run }) => entry(named(d), `${count(d.words, "word")} · deleted ${when(d.deleted)}`,
+    row: (d, { run }) => entry(named(d), `${d.damaged ? readable(d) : count(d.words, "word")} · deleted ${when(d.deleted)}`,
       button("Put back", named(d), run(async () => {
         await app.api(`/api/docs/${d.id}/untrash`, { method: "POST" });
         app.emit("documents");
+        if (d.damaged) return void app.message(`${named(d)} is back in the library.${d.versions ? " “Bring back” there shows its newest earlier version." : ""}`, { kind: "done" });
         app.message(`“${named(d)}” is back in the library.`, { kind: "done", actions: [{ label: "Open", run: () => app.docs.open(d.id) }] });
       })),
       button("Delete for good", named(d), run(async () => {
@@ -86,14 +89,19 @@ async function writeDown(app, { doc, n }) {
   const known = await app.api("/api/docs");
   if (!known.some((d) => d.id === doc && !d.damaged)) throw new Error("Its document is not in the library. Put it back first.");
   await app.docs.open(doc);
-  const reply = await app.dictation.again(doc, app.lang, n);
-  if (!reply) return;
-  const words = reply.text.trim();
-  if (!words) return void app.message("That recording had no words to write down.");
   const { append } = await import("../voice/recordings.js");
-  append(app, doc, words);
-  reply.written();
-  app.message("Written at the end of the document.", { kind: "done" });
+  const card = app.message("Writing down the recording…", { sticky: true });
+  try {
+    const words = await app.dictation.again(doc, app.lang, n, async (text) => {
+      // Closed while the model was at work.
+      if (!app.docs.tabs.some((d) => d.id === doc)) await app.docs.open(doc);
+      append(app, doc, text);
+    });
+    if (words === null) return;
+    app.message(words ? "Written at the end of the document." : "That recording had no words to write down.", { kind: words ? "done" : "info" });
+  } finally {
+    card.close();
+  }
 }
 
 export function showRecordings(app) {
@@ -104,9 +112,10 @@ export function showRecordings(app) {
     load: () => app.api("/api/recordings"),
     row: (r, { run, close }) => {
       const about = `${named(r)}, ${when(r.at)}`;
-      return entry(named(r), `${when(r.at)} · ${count(Math.round(r.seconds), "second")} · ${STATES[r.state] || r.state}`,
+      const busy = app.dictation?.underway?.(r.doc, r.n);
+      return entry(named(r), `${when(r.at)} · ${count(Math.round(r.seconds), "second")} · ${busy ? "Being written down now" : STATES[r.state] || r.state}`,
         button("Play", about, () => play(app, r).catch(app.report)),
-        app.dictation && button("Try again", about, () => (close(), writeDown(app, r).catch(app.report))),
+        app.dictation && !busy && button("Try again", about, () => (close(), writeDown(app, r).catch(app.report))),
         button("Delete", about, run(async () => {
           if (await sure(app, "Delete this recording?", "What was said in it is lost. This cannot be undone.", "Delete")) {
             await app.api(`/api/recordings/${r.doc}/${r.n}`, { method: "DELETE" });

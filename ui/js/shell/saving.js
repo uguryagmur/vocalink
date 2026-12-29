@@ -1,10 +1,10 @@
 // Storing what is written, and what happens when two have written.
 
-import { GONE } from "../core/api.js";
-
 const SOON = 700, RETRY = 3000;
 // A browser only sends this much while the page goes away.
 const LEAVING = 60_000;
+const CHANGED = "This document was also changed in another window.";
+const DAMAGED = "The stored copy of this document is damaged.";
 
 // What is kept of an open document.
 export const session = (doc, changes = 0) => ({ doc, changes, saved: 0, timer: null, chain: Promise.resolve() });
@@ -12,6 +12,7 @@ export const session = (doc, changes = 0) => ({ doc, changes, saved: 0, timer: n
 // `open`: id -> session. `replaced(id, session)`: a copy takes a document's place.
 export function createSaving(app, { open, name, replaced, listed, say }) {
   let gone = null;
+  app.on("renewed", () => open.forEach((entry) => void save(entry)));
 
   function changed(id) {
     const entry = open.get(id);
@@ -46,7 +47,8 @@ export function createSaving(app, { open, name, replaced, listed, say }) {
         entry.failed = true;
         // Changed in another window, or moved to the trash there: what is on
         // this page is kept as a copy.
-        if (e.code === "conflict" || await deleted(doc.id, e)) await copy(entry, upTo).catch(failed);
+        const why = e.code === "conflict" ? CHANGED : await lost(doc.id, e);
+        if (why) await copy(entry, upTo, why).catch(failed);
         else failed(e);
         if (entry.saved < upTo && open.get(doc.id) === entry) entry.timer ||= setTimeout(() => save(entry), RETRY);
       }
@@ -54,20 +56,27 @@ export function createSaving(app, { open, name, replaced, listed, say }) {
     }));
   }
 
-  // The server refuses to save a document that it does not have any more.
-  async function deleted(id, e) {
-    if (e.code === "gone" || e.status === 403) return false;
+  // The server refuses to save a document that it does not have any more, or
+  // whose file it cannot read. Returns what to say, or "".
+  async function lost(id, e) {
+    if (e.code === "gone" || e.code === "locked") return "";
     const docs = await app.api("/api/docs").catch(() => null);
-    return Boolean(docs) && !docs.some((d) => d.id === id);
+    if (!docs) return "";
+    const found = docs.find((d) => d.id === id);
+    return !found ? CHANGED : found.damaged ? DAMAGED : "";
   }
 
   function failed(e) {
-    if (e.code === "gone") gone = app.message(GONE, { kind: "error", sticky: true });
+    // Said until it is saved, which needs nothing more on this page.
+    if (e.code === "gone" || e.code === "locked") {
+      gone?.close();
+      gone = app.message(e.message, { kind: "error", sticky: true });
+    }
     else app.message(e.message, { kind: "error" });
   }
 
-  // Another window saved this document meanwhile: keep both versions.
-  async function copy(entry, upTo) {
+  // The words of this page in a document of their own.
+  async function copy(entry, upTo, why) {
     const old = entry.doc;
     const doc = await app.api("/api/docs", { method: "POST", json: { ...old, title: name(old) + " (copy)" } });
     // Typed while the copy was made.
@@ -78,7 +87,7 @@ export function createSaving(app, { open, name, replaced, listed, say }) {
     replaced(old.id, next);
     if (later) save(next);
     listed();
-    say(doc.id, `This document was also changed in another window. What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
+    say(doc.id, `${why} What you see here is now saved separately as “${doc.title}”.`, { sticky: true });
   }
 
   // These recordings of a document are dealt with. The server keeps the others

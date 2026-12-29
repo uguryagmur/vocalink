@@ -1,7 +1,7 @@
 // Starts everything; owns nothing.
 
 import { actions, byId } from "./actions.js";
-import { api } from "./core/api.js";
+import { api, onRenewed } from "./core/api.js";
 import { ask, makeNetwork, message } from "./core/dialogs.js";
 import { $ } from "./core/dom.js";
 import { placeIcons } from "./core/icons.js";
@@ -206,4 +206,11 @@ async function start() {
   if (!app.settings.setup_done) await app.setup.show();
 }
 
-start().catch(app.report);
+// VocalInk was started again, and another tab has passed on its secret.
+onRenewed(() => app.emit("renewed"));
+
+start().catch((e) => {
+  // Nothing is written on a page that did not start, so it can start anew.
+  if (e.code === "locked") onRenewed(() => location.reload());
+  app.report(e);
+});

@@ -9,7 +9,7 @@ import { schema } from "./schema.js";
 import { cleanPasted, tidyHtml, clipboardSerializer, clipboardText, textSlice, toBlocks, toDoc } from "./convert.js";
 import { markdownKey, markdownPlugin } from "./markdown.js";
 import { keys } from "./keys.js";
-import { changeStates, changes, changesKey, decide, openChanges } from "./changes.js";
+import { changeStates, changes, changesKey, decide, decided, openChanges } from "./changes.js";
 import { highlighting, highlights, litIn } from "./highlights.js";
 import * as format from "./format.js";
 import * as dictated from "./dictated.js";
@@ -362,6 +362,11 @@ export class Editor {
   changeStates(id) {
     const state = this.#stateOf(id);
     return state ? changeStates(state) : new Map();
+  }
+
+  // The decisions made on the suggestions of the shown document, to compare.
+  get decided() {
+    return this.#session ? decided(this.#view.state) : "";
   }
 
   // Of the shown document, in the order of the text: {id, from, to, change}.

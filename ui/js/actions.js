@@ -15,6 +15,8 @@
 //                                       of the text (those are taken back with Undo)
 //   would(args)                         what the voice would do, in words: offered
 //                                       when it is not sure it was meant
+//   history: true                       goes through the history itself, so it is never
+//                                       made one Undo step with others
 //   on: "text" | "document"             what revert needs: its document shown and
 //                                       unchanged, or only shown
 //   run(app, args, voice)               `voice`: set when spoken, {ticket} of the
@@ -55,7 +57,7 @@ import { options } from "./core/options.js";
 const editing = await import("./actions/editing.js").then((m) => m.default, () => []);
 
 import { stateOf } from "./actions/base.js";
-export { openLink, reopen, stateOf } from "./actions/base.js";
+export { openLink, reopen, sameAs, stateOf } from "./actions/base.js";
 
 // The headings of the shortcut list, in its order, and what stands under each.
 export const GROUPS = {
@@ -156,12 +158,13 @@ function refusals() {
 }
 
 // The other functions and settings, as the assistant is told in the second step.
-// The same whatever is open, so that a model reads it once.
-export async function others(app) {
+// The same whatever is open, so that a model reads it once. `cloud`: told to a
+// service, which gets no names the user has given.
+export async function others(app, cloud = false) {
   const list = [];
   for (const { id, ai } of actions) {
     if (!ai?.does || id === "set_option") continue;
-    const parameters = typeof ai.parameters === "function" ? await ai.parameters(app) : ai.parameters;
+    const parameters = typeof ai.parameters === "function" ? await ai.parameters(app, cloud) : ai.parameters;
     list.push({ name: id, description: ai.does, parameters: parameters || NOTHING });
   }
   for (const option of options) {

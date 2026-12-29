@@ -16,15 +16,17 @@ export const changesKey = new PluginKey("changes");
 // Accepting and rejecting are steps of the history that leave the text as it is:
 // so Undo and Redo bring a decision back and forth with the words.
 class Decide extends Step {
-  constructor(ids, to, from) {
+  // `job`: every job numbers its changes from 1, and a step of the one before is
+  // still in the history.
+  constructor(ids, to, from, job) {
     super();
-    Object.assign(this, { ids, to, from });
+    Object.assign(this, { ids, to, from, job });
   }
   apply(doc) {
     return StepResult.ok(doc);
   }
   invert() {
-    return new Decide(this.ids, this.from, this.to);
+    return new Decide(this.ids, this.from, this.to, this.job);
   }
   map() {
     return this;
@@ -70,16 +72,22 @@ function checked(item, change, done, text) {
   return from === item.from && to === item.to && gone === item.gone ? item : { ...item, from, to, gone };
 }
 
+// So many, on one side alone, are not found in another paragraph by chance.
+const MUCH = 20;
+
 // Where a change is in this paragraph, given what stood around it; -1 if not.
-function place(text, { before, old, after }, sides) {
+// `near`: it is the paragraph it was found in, so little context will do.
+function place(text, { before, old, after }, sides, near) {
   if (sides === 2) {
+    if (!near && before.length + after.length < MUCH && text !== before + old + after) return -1;
     for (let at = text.indexOf(before + old + after); at >= 0; at = text.indexOf(before + old + after, at + 1)) {
       if ((before || !at) && (after || at + before.length + old.length === text.length)) return at + before.length;
     }
   } else if (sides === 1) {
-    const at = before ? text.indexOf(before + old) : -1;
+    const enough = (side) => side.length >= (near ? 1 : MUCH);
+    const at = enough(before) ? text.indexOf(before + old) : -1;
     if (at >= 0) return at + before.length;
-    return after ? text.indexOf(old + after) : -1;
+    return enough(after) ? text.indexOf(old + after) : -1;
   } else {
     const at = text.indexOf(old);
     return at >= 0 && text.indexOf(old, at + 1) < 0 ? at : -1;
@@ -92,12 +100,13 @@ function locate(doc, change, taken) {
   const n = doc.childCount;
   const p = Math.max(0, Math.min(change.p, n - 1));
   // With less of the context, only nearer by: else another place would be taken.
-  for (const [sides, reach] of [[2, n], [1, 20], [0, 0]]) {
+  // `own`: only its own paragraph, where little is enough.
+  for (const [sides, reach, own] of [[2, n], [1, 20], [1, 0, true], [0, 0, true]]) {
     for (let d = 0; d <= Math.min(reach, n); d++) {
       for (const i of d ? [p + d, p - d] : [p]) {
         if (i < 0 || i >= n) continue;
         const text = textOf(doc.child(i));
-        const from = place(text, change, sides);
+        const from = place(text, change, sides, own || (sides === 2 && !d));
         if (from < 0) continue;
         const to = from + change.old.length;
         if (taken(i, from, to)) continue;
@@ -234,7 +243,8 @@ function added(state, list, lang) {
   return { ...state, data, lost, rows, lang };
 }
 
-const empty = (doc) => ({ doc, rows: new Array(doc.childCount), data: new Map(), done: new Map(), lost: new Set(), current: null, lang: "en", version: 0 });
+let jobs = 0;
+const empty = (doc) => ({ job: ++jobs, doc, rows: new Array(doc.childCount), data: new Map(), done: new Map(), lost: new Set(), current: null, lang: "en", version: 0 });
 
 export const changes = () => new Plugin({
   key: changesKey,
@@ -248,7 +258,7 @@ export const changes = () => new Plugin({
       const flipped = new Set();
       const done = new Map(value.done);
       for (const step of tr.steps) {
-        if (!(step instanceof Decide)) continue;
+        if (!(step instanceof Decide) || step.job !== value.job) continue;
         for (const id of step.ids) {
           if (step.to) done.set(id, step.to);
           else done.delete(id);
@@ -295,6 +305,12 @@ export function openChanges(state) {
     pos += doc.child(i).nodeSize;
   }
   return out;
+}
+
+// What was accepted and rejected, as text to compare; "" for nothing.
+export function decided(state) {
+  const { done, job } = changesKey.getState(state) || {};
+  return done?.size ? `${job}: ${[...done].map(([id, how]) => id + how).sort().join()}` : "";
 }
 
 // What became of each: "open", "accepted", "rejected" or "gone".
@@ -350,6 +366,6 @@ export function decide(tr, state, ids, how, mode) {
       }
     }
   }
-  tr.step(new Decide(chosen.map((c) => c.id), how, null));
+  tr.step(new Decide(chosen.map((c) => c.id), how, null, changesKey.getState(state).job));
   return chosen.length;
 }

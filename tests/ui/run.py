@@ -39,14 +39,16 @@ def free_port():
         return s.getsockname()[1]
 
 
-def start_server(tmp):
+def start_server(tmp, port=None):
+    """On `port`, or on a free one."""
     # No dialog of the computer's may open on the screen of whoever runs this.
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
     # Nor may a test write into their Downloads.
     env["HOME"] = str(tmp)
+    again = port
     for _ in range(5):
         # Another program may take the port in between: then it says so and ends.
-        port = free_port()
+        port = again or free_port()
         with open(tmp / "server.log", "w") as log:
             server = subprocess.Popen(
                 [BINARY, "--port", str(port), "--data", tmp / "data", "--models", tmp / "models", "--no-open"],
@@ -671,6 +673,48 @@ def test_a_page_without_login_says_what_to_do(open_page):
     said = p.js("app.api('/api/hardware').catch((e) => e.message)")
     check("it says to open VocalInk again", "Open VocalInk again" in said, said)
     p.close()
+
+
+def test_started_again(open_page):
+    """An old tab holds unsaved words while VocalInk ends and is started again."""
+    browser = open_page().context.browser
+    tmp = Path(tempfile.mkdtemp(prefix="vocalink-again-"))
+    server, port = start_server(tmp)
+    key = lambda: (tmp / "data" / "session").read_text()
+    try:
+        p = Page(browser, f"{address(port)}/?k={key()}")
+        id = p.new_doc("Before.")
+        p.saved()
+        server.kill()
+        server.wait()
+        p.type(" Typed while it was gone.")
+        p.wait("document.querySelector('#toasts').textContent.includes('VocalInk is not running')")
+        old = p.js("sessionStorage.getItem('vocalink.secret')")
+        server, _ = start_server(tmp, port)
+        p.wait("document.querySelector('#toasts').textContent.includes('Open VocalInk again')")
+        check("locked, it says what to do", "this page then goes on by itself" in p.toasts() and "not running" not in p.toasts(), p.toasts())
+        fresh = p.context.new_page()
+        fresh.goto(f"{address(port)}/?k={key()}")
+        p.wait("Boolean(document.body.dataset.ready)", pg=fresh)
+        p.wait("app.docs.stored")
+        stored = fresh.evaluate("(id) => app.api('/api/docs/' + id)", id)
+        equal("the words are stored without a click", stored["blocks"][0]["runs"][0]["text"], "Before. Typed while it was gone.")
+        p.wait("!document.querySelector('.toast.error')")
+        check("and the message goes", True)
+        equal("the secret is not kept for other tabs", p.js("(s) => Object.values(localStorage).some((v) => v.includes(s))", key()), False)
+
+        p.js("(old) => sessionStorage.setItem('vocalink.secret', old)", old)
+        p.reload()
+        equal("a reloaded old tab goes on too", p.js("app.docs.tabs.length > 0"), True)
+        fresh.goto("about:blank")
+        fresh.goto(f"{address(port)}/#s=0bad")
+        p.wait("Boolean(document.body.dataset.ready)", pg=fresh)
+        check("a made-up secret in an address locks nobody out", p.js("app.api('/api/docs').then(Array.isArray)"))
+        p.close()
+    finally:
+        server.kill()
+        server.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_honest_messages(open_page):
@@ -2119,6 +2163,68 @@ def test_trashed_in_another_window(open_page):
     p.close()
 
 
+def test_damaged_while_open(open_page):
+    p = open_page()
+    id = p.new_doc("words", title="Hurt")
+    p.saved()
+    [path] = [f for f in (server_dir / "data").rglob(f"{id}.json") if "versions" not in str(f)]
+    path.write_text("{ not a document")
+    p.type(" and more")
+    p.wait("app.docs.current.title === 'Hurt (copy)' && app.docs.stored")
+    equal("what is on the page is saved as a copy", p.stored(), ["words and more"])
+    check("and it says why", "copy of this document is damaged" in p.toasts() and "another window" not in p.toasts(), p.toasts())
+    path.unlink()
+    p.close()
+
+
+def test_a_recording_is_written_once(open_page):
+    p = real_voice(open_page)
+    id = p.new_doc("Mine.", title="Talk")
+    listed = [{"doc": id, "n": 7, "title": "Talk", "at": 0, "seconds": 2, "state": "waiting"}]
+    p.context.route("**/api/recordings", lambda r: r.fulfill(json=listed))
+    p.context.route("**/api/docs/*/recordings/done", lambda r: r.fulfill(json={}))
+    asked = held(p, "**/api/transcribe?*")
+    show = lambda: (p.js("app.run('recordings')"), p.wait("Boolean(document.querySelector('.kept li .actions'))"))
+    answer = lambda: asked.pop().fulfill(json={"text": "Hello there.", "raw": "Hello there.", "action": None, "warning": None})
+    again = ".kept button:text-is('Try again')"
+    show()
+    p.click(again)
+    until(p, lambda: asked, "asked")
+    check("it is seen to work", "Writing down the recording…" in p.toasts(), p.toasts())
+    show()
+    check("the list says so, and offers no second time", "Being written down now" in p.dialog() and p.locator(again).count() == 0, p.dialog())
+    p.button("Close")
+    twice = "(id) => app.dictation.again(id, 'en', 7, () => (window.twice = true)).then(() => '', (e) => e.message)"
+    check("nor does a list that is older", "already" in p.js(twice, id))
+    answer()
+    p.wait("app.editor.blocks().length === 2")
+    equal("its words are there once", p.texts(), ["Mine.", "Hello there."])
+    check("also when the server still lists it", "in the document already" in p.js(twice, id) and not p.js("window.twice"))
+    check("the progress goes", "Writing down" not in p.toasts(), p.toasts())
+
+    # Passages of the microphone, still on their way.
+    p.context.route("**/api/docs/*/recordings", lambda r: r.fulfill(json={"n": 8, "stored": True}))
+    listed[0]["n"] = 8
+    p.js("app.dictation.start()")
+    p.js(SPEAK, [[1, 0.3]])
+    p.js("app.dictation.stop()")
+    until(p, lambda: asked, "dictated")
+    show()
+    check("a passage on its way is not offered", p.locator(again).count() == 0, p.dialog())
+    p.button("Close")
+    asked.pop().fulfill(status=400, json={"error": "it broke", "code": None})
+    p.wait("document.querySelector('#toasts').textContent.includes('it broke')")
+    show()
+    p.click(again)
+    until(p, lambda: asked, "tried from the list")
+    check("its card cannot write it a second time", "Try again" not in p.inner_text("#toasts"), p.inner_text("#toasts"))
+    answer()
+    p.wait("!app.dictation.busy && app.editor.blocks().length === 3")
+    equal("once", p.texts(), ["Mine.", "Hello there.", "Hello there."])
+    p.errors.clear()
+    p.close()
+
+
 def test_recordings_are_stored_first(open_page):
     p = real_voice(open_page)
     p.new_doc(title="Talk")
@@ -2320,6 +2426,22 @@ def test_kept_lists(open_page):
     p.click("dialog[open] >> nth=-1 >> button:text-is('Delete')")
     p.wait("document.querySelector('.kept ul').textContent.includes('Every recording is written down')")
     check("deleted", "DELETE recordings/a1/3" in seen, seen)
+    p.close()
+
+
+def test_damaged_in_the_trash(open_page):
+    p = open_page()
+    lost = {"title": "", "words": 0, "deleted": 1_700_000_000_000, "damaged": True}
+    p.context.route("**/api/trash", lambda r: r.fulfill(json=[{"id": "a1", "versions": 2, **lost}, {"id": "b2", "versions": 0, **lost}]))
+    p.context.route("**/api/docs/a1/untrash", lambda r: r.fulfill(json={}))
+    p.js("app.run('trash')")
+    p.wait("document.querySelectorAll('.kept li .actions').length === 2")
+    text = p.dialog()
+    check("not told as empty", "0 words" not in text and "Untitled" not in text, text)
+    check("but what is left of it", "It cannot be read, but 2 earlier versions can" in text and "has no earlier version" in text, text)
+    p.locator("[aria-label='Put back: A damaged document']").first.click()
+    p.wait("document.querySelector('#toasts').textContent.includes('Bring back')")
+    check("put back, it says how to see its words", p.locator(".toast button:text-is('Open')").count() == 0, p.toasts())
     p.close()
 
 
