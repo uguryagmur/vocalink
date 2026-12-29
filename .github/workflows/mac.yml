@@ -43,8 +43,16 @@ jobs:
       - name: Both AI helpers cannot reach the network
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          dist/VocalInk.app/Contents/MacOS/vocalink stt-worker --probe
-          dist/VocalInk.app/Contents/MacOS/vocalink-assistant --probe
+          # Shut in, a helper finds nothing of the data folder. One that had to
+          # do with the network cut alone says so, and fails here.
+          mkdir -p ~/VocalInk
+          echo "The secret chapter." > ~/VocalInk/probe.txt
+          export VOCALINK_PROBE="$HOME/VocalInk/probe.txt"
+          for probe in "vocalink stt-worker" "vocalink-assistant"; do
+            out=$(dist/VocalInk.app/Contents/MacOS/$probe --probe 2>&1) || { echo "$out"; exit 1; }
+            echo "$probe: $out"
+            test "$out" = blocked
+          done
 
       - name: The app opens a file and its window runs the editor
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -118,6 +126,7 @@ jobs:
             python3 -c 'import json; r = json.load(open("judged.json")); assert r.get("warning", "missing") is None, r'
             pgrep -P "$server" -f vocalink-assistant || { echo "the command helper is not running"; cat server.log; exit 1; }
           fi
+          if grep 'keeps only its network cut' server.log; then exit 1; fi
           echo "--- network sockets of the app and its helpers:"
           pgrep -P "$server" -f stt-worker
           pids=$( { echo "$server"; pgrep -P "$server"; } | paste -sd, -)

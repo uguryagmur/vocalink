@@ -36,7 +36,7 @@ use windows_sys::Win32::{
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
             SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         },
         Threading::{
             CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
@@ -141,6 +141,12 @@ pub fn allow_read(path: &Path) -> Result<()> {
             &mut descriptor,
         );
         ensure!(code == 0, cannot("read", code));
+        // No list: everybody may do everything, the container too. A list made
+        // now would hold the container alone and lock the user out.
+        if old.is_null() {
+            LocalFree(descriptor);
+            return Ok(());
+        }
         let mut access: EXPLICIT_ACCESS_W = std::mem::zeroed();
         access.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
         access.grfAccessMode = GRANT_ACCESS;
@@ -169,13 +175,18 @@ pub fn allow_read(path: &Path) -> Result<()> {
 
 /// A job whose processes end when its last handle is closed, which the system
 /// does when this process ends.
-fn job() -> Result<HANDLE> {
+/// `alone`: the one process in it can start no other.
+fn job(alone: bool) -> Result<HANDLE> {
     // SAFETY: no name and no attributes; `limits` is of the size given.
     unsafe {
         let job = CreateJobObjectW(null(), null());
         ensure!(!job.is_null(), "no job object");
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if alone {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+            limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        }
         let ok = SetInformationJobObject(
             job,
             JobObjectExtendedLimitInformation,
@@ -191,7 +202,7 @@ fn job() -> Result<HANDLE> {
 #[allow(dead_code)]
 pub fn tie_to_us(child: &std::process::Child) {
     static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-    let job = *JOB.get_or_init(|| job().ok().map(|j| j as usize));
+    let job = *JOB.get_or_init(|| job(false).ok().map(|j| j as usize));
     if let Some(job) = job {
         // SAFETY: both handles are open.
         unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle()) };
@@ -367,7 +378,7 @@ fn run_inside() -> Result<u32> {
     unsafe { InitializeProcThreadAttributeList(null_mut(), count, 0, &mut size) };
     let mut memory = vec![0u64; size.div_ceil(8)];
     let list = memory.as_mut_ptr().cast::<c_void>();
-    let job = job()?;
+    let job = job(true)?;
     // SAFETY: `list` has the size asked for; what it points to (`capabilities`,
     // `handles`) and the strings live until the process has started. The
     // process is put into the job before it runs.
@@ -437,5 +448,33 @@ fn run_inside() -> Result<u32> {
         CloseHandle(child.hProcess);
         drop(listener);
         Ok(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_without_an_access_list_stays_the_users() {
+        let path = std::env::temp_dir().join(format!("vocalink-open-{}", std::process::id()));
+        std::fs::write(&path, "x").unwrap();
+        let name = wide(&path);
+        // SAFETY: the name ends in zero; a null list is what is being set.
+        let code = unsafe {
+            SetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                null(),
+                null(),
+            )
+        };
+        assert_eq!(code, 0);
+        allow_read(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x");
+        std::fs::remove_file(path).unwrap();
     }
 }

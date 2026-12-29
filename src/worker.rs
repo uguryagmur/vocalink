@@ -53,6 +53,144 @@ pub fn offline_command(program: impl AsRef<OsStr>) -> Command {
     }
 }
 
+/// Like `offline_command`, for a program that is given a document it may have
+/// been attacked with (LibreOffice). On Linux it also sees only the system, its
+/// own folder and `scratch`, the one place it can write; `HOME` and `TMPDIR` are
+/// inside. An installation that does not start like that (Snap, Flatpak) keeps
+/// the limits of `offline_command`, rather than no file opening at all.
+pub fn offline_command_in(program: impl AsRef<OsStr>, scratch: &Path) -> Command {
+    #[cfg(target_os = "linux")]
+    if let Some(command) = confine::command(program.as_ref(), scratch) {
+        return command;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = scratch;
+    offline_command(program)
+}
+
+#[cfg(target_os = "linux")]
+mod confine {
+    use super::*;
+    use crate::sandbox::linux::{self, Access};
+    use std::{collections::HashMap, os::unix::process::CommandExt as _, sync::Mutex};
+
+    /// Longer than the first start of a large program on a slow computer.
+    const TRIAL: Duration = Duration::from_secs(90);
+
+    pub fn command(program: &OsStr, scratch: &Path) -> Option<Command> {
+        // Per program, so that one start in a run of the app pays for the trial.
+        static STARTS: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
+        let mut starts = STARTS.lock().unwrap_or_else(|e| e.into_inner());
+        let starts = starts.get_or_insert_default();
+        let works = *starts.entry(program.into()).or_insert_with(|| {
+            if linux::version() == 0 {
+                eprintln!("this Linux has no Landlock: converters can open your files");
+                return false;
+            }
+            let office = Path::new(program)
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().contains("office"));
+            let works = !office || converts(program, scratch);
+            if !works {
+                eprintln!(
+                    "{} does not start shut in: it can open your files, but not reach the internet",
+                    Path::new(program).display()
+                );
+            }
+            works
+        });
+        works.then(|| shut_in(program, scratch)).flatten()
+    }
+
+    fn shut_in(program: &OsStr, scratch: &Path) -> Option<Command> {
+        let scratch = scratch.canonicalize().ok()?;
+        let (home, tmp) = (scratch.join("home"), scratch.join("tmp"));
+        for folder in [&home, &tmp] {
+            std::fs::create_dir_all(folder).ok()?;
+        }
+        let mut rules: Vec<_> = linux::SYSTEM
+            .iter()
+            .map(|p| (PathBuf::from(p), Access::Run))
+            .collect();
+        rules.extend(own_folder(Path::new(program)).map(|p| (p, Access::Run)));
+        rules.extend(["/dev/null", "/dev/urandom"].map(|p| (p.into(), Access::Device)));
+        // LibreOffice makes the socket it talks to itself through in /tmp,
+        // and nowhere else.
+        rules.push(("/tmp".into(), Access::Socket));
+        rules.push((scratch, Access::Write));
+        let mut command = offline_command(program);
+        command
+            .env("HOME", home)
+            .env("TMPDIR", tmp)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS");
+        // SAFETY: as in `offline_command`; the new process has one thread.
+        unsafe {
+            command.pre_exec(move || {
+                linux::restrict(&rules)
+                    .map(drop)
+                    .map_err(std::io::Error::other)
+            });
+        }
+        Some(command)
+    }
+
+    /// The folder of an installation outside the system's folders, such as
+    /// `/opt/libreoffice25.2`; never the home folder or everything.
+    fn own_folder(program: &Path) -> Option<PathBuf> {
+        let real = program.canonicalize().ok()?;
+        let mut folder = real.parent()?;
+        if folder.ends_with("program") {
+            folder = folder.parent()?;
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let too_much = folder.parent().is_none() || home.is_some_and(|h| h.starts_with(folder));
+        (!too_much).then(|| folder.into())
+    }
+
+    /// Whether LibreOffice, shut in, turns a small page into a document.
+    fn converts(program: &OsStr, scratch: &Path) -> bool {
+        let trial = scratch.join("trial");
+        let works = || -> Option<bool> {
+            std::fs::create_dir_all(&trial).ok()?;
+            std::fs::write(trial.join("in.html"), "<p>trial</p>").ok()?;
+            let mut command = shut_in(program, &trial)?;
+            // A scratch folder of ours has nothing to escape; if the system's
+            // folder for them does, the trial fails.
+            let mut profile = std::ffi::OsString::from("-env:UserInstallation=file://");
+            profile.push(trial.join("profile"));
+            command
+                .arg(profile)
+                .args(["--headless", "--norestore", "--convert-to", "odt"])
+                .arg("--outdir")
+                .arg(&trial)
+                .arg(trial.join("in.html"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0);
+            let mut child = command.spawn().ok()?;
+            let start = Instant::now();
+            while child.try_wait().ok()?.is_none() {
+                if start.elapsed() > TRIAL {
+                    // SAFETY: `kill` takes no pointers; the group is our child's.
+                    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Some(trial.join("in.odt").is_file())
+        };
+        let works = works() == Some(true);
+        let _ = std::fs::remove_dir_all(&trial);
+        works
+    }
+}
+
 /// Where an installed program is, by the `PATH`.
 pub fn program(name: &str) -> Option<PathBuf> {
     let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
@@ -243,6 +381,14 @@ fn dispatch(worker: &mut Option<Helper>, models: &Path, request: &Request) -> Re
         }
         let mut command = Command::new(own_program(std::env::current_exe()?));
         command.arg("stt-worker").arg("--models").arg(models);
+        // The worker can write nothing, so the detector is put there for it.
+        if let Err(e) = stt::place_detector(models) {
+            eprintln!("cannot write the speech detector: {e:#}");
+        }
+        // All it may read of the user's besides the models.
+        if let Request::Detect { wav } | Request::Transcribe { wav, .. } = request {
+            command.env(crate::sandbox::RECORDINGS, recordings(wav));
+        }
         *worker = Some(
             Helper::start(&mut command, START_TIMEOUT).context("cannot start the speech engine")?,
         );
@@ -268,6 +414,16 @@ fn dispatch(worker: &mut Option<Helper>, models: &Path, request: &Request) -> Re
             Err(e.context("the speech engine crashed, please try again"))
         }
     }
+}
+
+/// The folder of all recordings (`audio/DOCUMENT/N.wav`), or else the folder of
+/// this one.
+fn recordings(wav: &Path) -> &Path {
+    let folder = wav.parent().unwrap_or(wav);
+    folder
+        .parent()
+        .filter(|p| p.ends_with("audio"))
+        .unwrap_or(folder)
 }
 
 /// This program, to start it again. An update while it runs takes its file away
