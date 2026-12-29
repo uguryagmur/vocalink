@@ -35,6 +35,8 @@ use std::{
 
 /// Tells the speech worker where the recordings are: all it may read of the
 /// user's besides the models.
+// The app sets it; the assistant, which includes this file, has none to read.
+#[cfg_attr(windows, allow(dead_code))]
 pub const RECORDINGS: &str = "VOCALINK_RECORDINGS";
 
 /// All files of a model that comes in parts ("NAME-00001-of-00002.gguf"): only

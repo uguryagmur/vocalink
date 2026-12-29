@@ -117,10 +117,11 @@ class Page:
     def dictate(self, sentence, voice="en", speed=130):
         """Plays the sentence into the microphone and returns what the server answered."""
         speak(self.tmp / "mic.wav", sentence, voice, speed)
-        # Off as soon as the sentence is sent: the microphone says it again and
-        # again, and a slow computer needs longer than that for an answer.
+        # Off as soon as the sentence is cut and on its way to be stored: the
+        # microphone says it again and again, and a slow computer needs longer
+        # than that for the rest.
         sent, replies = [], []
-        asked = lambda r: "/api/transcribe?" in r.url and sent.append(r)
+        asked = lambda r: r.method == "POST" and r.url.endswith("/recordings") and sent.append(r)
         listen = lambda r: "/api/transcribe?" in r.url and replies.append(r)
         self.pg.on("request", asked)
         self.pg.on("response", listen)

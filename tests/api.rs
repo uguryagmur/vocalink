@@ -41,6 +41,7 @@ fn file_of(id: &str) -> &'static str {
     match id {
         "whisper-small" => "whisper-small-Q8_0.gguf",
         "nemotron-3.5" => "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf",
+        "cohere-transcribe-2.0" => "cohere-transcribe-2.0-Q8_0.gguf",
         _ => panic!("add the file name of {id}"),
     }
 }
@@ -795,8 +796,12 @@ fn a_real_passage_goes_through_the_worker() {
     let doc = new_doc(&server, "Book");
 
     // A model file that cannot be loaded is an error, and the next one works.
-    pretend_downloaded(&server, "whisper-small");
-    let r = transcribe(&server, &doc, "model=whisper-small", &audio);
+    let broken = ["whisper-small", "nemotron-3.5"]
+        .into_iter()
+        .find(|b| *b != id)
+        .unwrap();
+    pretend_downloaded(&server, broken);
+    let r = transcribe(&server, &doc, &format!("model={broken}"), &audio);
     assert_eq!(r.status, 400);
     assert!(r.json()["error"]
         .as_str()

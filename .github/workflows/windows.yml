@@ -143,13 +143,9 @@ jobs:
           "$APP/vocalink.exe" --browser --no-open --port 8740 --data ci-data --models "$MODELS" > server.log 2>&1 &
           for i in $(seq 30); do curl -s localhost:8740/api/ping && break; sleep 1; done
           echo
-          cookie="vocalink-8740=$(cat ci-data/session)"
-          id=$(curl -sf -b "$cookie" -H 'x-vocalink: 1' -H 'content-type: application/json' -d '{"title":"ci"}' localhost:8740/api/docs |
-            python -c 'import json,sys;print(json.load(sys.stdin)["id"])')
-          say_to() {
-            curl -sS -m 600 -b "$cookie" -H 'x-vocalink: 1' --data-binary "@$1" \
-              "localhost:8740/api/transcribe?doc=$id&engine=local&model=whisper-small&lang=en&smart=qwen3.5-2b"
-          }
+          PORT=8740 DATA=ci-data; . tests/ask.sh
+          id=$(ask /api/docs -d '{"title":"ci"}' | field id)
+          say_to() { write_down "$1" "$id" 'engine=local&model=whisper-small&lang=en&smart=qwen3.5-2b'; }
           say_to hello.wav | tee local.json; echo
           grep -qi 'brown fox' local.json || { cat server.log; exit 1; }
           say_to doubt.wav | tee judged.json; echo
@@ -160,12 +156,10 @@ jobs:
           powershell -c '$ids = (Get-Process vocalink, vocalink-assistant).Id; $all = Get-NetTCPConnection | Where-Object { $ids -contains $_.OwningProcess }; $all | Format-Table; if ($all | Where-Object { $_.RemoteAddress -notin "127.0.0.1", "::1", "0.0.0.0", "::" -or $_.LocalAddress -notin "127.0.0.1", "::1" }) { throw "a socket leaves this computer" }'
 
           echo "--- reading aloud:"
-          voices=$(curl -sf -b "$cookie" 'localhost:8740/api/voices?lang=en')
+          voices=$(ask '/api/voices?lang=en')
           echo "$voices"
           test "$voices" != "[]"
-          curl -sf -b "$cookie" -H 'x-vocalink: 1' -H 'content-type: application/json' \
-            -d '{"text":"She waited by the window.","lang":"en","voice":"","rate":1}' \
-            -o spoken.wav localhost:8740/api/speak
+          ask /api/speak -d '{"text":"She waited by the window.","lang":"en","voice":"","rate":1}' -o spoken.wav
           python -c 'import wave; w = wave.open("spoken.wav"); s = w.getnframes() / w.getframerate(); print(s, "s"); assert s > 0.5'
 
           echo "--- the helpers end with the program, however it ends:"
@@ -203,7 +197,7 @@ jobs:
           try:
               def ask(path, data=None, kind="application/json"):
                   key = (root / "VocalInk" / "session").read_text()
-                  r = urllib.request.Request("http://localhost:8742" + path, data, {"Cookie": "vocalink-8742=" + key, "x-vocalink": "1", "content-type": kind})
+                  r = urllib.request.Request("http://localhost:8742" + path, data, {"x-vocalink": key, "content-type": kind})
                   return json.load(urllib.request.urlopen(r, timeout=600))
               for _ in range(60):
                   try:
@@ -213,7 +207,8 @@ jobs:
                   time.sleep(1)
               else: raise SystemExit("the file was not opened")
               new = ask("/api/docs", b'{"title":"\\u00e7"}')["id"]
-              heard = ask(f"/api/transcribe?doc={new}&engine=local&model=whisper-small&lang=en&smart=qwen3.5-2b", (root / "ses ğ.wav").read_bytes(), "audio/wav")
+              n = ask(f"/api/docs/{new}/recordings", (root / "ses ğ.wav").read_bytes(), "audio/wav")["n"]
+              heard = ask(f"/api/transcribe?doc={new}&n={n}&engine=local&model=whisper-small&lang=en&smart=qwen3.5-2b", b"")
               print(heard)
               assert "brown fox" in json.dumps(heard).lower() and heard.get("warning") is None
           finally:

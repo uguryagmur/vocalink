@@ -5,15 +5,12 @@
 # tell, the page has asked: it has loaded, may use the program, and works. When this
 # script gets the answer instead, the page was not there yet, and it tries again.
 set -euo pipefail
-port=$1 data=$2 file=$3
-ask() {
-    curl -sf -b "vocalink-$port=$(cat "$data/session")" -H 'x-vocalink: 1' \
-        -H 'content-type: application/json' "$@"
-}
+PORT=$1 DATA=$2 file=$3
+. "$(dirname "$0")/../tests/ask.sh"
 for _ in $(seq "${TRIES:-12}"); do
-    ask -d "[\"$file\"]" "127.0.0.1:$port/api/files/hand" >/dev/null
+    ask /api/files/hand -d "[\"$file\"]" >/dev/null
     sleep 5
-    if ask "127.0.0.1:$port/api/files/pending" | grep -q '"docs":\[\]'; then
+    if ask /api/files/pending | grep -q '"docs":\[\]'; then
         echo "the page has opened the file"
         exit 0
     fi
