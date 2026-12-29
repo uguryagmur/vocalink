@@ -134,8 +134,8 @@ pub(super) fn props_xml(tag: &str, mut props: Props, order: &[&str]) -> String {
 
 pub(super) fn own_run_props(run: &Run) -> Props {
     let mut props = Props::new();
-    if let Some(font) = &run.font {
-        let f = esc(font);
+    if let Some(font) = run.font.as_deref().and_then(font_name) {
+        let f = esc(&font);
         props.push((
             "rFonts".into(),
             format!(r#"<w:rFonts w:ascii="{f}" w:hAnsi="{f}" w:cs="{f}"/>"#),

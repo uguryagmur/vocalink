@@ -2,7 +2,7 @@
 //! words are written down is renamed to `N.done.wav`; `N.failed.wav` and
 //! `N.empty.wav` say why the others are still here.
 
-use crate::store::{check_id, write_atomic};
+use crate::store::{check_id, sync_folder, write_atomic};
 use anyhow::{anyhow, ensure, Context, Result};
 use std::{
     collections::BTreeMap,
@@ -70,15 +70,6 @@ fn folders(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(found)
 }
 
-/// Makes a rename in `dir` last through a power cut.
-fn sync_folder(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    fs::File::open(dir)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
-}
-
 pub struct Recordings {
     dir: PathBuf,
     lock: Mutex<()>,
@@ -122,13 +113,9 @@ impl Recordings {
             n += 1;
         }
         let path = self.path(doc, n, State::Waiting);
-        write_atomic(&path, wav)
-            .and_then(|()| Ok(sync_folder(&dir)?))
-            .and_then(|()| Ok(sync_folder(&self.dir)?))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(path.with_extension("tmp"));
-            })
-            .context(failed)?;
+        write_atomic(&path, wav).context(failed)?;
+        // The document's folder may be new.
+        sync_folder(&dir);
         Ok(n)
     }
 

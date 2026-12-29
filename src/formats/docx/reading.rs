@@ -17,14 +17,16 @@ pub(super) fn flag(props: Node, name: &str) -> Option<bool> {
 }
 
 /// A font's name goes into the page's styles, so nothing that could end it
-/// there stays.
-fn font_name(name: &str) -> Option<String> {
-    let kept = name
-        .chars()
-        .filter(|c| !c.is_control() && !"\"';{}<>\\".contains(*c));
-    let name: String = kept.take(LONGEST_FONT).collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
+/// there stays. Of a list such as `A;B` the first name counts.
+pub(super) fn font_name(name: &str) -> Option<String> {
+    name.split(';').find_map(|one| {
+        let kept = one
+            .chars()
+            .filter(|c| !c.is_control() && !"\"'{}<>\\".contains(*c));
+        let name: String = kept.take(LONGEST_FONT).collect();
+        let name = name.trim();
+        (!name.is_empty()).then(|| name.to_string())
+    })
 }
 
 const PICTURES: &str = "Pictures and drawings are not shown here. They stay in the file.";

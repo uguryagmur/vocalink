@@ -3,10 +3,10 @@
 //! read again from the kept file when saving, so that a file nobody edited comes
 //! back byte for byte.
 
-use super::{markdown, Format, Opened, Saved};
+use super::{docx::sound_diff, markdown, Format, Opened, Saved};
 use crate::doc::{list_numbers, Block, Doc, Mode, Run, DEEPEST_LEVEL, FIELDS};
 use anyhow::{bail, Result};
-use similar::{capture_diff_slices_deadline, Algorithm, DiffTag};
+use similar::DiffTag;
 use std::time::{Duration, Instant};
 
 const fn plain(
@@ -269,7 +269,8 @@ pub(super) fn write(lines: &[String], original: Option<&[u8]>, mut notes: Vec<St
     let before: Vec<&str> = old.iter().map(|l| l.0).collect();
     let after: Vec<&str> = lines.iter().map(String::as_str).collect();
     let deadline = Instant::now() + Duration::from_secs(2);
-    for op in capture_diff_slices_deadline(Algorithm::Myers, &before, &after, Some(deadline)) {
+    // Without sound steps every line ends the usual way.
+    for op in sound_diff(&before, &after, deadline).unwrap_or_default() {
         if op.tag() != DiffTag::Delete {
             for (i, j) in op.old_range().zip(op.new_range()) {
                 endings[j] = old[i].1;

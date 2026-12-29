@@ -148,6 +148,29 @@ fn a_recording_that_could_not_be_stored_is_not_called_kept() {
     assert_eq!((r.status, &r.json()["stored"]), (400, &Value::Null));
 }
 
+/// Some file systems refuse to sync a folder; the recording is stored all the
+/// same. A folder that may not be read cannot be synced either.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_synced_loses_no_recording() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let server = Server::start();
+    let id = new_doc(&server);
+    let audio = server.data().join("data/audio");
+    let folders = [audio.join(&id), audio];
+    std::fs::create_dir_all(&folders[0]).unwrap();
+    let allow = |mode| {
+        for folder in &folders {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    allow(0o300);
+    let path = format!("/api/docs/{id}/recordings");
+    let r = ask(&server, "POST", &path, &wav(&[0; 16]));
+    allow(0o700);
+    assert_eq!((r.status, &r.json()["stored"]), (200, &json!(true)));
+}
+
 /// A program with `script` in the place of the named one next to it.
 #[cfg(target_os = "linux")]
 fn program_with(name: &str, script: &str) -> (Temp, PathBuf) {

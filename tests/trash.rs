@@ -131,6 +131,81 @@ fn a_failed_copy_leaves_no_broken_version() {
     assert_eq!(left.count(), 0);
 }
 
+/// Thinning, which 0.2.0's histories get too, keeps what a person may miss.
+#[test]
+fn thinning_keeps_the_versions_from_which_much_was_removed() {
+    const HOUR: u128 = 60 * 60 * 1000;
+    let (dir, store, doc) = library(vec![block("a")]);
+    let versions = dir.0.join("versions").join(&doc.id);
+    fs::create_dir_all(&versions).unwrap();
+    // All in one week-long span, long ago: by age only the newest would stay.
+    let week = (vocalink::store::now_ms() / (7 * 24 * HOUR) - 30) * 7 * 24 * HOUR;
+    let chapter: Vec<Block> = (0..40)
+        .map(|n| block(&format!("Sentence {n} of the lost chapter.")))
+        .collect();
+    let mut typos = chapter.clone();
+    typos[0] = block("Sentense 0 of the lost chapter.");
+    typos[39] = block("Sentense 39 of the lost chapter.");
+    let states = [
+        vec![block("first")],
+        typos,
+        chapter,
+        vec![block("short")],
+        vec![block("short, and more")],
+        vec![block("the last")],
+    ];
+    for (n, blocks) in states.into_iter().enumerate() {
+        let state = Doc {
+            blocks,
+            ..doc.clone()
+        };
+        let path = versions.join(format!("{}.json", week + n as u128 * HOUR));
+        fs::write(path, serde_json::to_string(&state).unwrap()).unwrap();
+    }
+    store.save(doc.clone()).unwrap();
+    let left = store.versions(&doc.id).unwrap();
+    let kept: Vec<u128> = left.iter().skip(1).map(|v| (v - week) / HOUR).collect();
+    // The chapter stays; the typos before it and the small steps go.
+    assert_eq!(kept, [5, 2, 0]);
+}
+
+/// The disk is full while the export is written.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_export_leaves_no_half_file() {
+    if let Ok(folder) = std::env::var("VOCALINK_TEST_FULL_EXPORT") {
+        let store = Store::open(Path::new(&folder)).unwrap();
+        let id = store.list().unwrap()[0].id.clone();
+        let out = Path::new(&folder).join("out");
+        store.export(&id, "text", &out).unwrap_err();
+        return;
+    }
+    let (dir, _store, _) = library(vec![block(&"word ".repeat(4000))]);
+    let ran = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", "a_failed_export_leaves_no_half_file"])
+        .env("VOCALINK_TEST_FULL_EXPORT", &dir.0)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+    assert_eq!(fs::read_dir(dir.0.join("out")).unwrap().count(), 0);
+}
+
+#[test]
+fn the_trash_says_which_documents_are_damaged() {
+    let (dir, store, mut doc) = library(vec![block("a")]);
+    doc.rev = store.save(doc.clone()).unwrap();
+    store.trash(&doc.id).unwrap();
+    let whole = serde_json::to_value(store.trashed().unwrap()).unwrap();
+    assert!(whole[0].get("damaged").is_none(), "{whole}");
+    fs::write(dir.0.join(format!("trash/{}.json", doc.id)), "{").unwrap();
+    let listed = serde_json::to_value(store.trashed().unwrap()).unwrap();
+    assert_eq!(listed[0]["damaged"], json!(true));
+    assert_eq!(listed[0]["versions"], json!(1));
+}
+
 #[test]
 fn a_damaged_document_is_listed_and_comes_back_from_a_version() {
     let (dir, store, mut doc) = library(vec![block("first")]);

@@ -17,6 +17,11 @@ pub struct Trashed {
     pub words: usize,
     /// Milliseconds since 1970.
     pub deleted: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub damaged: bool,
+    /// For a damaged one, how many of its versions open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub versions: Option<usize>,
 }
 
 const NOT_THERE: &str = "this document is not in the trash";
@@ -102,7 +107,13 @@ impl Store {
             }
             let time = fs::metadata(&path).and_then(|m| m.modified()).ok();
             let since = time.and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-            let doc = read(&path).unwrap_or_default();
+            let doc = read(&path);
+            let damaged = doc.is_err();
+            let versions = match damaged {
+                true => Some(self.readable_versions(id)?.len()),
+                false => None,
+            };
+            let doc = doc.unwrap_or_default();
             let words = |b: &crate::doc::Block| {
                 let text: String = b.runs.iter().map(|r| r.text.as_str()).collect();
                 text.split_whitespace().count()
@@ -112,6 +123,8 @@ impl Store {
                 words: doc.blocks.iter().map(words).sum(),
                 title: doc.title,
                 deleted: since.unwrap_or_default().as_millis() as u64,
+                damaged,
+                versions,
             });
         }
         out.sort_by(|a, b| (b.deleted, &b.id).cmp(&(a.deleted, &a.id)));

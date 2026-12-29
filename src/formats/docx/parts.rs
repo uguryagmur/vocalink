@@ -185,7 +185,7 @@ pub(super) fn updated_styles(
     out.insert_str(end, &added);
 
     let (now, was) = (&doc.settings, &parsed.settings);
-    if now.font != was.font || now.size != was.size {
+    if font_name(&now.font) != font_name(&was.font) || now.size != was.size {
         let normal = root.children().find(|n| {
             n.has_tag_name((W, "style"))
                 && child(*n, "name")

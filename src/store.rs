@@ -10,7 +10,7 @@ use crate::doc::Doc;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -36,6 +36,9 @@ pub struct Store {
     /// valid while the document's file has this time and size.
     listed: Mutex<HashMap<PathBuf, (SystemTime, u64, DocInfo)>>,
     pending: Mutex<Pending>,
+    /// Versions that thinning found it has to keep, each with the newer one it
+    /// was compared with.
+    held: Mutex<HashSet<(String, u128, u128)>>,
 }
 
 /// What was opened from outside the page and it has not been told yet.
@@ -124,6 +127,7 @@ impl Store {
             files: Mutex::new(()),
             listed: Mutex::new(HashMap::new()),
             pending: Mutex::default(),
+            held: Mutex::default(),
         })
     }
 
