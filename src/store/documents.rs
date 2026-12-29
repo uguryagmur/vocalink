@@ -233,14 +233,14 @@ impl Store {
 
     /// Saves `doc` if it is based on the stored revision; returns the new one.
     pub fn save(&self, doc: Doc) -> Result<u64> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = lock(&self.lock);
         let path = self.path(&doc.id)?;
         if read(&path)?.rev != doc.rev {
             let message = "the document was changed somewhere else (another window?)";
             return Err(Fault::new(CONFLICT, message).into());
         }
         let old = self.current(&doc.id)?;
-        self.keep_version(&doc.id, &path, removes_much(&old, &doc))?;
+        let kept = self.keep_version(&doc.id, &path, removes_much(&old, &doc))?;
         let mut doc = doc;
         doc.rev += 1;
         // Where it belongs is the server's to say; the page may be behind.
@@ -249,6 +249,10 @@ impl Store {
         // The page does not send it.
         doc.fields = old.fields;
         self.put(&doc)?;
+        drop(guard);
+        if kept {
+            self.thin(&doc.id);
+        }
         Ok(doc.rev)
     }
 

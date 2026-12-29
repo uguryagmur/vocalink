@@ -42,6 +42,8 @@ mod props;
 mod random;
 mod reading;
 #[cfg(test)]
+mod simulate;
+#[cfg(test)]
 mod tables;
 #[cfg(test)]
 mod tests;

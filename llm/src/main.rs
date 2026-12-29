@@ -202,7 +202,20 @@ fn arguments(args: &[String]) -> Result<(&str, bool, u32)> {
     Ok((path, q8, context))
 }
 
+/// A mistake in the code is told by its place only: the message may quote the
+/// text, and the app's log may be sent to others. As in the app's `fault.rs`.
+fn quiet_panics() {
+    if std::env::var_os("RUST_BACKTRACE").is_some() {
+        return;
+    }
+    std::panic::set_hook(Box::new(|info| match info.location() {
+        Some(at) => eprintln!("a mistake in vocalink-assistant at {at}"),
+        None => eprintln!("a mistake in vocalink-assistant"),
+    }));
+}
+
 fn main() -> Result<()> {
+    quiet_panics();
     // A crash report must not hold the texts. Elsewhere the app hands this on.
     #[cfg(windows)]
     // SAFETY: takes a number only.
@@ -267,5 +280,30 @@ mod tests {
         assert_eq!(parse("m.gguf"), Some((false, 4096)));
         assert_eq!(parse("m.gguf --context 8192 --kv q8"), Some((true, 8192)));
         assert_eq!(parse("m.gguf --context"), None);
+    }
+
+    /// Runs itself again, to see what goes to the app's log.
+    #[test]
+    fn a_panic_does_not_quote_the_text() {
+        if std::env::var_os("VOCALINK_TEST_PANIC").is_some() {
+            quiet_panics();
+            std::thread::spawn(|| panic!("the text: {}", "Dear diary"))
+                .join()
+                .unwrap_err();
+            return;
+        }
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["a_panic_does_not_quote_the_text", "--nocapture"])
+            .env("VOCALINK_TEST_PANIC", "1")
+            .env_remove("RUST_BACKTRACE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{said}");
+        assert!(
+            said.contains("a mistake in vocalink-assistant at"),
+            "{said}"
+        );
+        assert!(!said.contains("Dear diary"), "{said}");
     }
 }

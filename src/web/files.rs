@@ -22,6 +22,7 @@ use std::{
     path::PathBuf,
     sync::Arc,
 };
+use tokio::task::JoinError;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -41,11 +42,16 @@ pub(super) async fn blocking<T: Send + 'static>(
     app: Arc<App>,
     work: impl FnOnce(&App) -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
-    match tokio::task::spawn_blocking(move || work(&app)).await {
+    finished(tokio::task::spawn_blocking(move || work(&app)).await)
+}
+
+fn finished<T>(work: Result<anyhow::Result<T>, JoinError>) -> anyhow::Result<T> {
+    match work {
         Ok(done) => done.map_err(plain),
-        // A panic: ours, and its words are for us.
-        Err(e) => {
-            eprintln!("{e}");
+        // A panic, whose message may quote the text. The place was printed
+        // when it happened (`fault::quiet_panics`).
+        Err(_) => {
+            eprintln!("a request ended because of a mistake in VocalInk");
             Err(Fault::new(INTERNAL, BROKEN).into())
         }
     }
@@ -271,5 +277,29 @@ mod tests {
         }
         let fault = Fault::new("conflict", "changed");
         assert!(plain(fault.into()).downcast_ref::<Fault>().is_some());
+    }
+
+    /// Runs itself again, to see what goes to the log.
+    #[test]
+    fn a_panic_does_not_quote_the_text_in_the_log() {
+        if std::env::var_os("VOCALINK_TEST_PANIC").is_some() {
+            crate::fault::quiet_panics();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let work = || -> anyhow::Result<()> { panic!("the text: {}", "Dear diary") };
+            let done = runtime.block_on(async { tokio::task::spawn_blocking(work).await });
+            let fault = finished(done).unwrap_err();
+            assert_eq!(fault.downcast_ref::<Fault>().unwrap().code, INTERNAL);
+            return;
+        }
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["a_panic_does_not_quote_the_text_in_the_log", "--nocapture"])
+            .env("VOCALINK_TEST_PANIC", "1")
+            .env_remove("RUST_BACKTRACE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{said}");
+        assert!(said.contains("a mistake in VocalInk at src"), "{said}");
+        assert!(!said.contains("Dear diary"), "{said}");
     }
 }
