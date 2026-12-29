@@ -61,6 +61,11 @@ export function createEditing(app) {
 
   function forget(id) {
     jobs.delete(id);
+    // The next job numbers its changes from 1 again.
+    if (id === docId()) {
+      items.clear();
+      list.replaceChildren();
+    }
     remember(id, false);
     app.editor.clearChanges(id);
     draw();
@@ -68,6 +73,8 @@ export function createEditing(app) {
 
   function take(id, answer) {
     if (answer.state === "none") return jobs.has(id) || remembered().has(id) ? forget(id) : undefined;
+    // All decided before the page was read anew: there is nothing to come back to.
+    if (!jobs.has(id) && answer.state === "done" && answer.changes.length && answer.changes.every((c) => c.state !== "open")) return forget(id);
     const entry = jobs.get(id) || { after: 0, changes: new Map(), told: new Map(), missing: new Map() };
     jobs.set(id, entry);
     remember(id, true);
@@ -94,7 +101,9 @@ export function createEditing(app) {
 
   async function ask(id) {
     const entry = jobs.get(id);
-    take(id, await app.api(`/api/docs/${id}/editing?after=${entry?.after || 0}`));
+    const answer = await app.api(`/api/docs/${id}/editing?after=${entry?.after || 0}`);
+    // Stopped or begun anew while the answer was on its way.
+    if (jobs.get(id) === entry) take(id, answer);
   }
 
   // About once a second, only while a job runs and somebody can see it.
@@ -147,9 +156,10 @@ export function createEditing(app) {
     if (!list.length) return;
     telling = telling.then(() => app.api(`/api/docs/${id}/editing/decide`, {
       method: "POST", json: { changes: list.map(({ id, state }) => ({ id, state })) },
-    })).catch((e) => {
-      // A finished job is removed with its last decision: nothing left to tell.
-      if (e.status === 404 || e.status === 409) return;
+    })).catch(async (e) => {
+      // Stopped in another window: its suggestions go here too.
+      await ask(id).catch(() => {});
+      if (!jobs.has(id)) return;
       for (const c of list) entry.told.set(c.id, c.was);
       app.report(e);
     });
@@ -333,8 +343,14 @@ export function createEditing(app) {
   function progress(entry, count) {
     const { state, words, done } = entry;
     if (state === "waiting") return "Waiting to start…";
-    if (state === "failed") return entry.error || "The editing stopped because something went wrong.";
-    if (state === "done") return count ? `Finished. ${many(count, "suggestion")} to decide on.` : "Finished. No suggestions left.";
+    if (state === "failed") {
+      const why = entry.error || "something went wrong.";
+      return `${why[0].toUpperCase()}${why.slice(1).replace(/\.?$/, ".")}`;
+    }
+    if (state === "done") {
+      if (count) return `Finished. ${many(count, "suggestion")} to decide on.`;
+      return entry.changes.size ? "Finished. No suggestions left." : "Nothing to change was found.";
+    }
     const at = `${n(done)} of ${many(words, "word")}`;
     if (state === "paused") return `Paused at ${at}.`;
     return entry.seconds_left == null ? `${at}.` : `${at}, ${about(entry.seconds_left)} left.`;
@@ -343,6 +359,8 @@ export function createEditing(app) {
   function render() {
     cancelAnimationFrame(framed);
     framed = 0;
+    // The button in the format bar is pressed while there is a job.
+    app.emit("editing");
     const entry = job();
     const shown = Boolean(entry) && !hidden;
     panel.hidden = !shown;
@@ -364,10 +382,10 @@ export function createEditing(app) {
 
     // Buttons are only made anew when others are wanted: one may have the keyboard.
     const wanted = entry.state === "paused" ? ["Resume", "Stop"] : MOVING.includes(entry.state) ? ["Pause", "Stop"]
-      : every.length ? ["Stop"] : ["Close"];
+      : entry.state === "failed" ? ["Try again", "Stop"] : every.length ? ["Stop"] : ["Close"];
     if (controls.dataset.is !== wanted.join()) {
       controls.dataset.is = wanted.join();
-      const run = { Pause: () => steer("pause"), Resume: () => steer("resume"), Stop: () => stop(), Close: () => stop() };
+      const run = { Pause: () => steer("pause"), Resume: () => steer("resume"), "Try again": () => steer("resume"), Stop: () => stop(), Close: () => stop() };
       controls.replaceChildren(...wanted.map((label) => button(label, run[label])));
     }
 
@@ -416,9 +434,14 @@ export function createEditing(app) {
   async function start(args = {}) {
     const doc = app.docs.current;
     if (!doc) throw new Error("Open a document first.");
-    if (jobs.has(doc.id)) {
-      hidden = false;
-      return render();
+    const entry = jobs.get(doc.id);
+    if (entry) {
+      // Nothing left of the last time: it makes room for the next.
+      if (entry.state !== "done" || app.editor.openChanges().length) {
+        hidden = false;
+        return render();
+      }
+      await stop(doc.id, true);
     }
     await app.refreshEngines();
     const what = "Suggest changes";
@@ -463,6 +486,7 @@ export function createEditing(app) {
         for (const s of data.strategies) {
           const answer = await app.api(`/api/docs/${doc.id}/editing/estimate`, { method: "POST", json: { strategy: s.id, model: model(), ...span() } });
           if (mine !== round || !el.isConnected) return;
+          if (answer.seconds == null) continue;
           const time = about(answer.seconds);
           times.get(s.id).textContent = `${time[0].toUpperCase()}${time.slice(1)} for ${many(answer.words, "word")}${answer.measured ? "" : " (a first guess)"}.`;
         }
@@ -554,6 +578,10 @@ export function createEditing(app) {
     reject: () => decideOne("rejected"),
     acceptAll: () => decideAll("accepted", ""),
     rejectAll: () => decideAll("rejected", ""),
+    // Reading, or waiting to go on.
+    get busy() {
+      return [...MOVING, "paused"].includes(job()?.state);
+    },
     get active() {
       return jobs.has(docId());
     },

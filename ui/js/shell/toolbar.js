@@ -120,6 +120,9 @@ export function createToolbar(app) {
     all[(next + all.length) % all.length].focus();
   });
 
+  // For every kind of document, at the end of the bar, so that it is found.
+  const suggest = button({ "data-action": "edit_with_ai", "aria-pressed": "false", onclick: () => app.run("edit_with_ai").catch(app.report) }, "Suggest changes");
+
   const group = (name, ...children) => h("div", { class: "group " + name }, ...children);
   const groups = {
     style: group("styles", style),
@@ -130,7 +133,9 @@ export function createToolbar(app) {
     fonts: group("fonts", font, size),
     more: group("mores", more, menu),
   };
-  bar.append(...Object.values(groups));
+  bar.append(...Object.values(groups), group("suggest", suggest));
+  const pressed = () => suggest.setAttribute("aria-pressed", String(Boolean(app.editing?.busy)));
+  app.on("editing", pressed);
 
   let pending = 0;
   function render() {
@@ -139,10 +144,13 @@ export function createToolbar(app) {
       const doc = app.docs.current;
       const active = doc && app.editor.active();
       const can = active?.can;
-      // Plain text has too little for a bar; its commands have keys and the palette.
-      bar.hidden = !can || !(can.b || can.style);
+      bar.hidden = !can;
       shownLink();
       if (bar.hidden) return;
+      // Plain text has nothing to format: its commands have keys and the palette.
+      const formatted = can.b || can.style;
+      for (const g of Object.values(groups)) g.hidden = !formatted;
+      if (!formatted) return;
       groups.style.hidden = !can.style;
       groups.align.hidden = !can.align;
       groups.fonts.hidden = !can.font;

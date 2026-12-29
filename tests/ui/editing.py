@@ -4,7 +4,7 @@ dialog and the rulesets, against a stand-in for the server's editing routes.
   python tests/ui/editing.py [name...] [part/parts]
 `speed` runs only when named; alone."""
 
-import json, re, shutil, sys, tempfile, time, traceback
+import json, os, re, shutil, subprocess, sys, tempfile, time, traceback
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -84,6 +84,8 @@ class Server:
             return route.fulfill(json={"words": 40 if "from" in body else 8200, "seconds": {"quick": 100, "careful": 360, "thorough": 7200}[body["strategy"]],
                                        "measured": body["strategy"] != "thorough"})
         if what == "/decide":
+            if doc not in self.jobs:
+                return route.fulfill(status=400, json={"error": "this document is not being edited"})
             self.decided.append(body["changes"])
             for d in body["changes"]:
                 self.jobs[doc]["changes"][d["id"] - 1]["state"] = d["state"]
@@ -208,6 +210,7 @@ def test_start(open_page):
     p.js("void app.run('edit_with_ai')")
     p.wait_for_selector("dialog.editing[open]")
     check("without a model it says so", "needs an assistant model" in p.dialog(), p.dialog())
+    p.shot("missing")
     p.button("Open Settings")
     p.wait_for_selector("dialog.settings[open]")
     p.close()
@@ -352,6 +355,34 @@ def test_places(open_page):
     p.close()
 
 
+def test_lifecycle(open_page):
+    p = open_page()
+    doc = p.suggest(CHANGES, blocks=[TEXT, "Another line."])
+    p.count(3)
+    p.saved()
+    p.js("(id) => void app.docs.close(id)", doc)
+    p.wait_for_selector("dialog[open]")
+    p.button("Keep in VocalInk")
+    p.wait("document.querySelector('#changes').hidden")
+    p.js("(id) => app.docs.open(id)", doc)
+    p.count(3)
+    # What another program or window changed is read anew.
+    p.js("(id) => { app.editor.replace({...app.docs.current, blocks: app.editor.blocks()}); app.emit('document', id) }", doc)
+    p.count(3)
+    p.cursor(len(TEXT) - len(" nobody answerd."))
+    p.js("app.editor.insertDictated('then')")
+    p.count(3)
+    equal("dictated words beside a change leave it", p.shown()["old"], ["colour", "very ", "answerd"])
+    check("and are written", "then" in p.texts()[0], p.texts())
+    # Stopped in another window: the next decision here finds out.
+    p.server.jobs.pop(doc)
+    p.panel("Accept:")
+    p.wait("document.querySelector('#changes').hidden")
+    equal("its suggestions go", p.shown(), {"old": [], "new": []})
+    equal("without an error", p.toasts(), "")
+    p.close()
+
+
 def test_modes(open_page):
     p = open_page()
     source = "A **bold** teh word and a [link](https://example.org/)."
@@ -410,6 +441,16 @@ def test_keyboard(open_page):
     check("Esc goes back to the text", p.js("Boolean(document.activeElement.closest('.vi-page'))"))
     p.panel("Accept:")
     p.count(0)
+    p.close()
+
+
+def test_nothing_found(open_page):
+    p = open_page()
+    p.suggest([])
+    equal("said plainly", p.inner_text(".changes-status"), "Nothing to change was found.")
+    p.js("void app.run('edit_with_ai')")
+    p.wait_for_selector("dialog.editing[open]")
+    p.key("Escape")
     p.close()
 
 
@@ -519,6 +560,7 @@ def test_screens(open_page):
     p.wait_for_timeout(300)
     wide = "document.body.scrollWidth <= document.body.offsetWidth"
     check("200 %: nothing runs out of the window", p.js(wide))
+    check("200 %: the button stays", p.is_visible("#formatbar [data-action=edit_with_ai]"))
     p.shot("200")
     p.js("app.view.set('size', '1')")
     p.set_viewport_size({"width": 360, "height": 740})
@@ -526,6 +568,7 @@ def test_screens(open_page):
     check("360 px: nothing runs out of the window", p.js(wide))
     check("360 px: the page stays usable", p.js("document.querySelector('#scroll').offsetHeight > 150"))
     p.shot("360")
+    check("360 px: the button stays", p.is_visible("#formatbar [data-action=edit_with_ai]"))
     p.js("void app.run('stop_editing')")
     p.wait_for_selector("dialog[open]")
     p.button("Stop and remove")
@@ -539,6 +582,158 @@ def test_screens(open_page):
     p.count(1)
     p.shot("rtl")
     p.close()
+
+
+# ------------------------------------------------------------------ the real server
+
+def real_server(tmp):
+    """The program with the shell script of tests/editing.rs in the place of the model."""
+    helper = re.search(r'const HELPER: &str = r#"(.*?)"#;', (run.ROOT / "tests" / "editing.rs").read_text(), re.S)[1]
+    spec = next(m for m in json.loads(subprocess.check_output([run.BINARY, "models"])) if m["id"] == "gemma-4-e4b")
+    (tmp / "bin").mkdir()
+    (tmp / "models").mkdir()
+    shutil.copy(run.BINARY, tmp / "bin" / "vocalink")
+    (tmp / "bin" / "vocalink-assistant").symlink_to("/bin/sh")
+    model = tmp / "models" / spec["files"][0]["name"]
+    model.write_text(helper)
+    # A file of the right size counts as downloaded.
+    os.truncate(model, spec["files"][0]["bytes"])
+    binary, run.BINARY = run.BINARY, tmp / "bin" / "vocalink"
+    os.environ["HELPER"] = str(tmp)
+    try:
+        return start_server(tmp)
+    finally:
+        run.BINARY = binary
+        del os.environ["HELPER"]
+
+
+def test_real(open_page):
+    """Page and server together: nothing of the editing is faked."""
+    if os.name == "nt":
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="vocalink-real-"))
+    server, port = real_server(tmp)
+    try:
+        key = (tmp / "data" / "session").read_text()
+        p = run.Page(open_page.browser, f"{address(port)}/?k={key}")
+        p.context.unroute("**/api/engines?*")
+        p.reload()
+        for mode in ("rich", "markdown", "text"):
+            real(p, tmp, mode)
+        p.close()
+    finally:
+        server.kill()
+        server.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def real(p, tmp, mode):
+    lines = ["It was teh first.", "Nothing wrong here.", "It was teh second."]
+    blocks = [{"style": "p", "runs": [{"text": t}]} for t in lines]
+    if mode == "rich":
+        blocks[0]["style"] = "h1"
+        blocks[2] = {"style": "p", "list": {"kind": "bullet", "level": 0}, "runs": [{"text": "It was teh second¹."}]}
+        lines[2] = "It was teh second¹."
+    fixed = [t.replace("teh", "the") for t in lines]
+    left = lambda: len(list((tmp / "data" / "editing").glob("*")))
+    status = lambda word: p.wait(f"document.querySelector('.changes-status')?.textContent.includes({json.dumps(word)})", 30)
+    pressed = lambda want: p.wait(f"document.querySelector('#formatbar [data-action=edit_with_ai]').getAttribute('aria-pressed') === '{want}'")
+    changes = lambda n: p.wait(f"app.editing.open === {n} && document.querySelectorAll('#changes li').length === {n}", 30)
+
+    def begin():
+        p.click("#formatbar [data-action=edit_with_ai]")
+        p.wait_for_selector("dialog.editing[open]")
+        p.button("Suggest changes")
+        p.wait("!document.querySelector('#changes').hidden && !document.querySelector('dialog[open]')")
+
+    def gone(what):
+        end = time.time() + 10
+        while left() and time.time() < end:
+            p.wait_for_timeout(50)
+        equal(f"{mode}: {what}: no files left", left(), 0)
+
+    p.js("([mode, blocks]) => app.docs.create({mode, title: 'Real', blocks})", [mode, blocks])
+    p.saved()
+    doc = p.doc()["id"]
+    (tmp / "hold").touch()
+    begin()
+    status(" words")
+    pressed("true")
+    p.shot("editing-running")
+    p.reload()
+    p.js("(id) => app.docs.open(id)", doc)
+    status(" words")
+    pressed("true")
+    p.locator("#changes").get_by_role("button", name="Pause").click()
+    status("Paused")
+    (tmp / "hold").unlink()
+    p.locator("#changes").get_by_role("button", name="Resume").click()
+    changes(2)
+    status("Finished. 2 suggestions")
+    pressed("false")
+    equal(f"{mode}: nothing is changed yet", p.stored(), lines)
+    p.locator("#changes li button", has_text="Accept").first.click()
+    changes(1)
+    p.saved()
+    p.reload()
+    p.js("(id) => app.docs.open(id)", doc)
+    changes(1)
+    p.locator("#changes li button", has_text="Reject").click()
+    changes(0)
+    gone("all decided")
+    equal(f"{mode}: one taken, one not", p.stored(), [fixed[0], lines[1], lines[2]])
+    p.js("app.editor.focus()")
+    p.key("Control+z")
+    changes(1)
+    end = time.time() + 10
+    while not left() and time.time() < end:
+        p.wait_for_timeout(50)
+    equal(f"{mode}: Undo brings the job back", left(), 1)
+    p.locator("#changes").get_by_role("button", name=re.compile("^Accept all")).click()
+    changes(0)
+    gone("accept all")
+    equal(f"{mode}: accepted", p.stored(), fixed)
+    p.js("app.editor.focus()")
+    p.key("Control+z")
+    changes(1)
+    # Stop, with one still open.
+    p.js("void app.editing.stop()")
+    p.wait_for_selector("dialog[open]")
+    p.button("Stop and remove")
+    gone("stopped")
+    # A new job on the same document shows its own changes, and can be stopped while it runs.
+    (tmp / "hold").touch()
+    begin()
+    pressed("true")
+    p.js("void app.editing.stop()")
+    p.wait("document.querySelector('#changes').hidden")
+    (tmp / "hold").unlink()
+    gone("stopped while running")
+    begin()
+    changes(1)
+    p.locator("#changes li button", has_text="Accept").click()
+    gone("done again")
+    equal(f"{mode}: what the new job found", p.stored(), fixed)
+    # Nothing to find.
+    begin()
+    status("Nothing to change was found.")
+    p.shot("editing-nothing")
+    p.locator("#changes").get_by_role("button", name="Close").click()
+    p.wait("document.querySelector('#changes').hidden")
+    # The model fails, and can be asked again.
+    p.js("app.docs.create({title: 'Broken', blocks: [{style: 'p', runs: [{text: 'It was teh end.'}]}]})")
+    p.saved()
+    (tmp / "dead").touch()
+    begin()
+    status("The assistant did not work")
+    p.shot("editing-model-fails")
+    (tmp / "dead").unlink()
+    p.locator("#changes").get_by_role("button", name="Try again").click()
+    changes(1)
+    p.js("void app.editing.stop()")
+    p.wait_for_selector("dialog[open]")
+    p.button("Stop and remove")
+    gone("the failed one")
 
 
 LONG = """() => {
@@ -615,6 +810,7 @@ def main():
                     opened.append(Page(browser, f"{address(port)}/?k={key}", **options))
                     return opened[-1]
 
+                open_page.browser = browser
                 try:
                     reset_prefs(port, key)
                     test(open_page)
