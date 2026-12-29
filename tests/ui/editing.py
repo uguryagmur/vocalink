@@ -35,10 +35,13 @@ class Server:
         # What the next job will find.
         self.next = []
         self.state = "done"
+        self.began, self.tells = 1000, True
 
     def job(self, doc, changes=None, state=None):
         changes = self.next if changes is None else changes
-        self.jobs[doc] = {"state": state or self.state, "words": 8200, "done": 1900, "seconds_left": 360, "changes": [
+        # `began` tells one job from the next; 0.2.0's server does not send it.
+        self.began += 1
+        self.jobs[doc] = {**({"began": self.began} if self.tells else {}), "state": state or self.state, "words": 8200, "done": 1900, "seconds_left": 360, "changes": [
             {"id": i + 1, "p": 0, "before": "", "after": "", "kind": "wording", "why": "it reads better", "state": "open", **c}
             for i, c in enumerate(changes)]}
 
@@ -86,6 +89,8 @@ class Server:
         if what == "/decide":
             if doc not in self.jobs:
                 return route.fulfill(status=400, json={"error": "this document is not being edited"})
+            if body.get("began") != self.jobs[doc].get("began"):
+                return route.fulfill(status=409, json={"error": "these suggestions are of an earlier time", "code": "other_job"})
             self.decided.append(body["changes"])
             for d in body["changes"]:
                 self.jobs[doc]["changes"][d["id"] - 1]["state"] = d["state"]
@@ -119,6 +124,10 @@ AFTER = "The color of the door was very red, and nobody answered."
 
 SHOWN = """() => ({old: [...document.querySelectorAll('.vi-page del.vi-del')].map(e => e.textContent),
                   new: [...document.querySelectorAll('.vi-page ins.vi-ins')].map(e => e.textContent)})"""
+
+
+# What a screen reader is told: nothing from inside a hidden panel.
+SAID = """[...document.querySelectorAll("p.sr-only[role=status]")].filter(e => !e.closest('[hidden]')).map(e => e.textContent).join()"""
 
 
 class Page(run.Page):
@@ -355,6 +364,75 @@ def test_places(open_page):
     p.close()
 
 
+def test_not_in_another_paragraph(open_page):
+    p = open_page()
+    blocks = ["I dont care.", "I dont know why nobody told me about the garden.", "And I dont mind."]
+    p.suggest([change(blocks[1], "dont", "do not", p=1)], blocks=blocks, state="running")
+    p.count(1)
+    p.js("void app.editing.stop()")
+    p.button("Stop and remove")
+    p.wait("document.querySelector('#changes').hidden")
+    # Both sides of it are edited before the change arrives.
+    for edited, found in (("I really do see it.", 0), ("I really dont see it.", 1), ("Then I dont know why nobody told me about the garden.", 1)):
+        doc = p.suggest([], blocks=blocks, state="running")
+        p.js("([a, b]) => app.editor.edit((tr) => { const at = tr.doc.child(0).nodeSize + 1; tr.insertText(b, at, at + a.length) })", [blocks[1], edited])
+        p.server.jobs[doc]["changes"] = [{"id": 1, "kind": "wording", "why": "x", "state": "open", **change(blocks[1], "dont", "do not", p=1)}]
+        p.server.jobs[doc]["state"] = "done"
+        p.wait("document.querySelector('.changes-status').textContent !== '' && !app.editing.busy")
+        p.count(found)
+        if found:
+            p.js("app.editing.acceptAll()")
+        equal(f"after “{edited}” only its own paragraph can change", p.texts(), [blocks[0], edited.replace("dont", "do not") if found else edited, blocks[2]])
+        p.server.jobs.pop(doc)
+    p.close()
+
+
+def test_two_jobs(open_page):
+    for tells in (False, True):
+        p = open_page()
+        p.server.tells = tells
+        doc = p.suggest([change(TEXT, "colour", "color")])
+        p.count(1)
+        p.panel("Accept:")
+        p.told(doc, ["accepted"])
+        p.panel("Close")
+        p.wait("document.querySelector('#changes').hidden")
+        after = TEXT.replace("colour", "color")
+        p.server.next = [change(after, "answerd", "answered")]
+        p.js("void app.run('edit_with_ai')")
+        p.wait_for_selector("dialog.editing[open]")
+        p.button("Suggest changes")
+        p.count(1)
+        p.js("app.editor.focus()")
+        p.key("Control+z")
+        p.key("Control+Shift+z")
+        p.count(1)
+        equal(f"began {tells}: Undo and Redo of the first job decide nothing in the second", [p.texts(), p.server.states(doc), p.shown()["old"]], [[after], ["open"], ["answerd"]])
+        if tells:
+            # Stopped and begun anew in another window.
+            p.server.job(doc, [change(after, "door", "gate"), change(after, "red", "blue")])
+            p.panel("Reject:")
+            p.count(2)
+            equal("a late decision decides nothing in another job", p.server.states(doc), ["open", "open"])
+            equal("the old suggestions go, those of the new job come", p.shown()["old"], ["door", "red"])
+            equal("quietly", p.toasts(), "")
+        p.close()
+
+
+def test_heard_while_hidden(open_page):
+    p = open_page()
+    p.suggest(CHANGES)
+    p.count(3)
+    p.panel("Hide")
+    p.wait("document.querySelector('#changes').hidden")
+    p.js("""() => { const live = document.querySelector("p.sr-only[role=status]"); live.textContent = "";
+        new MutationObserver(() => (window.heard = !live.closest("[hidden]"))).observe(live, { childList: true }) }""")
+    p.key("F8")
+    p.wait("window.heard !== undefined")
+    equal("F8 is read out as soon as it is pressed", p.js("window.heard"), True)
+    p.close()
+
+
 def test_lifecycle(open_page):
     p = open_page()
     doc = p.suggest(CHANGES, blocks=[TEXT, "Another line."])
@@ -410,7 +488,7 @@ def test_keyboard(open_page):
     p.key("F8")
     equal("F8 chooses, from the cursor on round", p.js("app.editor.currentChange"), 1)
     check("the page keeps the keyboard", p.js("Boolean(document.activeElement.closest('.vi-page'))"))
-    check("it is read out", "Replace “colour”" in p.inner_text("#changes [role=status]"), p.inner_text("#changes [role=status]"))
+    check("it is read out", "Replace “colour”" in p.js(SAID), p.js(SAID))
     p.key("F8")
     p.key("Shift+F8")
     equal("and back", p.js("app.editor.currentChange"), 1)
@@ -536,6 +614,24 @@ def test_rulesets(open_page):
     p.fill("#rules-text", "Keep every line.")
     p.button("Save")
     p.wait("document.querySelector('.rulesets').textContent.includes('Poems')")
+    refuse = lambda r: r.fulfill(status=400, json={"error": "The disk is full."}) if r.request.method != "GET" else r.fallback()
+    p.context.route("**/api/rulesets**", refuse)
+    for open_it in (lambda: press("Change: Poems"), lambda: p.locator(".rulesets").get_by_role("button", name="New rules…").click()):
+        open_it()
+        p.fill("#rules-name", "Songs")
+        p.fill("#rules-text", "Keep the rhyme.")
+        p.button("Save")
+        p.wait("document.querySelector('#toasts').textContent.includes('The disk is full.')")
+        equal("not stored: what was written stays", p.input_value("#rules-text"), "Keep the rhyme.")
+        p.context.unroute("**/api/rulesets**", refuse)
+        p.button("Save")
+        p.wait("!document.querySelector('#rules-text')")
+        check("and can be stored again", server.rules[-1]["name"] == "Songs", server.rules)
+        server.rules[-1]["name"] = "Poems"
+        p.js("app.emit('settings')")
+        p.wait("document.querySelector('.rulesets').textContent.includes('Poems')")
+        p.js("() => document.querySelector('#toasts').replaceChildren()")
+        p.context.route("**/api/rulesets**", refuse)
     p.shot("settings")
     p.close()
 

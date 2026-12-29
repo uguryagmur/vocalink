@@ -86,7 +86,7 @@ export function rulesetSection(app, { show }) {
     box.replaceChildren(
       h("p", { class: "muted" }, "Rules say what the assistant may suggest. Changes you accept are yours; the text never changes by itself."),
       h("ul", {}, rulesets.map(row)),
-      h("button", { type: "button", "data-do": "New", onclick: () => edit(null) }, "New rules…"),
+      h("button", { type: "button", "data-do": "New", onclick: () => edit(null).catch(app.report) }, "New rules…"),
       ...(jobs.length ? [h("h3", {}, "Suggestions waiting"), h("ul", {}, jobs.map((j) => h("li", {},
         h("div", { class: "about" }, h("b", { dir: "auto" }, j.title || "Untitled"),
           h("small", {}, ["waiting", "running"].includes(j.state) ? "Still being read" : `${j.open} to decide on`)),
@@ -101,7 +101,7 @@ export function rulesetSection(app, { show }) {
 
   async function edit(r) {
     const title = r ? "Change the rules" : "New rules";
-    const made = await dialog({ title, className: "ask sheet editing" }, (el, close) => {
+    const saved = await dialog({ title, className: "ask sheet editing" }, (el, close) => {
       const name = h("input", { type: "text", id: "rules-name", value: r?.name || "", required: true, maxlength: "80", autofocus: true });
       const about = h("input", { type: "text", id: "rules-about", value: r?.about || "", maxlength: "200" });
       const text = h("textarea", { id: "rules-text", rows: "10", required: true, maxlength: String(MOST) });
@@ -109,9 +109,19 @@ export function rulesetSection(app, { show }) {
       const level = h("select", { id: "rules-level" }, LEVELS.map(([value, label]) => h("option", { value }, label)));
       level.value = r?.level || "light";
       el.append(h("form", {
-        onsubmit: (e) => {
+        // What was written stays on the screen until it is stored.
+        onsubmit: async (e) => {
           e.preventDefault();
-          close({ name: name.value.trim(), about: about.value.trim(), text: text.value, level: level.value });
+          const store = el.querySelector("button[type=submit]");
+          if (store.disabled) return;
+          store.disabled = true;
+          const made = { name: name.value.trim(), about: about.value.trim(), text: text.value, level: level.value };
+          try {
+            close(await (r ? save(r, made) : create(made)));
+          } catch (e) {
+            app.report(e);
+            store.disabled = false;
+          }
         },
       },
         h("h2", {}, title),
@@ -122,8 +132,7 @@ export function rulesetSection(app, { show }) {
         h("div", { class: "buttons" }, h("button", { type: "button", onclick: () => close() }, "Cancel"),
           h("button", { type: "submit", class: "primary" }, "Save"))));
     });
-    if (!made) return;
-    const saved = r ? await save(r, made) : await create(made);
+    if (!saved) return;
     await draw([saved.id, "Change"]);
   }
 

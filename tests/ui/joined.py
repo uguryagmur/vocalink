@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "voice")]
 import run  # noqa: E402
+import editing  # noqa: E402
 import harness  # noqa: E402
 from run import BINARY, WRITE, address, check, equal, failed, model, reset_prefs, start_server  # noqa: E402
 from sound import speech_like, wav  # noqa: E402
@@ -416,6 +417,90 @@ def test_undo_keeps_what_was_typed(open_page):
     press(p, "Undo")
     p.wait("!app.editor.blocks().some(b => b.runs.some(r => r.text.includes('Rain')))")
     equal("Undo takes back only the assistant's words", p.texts(), ["One. Typed."])
+    p.close()
+
+
+def suggested(p):
+    """A document with three suggestions; returns its text."""
+    server = editing.Server()
+    p.context.route("**/api/docs/*/editing**", server.handle)
+    text = "The dor was red. Nobody answerd teh bell."
+    id = new(p, text)
+    p.saved()
+    server.job(id, [editing.change(text, a, b) for a, b in (("dor", "door"), ("answerd", "answered"), ("teh", "the"))])
+    p.js("(id) => app.prefs.set('editing', JSON.stringify([id]))", id)
+    p.js("(id) => app.emit('document', id)", id)
+    p.wait("app.editing.open === 3")
+    p.js("app.editing.next()")
+    p.js("app.editor.select({ from: app.editor.size - 1 })")
+    return text
+
+
+def test_undo_of_rejecting(open_page):
+    p = open_page()
+    text = suggested(p)
+    p.js("app.editor.focus()")
+    p.type(" My own new words.")
+    hear(p, "Reject this one and the next one, would you", [call("reject_change"), call("reject_change")])
+    equal("two rejected", p.js("app.editing.open"), 1)
+    press(p, "Undo")
+    equal("Undo brings both back, and what was typed stays", [p.js("app.editing.open"), p.texts()], [3, [text + " My own new words."]])
+    hear(p, "Reject this and delete the final sentence", [call("reject_change"), LAST])
+    equal("rejected and deleted", ["own" in p.texts()[0], p.js("app.editing.open")], [False, 2])
+    press(p, "Undo")
+    equal("both taken back, not more", [p.js("app.editing.open"), p.texts()], [3, [text + " My own new words."]])
+    p.close()
+
+
+def test_undo_after_a_decision(open_page):
+    p = open_page()
+    text = suggested(p)
+    hear(p, "Delete the first one", [call("delete", target={"unit": "sentence", "which": "first"})])
+    left = p.texts()
+    p.js("app.editing.next()")
+    p.js("app.editing.reject()")
+    equal("then one is rejected by key", p.js("app.editing.open"), 1)
+    press(p, "Undo")
+    equal("the card takes back nothing else", [p.texts(), p.js("app.editing.open")], [left, 1])
+    check("and does not say it did", "Undone." not in p.toasts() and "changed since" in p.toasts(), p.toasts())
+    p.js("app.editor.undo()")
+    press(p, "Undo")
+    equal("once that is undone, it can", p.texts(), [text])
+    p.close()
+
+
+def test_another_document_during_the_second_step(open_page):
+    p = open_page()
+    alpha = new(p, "One.", title="Alpha")
+    beta = new(p, "Two.", title="Beta")
+    for then in (call("rename_document", title="Winter"), call("set_paper", value="letter")):
+        p.js("(id) => app.docs.show(id)", alpha)
+        p.fake.ai.calls.append([call("other_command", what="a wish")])
+        p.fake.ai.hold.clear()
+        p.context.route("**/api/assistant", lambda r: r.fulfill(json={"calls": [call("other_command", what="a wish")], "warning": None})
+                        if not r.request.post_data_json.get("other") else p.fake.ai.held.append(r))
+        p.js("() => void (window.job = app.assistant.handle({docId: app.docs.current.id, lang: 'en', text: 'Change it, would you.', raw: 'Change it, would you.'}))")
+        wait_held(p)
+        p.js("(id) => app.docs.show(id)", beta)
+        p.fake.ai.held.pop().fulfill(json={"calls": [then], "warning": None})
+        p.js("job")
+        equal(f"{then['tool']}: not on the document shown meanwhile", p.js("app.docs.tabs.map(d => [d.title, d.settings.page])"), [["Alpha", "a4"], ["Beta", "a4"]])
+        check("and it says so", "You changed documents" in p.toasts(), p.toasts())
+    p.close()
+
+
+def test_choosing_a_recording_by_voice(open_page):
+    p = open_page()
+    new(p, "One.")
+    p.js("() => { HTMLInputElement.prototype.click = function () { window.clicked = navigator.userActivation.isActive; } }")
+    p.fake.ai.calls += [[call("other_command", what="a sound file")], [call("write_down")]]
+    p.js("() => void (window.job = app.assistant.handle({docId: app.docs.current.id, lang: 'en', text: 'Use my file, would you.', raw: 'Use my file, would you.'}))")
+    asks(p, "Choose a recording")
+    equal("nothing is opened that the browser would refuse", p.js("window.clicked"), None)
+    p.button("Yes")
+    p.js("job")
+    equal("opened by a click", p.js("window.clicked"), True)
+    check("the card does not say it is written down", "Choose the file" in p.toasts(), p.toasts())
     p.close()
 
 

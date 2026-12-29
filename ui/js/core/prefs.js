@@ -2,7 +2,7 @@
 // to the browser is another page, finds them; the browser's copy is what is read.
 // The keys of the old page stay readable.
 
-import { api } from "./api.js";
+import { api, onRenewed } from "./api.js";
 
 const PREFIX = "vocalink.";
 const own = () => Object.keys(localStorage).filter((k) => k.startsWith(PREFIX));
@@ -45,6 +45,9 @@ try {
 } catch (e) {
   console.warn(`settings of the page: ${e.message}`);
 }
+
+// What the server refused while it did not know this page.
+onRenewed(() => unsent.size && send());
 
 export const prefs = {
   get: (key) => localStorage.getItem(PREFIX + key) ?? undefined,

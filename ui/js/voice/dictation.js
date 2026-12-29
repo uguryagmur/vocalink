@@ -25,6 +25,11 @@ export function createDictation(app) {
   // Passages that are not written yet, to be tried again: [sound, passage].
   // Those without a number are not stored, and only here.
   let unsent = [];
+  // What was said of them, to be closed when they are tried.
+  let cards = [];
+  // Recordings that are being written down ("doc/n" -> false), or whose words are
+  // in the document while the server may still list them (true): never twice.
+  const taken = new Map();
   // Raised by stop(), so that a microphone still being opened is let go.
   let opening = 0;
   // Reading aloud holds the microphone, so that it does not hear itself.
@@ -198,6 +203,7 @@ export function createDictation(app) {
     const answer = await app.api(`/api/docs/${passage.docId}/recordings`, { method: "POST", body: wav });
     if (answer?.stored !== true) throw new Error("it was not stored");
     passage.n = answer.n;
+    taken.set(`${passage.docId}/${passage.n}`, false);
   }
 
   async function transcribe(passage) {
@@ -233,8 +239,21 @@ export function createDictation(app) {
   // server to know that its words are: it is told. Not told, it keeps the
   // recording longer, so a failure needs no message.
   const dealtWith = (docId, recording) => {
-    if (recording) app.docs.dealtWith(docId, [recording]).catch(() => {});
+    if (!recording) return;
+    taken.set(`${docId}/${recording}`, true);
+    app.docs.dealtWith(docId, [recording]).catch(() => {});
   };
+  function take(docId, n) {
+    const key = `${docId}/${n}`;
+    if (taken.get(key)) {
+      dealtWith(docId, n);
+      throw new Error("The words of that recording are in the document already.");
+    }
+    if (taken.has(key)) throw new Error("That recording is being written down already.");
+    taken.set(key, false);
+  }
+  // Its words are not written: it can be tried again.
+  const release = (docId, n) => void (taken.get(`${docId}/${n}`) === false && taken.delete(`${docId}/${n}`));
 
   function missed(passage) {
     lost.push(passage.docId);
@@ -242,15 +261,22 @@ export function createDictation(app) {
     app.editor.forgetDictated();
   }
 
-  const retry = () => unsent.splice(0).forEach((args) => send(...args));
+  function retry(which = () => true) {
+    const now = unsent.filter(which);
+    unsent = unsent.filter((args) => !now.includes(args));
+    if (!unsent.length) cards.splice(0).forEach((card) => card.close());
+    for (const [sound, passage] of now) send(sound, passage);
+  }
+  // Refused only because VocalInk was started again: nobody has to press for that.
+  app.on("renewed", () => retry(([, , code]) => code === "locked"));
   // What a failed passage says, with the way to try again. One message stands
   // for all of a kind, and its button tries all there are.
-  function keep(sound, passage, text) {
-    unsent.push([sound, passage]);
-    say(text, [{ label: "Try again", run: retry }],
+  function keep(sound, passage, text, code) {
+    unsent.push([sound, passage, code]);
+    cards.push(say(text, [{ label: "Try again", run: () => retry() }],
       // Closed: what is stored is not to be sent with a later one. What is not
       // stored is only here, and stays.
-      () => (unsent = unsent.filter(([, p]) => p.n === undefined)));
+      () => (unsent = unsent.filter(([, p]) => p.n === undefined))));
   }
   const NOTHING = "One passage had no words to write down.";
 
@@ -262,6 +288,7 @@ export function createDictation(app) {
     waiting.set(ticket, passage.docId);
     passage.ticket = ticket;
     const stored = passage.n === undefined ? Promise.resolve(wav).then((audio) => store(audio, passage)) : Promise.resolve();
+    if (passage.n !== undefined) taken.set(`${passage.docId}/${passage.n}`, false);
     stored.catch(() => {}); // said when its turn comes
     // Not for long: the words should follow the voice. A service on the
     // internet may first ask the user, so there they go one at a time.
@@ -293,8 +320,9 @@ export function createDictation(app) {
       } catch (e) {
         missed(passage);
         keep(wav, passage, `Could not write one passage (${e.message}). ` + (passage.n === undefined
-          ? "It is only in this window: do not close it, and try again." : "Its recording is kept, under “Recordings not written down” in the library."));
+          ? "It is only in this window: do not close it, and try again." : "Its recording is kept, under “Recordings not written down” in the library."), e.code);
       } finally {
+        release(passage.docId, passage.n);
         waiting.delete(ticket);
         unwritten.delete(ticket);
         emit();
@@ -310,11 +338,28 @@ export function createDictation(app) {
     stop,
     // Sound that is not stored yet and only in this window.
     get holding() { return unsent.filter(([, p]) => p.n === undefined).length; },
-    retry,
-    // Writes down a stored recording; null when the user would not send it.
-    async again(docId, lang, n) {
-      const reply = await transcribe({ ...settled(docId, lang, false), commands: 0, smart: "", n });
-      return reply && { ...reply, written: () => dealtWith(docId, n) };
+    retry: () => retry(),
+    // Whether that recording is being written down, or was a moment ago.
+    underway: (docId, n) => taken.has(`${docId}/${n}`),
+    // Writes down a stored recording with `write(words)`. Returns its words; null
+    // when the user would not send it.
+    async again(docId, lang, n, write) {
+      take(docId, n);
+      // Its own card must not write it a second time.
+      unsent = unsent.filter(([, p]) => p.docId !== docId || p.n !== n);
+      if (!unsent.length) cards.splice(0).forEach((card) => card.close());
+      try {
+        const reply = await transcribe({ ...settled(docId, lang, false), commands: 0, smart: "", n });
+        if (!reply) return null;
+        const words = reply.text.trim();
+        if (words) {
+          await write(words);
+          dealtWith(docId, n);
+        }
+        return words;
+      } finally {
+        release(docId, n);
+      }
     },
     // Writes down the passages of a sound file for document `docId`; null when
     // the user would not send them. Words are left as they were heard.
@@ -323,7 +368,8 @@ export function createDictation(app) {
       return async (wav) => {
         const one = { ...passage };
         await store(wav, one);
-        const reply = await transcribe(one);
+        // The caller writes the words at once.
+        const reply = await transcribe(one).finally(() => release(docId, one.n));
         // Said yes for one file: not asked again for each passage of it.
         passage.agreed ||= one.agreed;
         // Not sent: the user has the file, so nothing of it is kept.

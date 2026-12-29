@@ -1,6 +1,6 @@
 // Suggestions of the AI: asking for them, deciding on them, and their rules.
 
-import { TARGET, backToDocument, object, oneOf, open, quoted, span, stateOf, subject, text } from "./base.js";
+import { TARGET, backToDocument, object, oneOf, open, quoted, sameAs, span, stateOf, subject, text } from "./base.js";
 
 const { list, action } = subject();
 
@@ -26,7 +26,7 @@ add("edit_with_ai", "Suggest changes…", "Proofread or edit: suggest changes on
       const { from, to } = stateOf(app), back = backToDocument(app);
       return async () => (await back(), app.editor.select({ from, to }));
     },
-    parameters: async (app) => object({ ruleset: oneOf(...await names(app)), strategy: oneOf("quick", "careful", "thorough"), target: TARGET }),
+    parameters: async (app, cloud) => object({ ruleset: cloud ? text : oneOf(...await names(app)), strategy: oneOf("quick", "careful", "thorough"), target: TARGET }),
   });
 add("next_change", "Next suggestion", "Go to the next suggested change.", (app) => app.editing.next(),
   { keys: ["F8"], mac: ["mod+alt+BracketRight"], when: waiting });
@@ -34,30 +34,30 @@ add("previous_change", "Previous suggestion", "Go to the previous suggested chan
   { keys: ["shift+F8"], mac: ["mod+alt+BracketLeft"], when: waiting });
 
 // Rejecting is a step of the history that leaves the text as it is, so its Undo is
-// not found by comparing texts. `decided`: the page as this left it.
+// not found by comparing texts. `after`: the page as this left it.
 const decide = (all, how) => async (app, args, voice) => {
   const before = app.editing.open;
   const said = await app.editing[how + (all ? "All" : "")]();
   if (app.editing.open === before) return voice ? "This is the suggestion. Say it again to decide" : "";
-  args.decided = stateOf(app).doc;
+  args.after = [stateOf(app).doc, app.editor.decided];
   return voice ? said || (how === "accept" ? "Accepted the suggestion" : "Rejected the suggestion") : "";
 };
 const unreject = (app, args) => () => {
-  if (!args.decided) return;
-  if (!stateOf(app).doc.eq(args.decided)) throw new Error("the page was changed since");
+  if (!args.after) return;
+  if (!sameAs(app, ...args.after)) throw new Error("the page was changed since");
   app.editor.undo();
 };
 add("accept_change", "Accept suggestion", "Accept the chosen suggested change.", decide(false, "accept"),
   { keys: ["mod+alt+A"], edits: true, when: waiting, effect: "text" });
 add("reject_change", "Reject suggestion", "Reject the chosen suggested change.", decide(false, "reject"),
-  { keys: ["mod+alt+R"], edits: true, when: waiting, on: "document", revert: unreject });
+  { keys: ["mod+alt+R"], edits: true, when: waiting, history: true, effect: "document", on: "document", revert: unreject });
 add("accept_all_changes", "Accept all suggestions", "Accept every suggested change.", decide(true, "accept"), { when: waiting, effect: "text" });
-add("reject_all_changes", "Reject all suggestions", "Reject every suggested change.", decide(true, "reject"), { when: waiting, on: "document", revert: unreject });
+add("reject_all_changes", "Reject all suggestions", "Reject every suggested change.", decide(true, "reject"), { when: waiting, history: true, effect: "document", on: "document", revert: unreject });
 add("stop_editing", "Stop suggesting changes", "Stop the suggestions and remove those not decided.", async (app, args, voice) => {
   // It asks when some are still open.
   await app.editing.stop();
   return voice ? (app.editing.active ? "The suggestions stay" : "Stopped the suggestions") : "";
-}, { when: (app) => Boolean(app.editing?.active) });
+}, { effect: "document", when: (app) => Boolean(app.editing?.active) });
 add("rulesets", "Rules for suggestions…", "Show the rules for suggested changes, to look at or change them.",
   (app) => void app.show("settings/editing"), { when: undefined });
 
@@ -65,14 +65,14 @@ add("rulesets", "Rules for suggestions…", "Show the rules for suggested change
 
 // What the buttons of the settings do. They have no key and are not in the palette:
 // without a name there is nothing they could act on.
-const rules = (id, title, does, properties, required, run) => add(id, title, does, async (app, args) => {
+const rules = (id, title, does, properties, required, run, confirm) => add(id, title, does, async (app, args) => {
   const all = (await app.api("/api/editing")).rulesets;
   const said = await run(app, args, all);
   // The settings show them, if they are open.
   app.emit("settings");
   return said;
 }, {
-  palette: false, when: undefined, parameters: object(properties, required),
+  palette: false, when: undefined, parameters: object(properties, required), confirm,
   revert: (app, args) => async () => {
     if (!args.back) return;
     await args.back();
@@ -87,7 +87,7 @@ const LEVEL = { ...oneOf("mistakes", "light", "free"), description: "how far cha
 
 function named(all, name) {
   const wanted = String(name || "").trim().toLocaleLowerCase();
-  const exact = all.filter((r) => [r.id, r.name.toLocaleLowerCase()].includes(wanted));
+  const exact = all.filter((r) => r.name.toLocaleLowerCase() === wanted);
   const found = exact.length ? exact : all.filter((r) => wanted && r.name.toLocaleLowerCase().includes(wanted));
   if (found.length !== 1) throw new Error(`Say which rules: ${all.map((r) => quoted(r.name)).join(", ")}.`);
   return found[0];
@@ -133,6 +133,10 @@ rules("delete_rules", "Delete rules for suggestions", "Delete the rules for sugg
     await remove(app, old);
     args.back = () => (old.shipped ? change(app, old, fields(old)) : create(app, { id: old.id, ...fields(old) }));
     return old.shipped ? `The rules ${quoted(old.name)} are as VocalInk shipped them` : `Deleted the rules ${quoted(old.name)}`;
+  }, async (app, args) => {
+    const old = named((await app.api("/api/editing")).rulesets, args.name);
+    if (old.shipped) return old.changed ? `Put the rules “${old.name}” back as VocalInk shipped them?` : "";
+    return `Delete the rules “${old.name}”?`;
   });
 
 export default list;

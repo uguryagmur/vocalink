@@ -158,7 +158,12 @@ action({ id: "previous_tab", title: "Previous document", keys: ["alt+PageUp", "m
 action({
   id: "write_down", title: "Write down a recording…", palette: true, effect: "document",
   ai: { does: "Choose a sound file and write down what is said in it." },
-  run: async (app) => void (await import("../voice/recordings.js")).choose(app) || "",
+  // A browser lets a page choose a file only right after a click: this is it.
+  confirm: () => "Choose a recording to write down?",
+  run: async (app, args, voice) => {
+    (await import("../voice/recordings.js")).choose(app);
+    return voice ? "Choose the file with the recording" : "";
+  },
 });
 
 // These three have their buttons in the library and at the tabs.
