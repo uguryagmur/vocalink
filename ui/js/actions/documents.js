@@ -188,7 +188,10 @@ action({
   revert: (app) => {
     const { tabs, current } = app.docs;
     const at = tabs.findIndex((d) => d.id === current.id);
-    return () => app.docs.move(current.id, at);
+    return () => {
+      if (!app.docs.tabs.some((d) => d.id === current.id)) return "The document was closed meanwhile, so no tab was moved.";
+      app.docs.move(current.id, at);
+    };
   },
   run: (app, { to }) => {
     const { tabs, current } = app.docs;

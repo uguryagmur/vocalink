@@ -42,8 +42,9 @@ Each release takes its notes from its section here.
 - A recording could be called kept when it was not stored.
 - Find no longer stalls in a long book.
 - If VocalInk was started again, a browser tab left open saves its text as soon as
-  VocalInk is opened again in that browser. A tab still open from 0.2.0 cannot do
-  this: copy its text before you close it.
+  VocalInk is opened again in that browser. If its message stays, copy your text
+  into the new window. A tab still open from 0.2.0 cannot do this: copy its text
+  before you close it.
 - Undo on a card takes back only what that instruction did.
 - A document damaged on the disk while it is open is saved as a copy.
 - A full disk no longer leaves half an export.

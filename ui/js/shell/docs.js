@@ -13,7 +13,7 @@ const SOUND = /\.(wav|mp3|m4a|ogg|oga|opus|flac|aac|weba)$/i;
 export function createDocs(app) {
   // id -> { doc, changes, saved, timer, chain }
   const open = new Map();
-  let order = [], current = null, quitting = false;
+  let order = [], current = null, quitting = false, stopped = false;
 
   const entryOf = (id = current) => open.get(id);
   const hasText = (id) => app.editor.blocks(id).some((b) => b.runs.some((r) => r.text.trim()));
@@ -326,6 +326,8 @@ export function createDocs(app) {
 
   // Files opened from outside, in the Finder.
   async function takePending() {
+    // A tab that says it has stopped may get the secret of a new start.
+    if (stopped) return;
     const { docs, notes: failures, about } = await app.api("/api/files/pending");
     notes(failures);
     for (const id of docs) {
@@ -511,6 +513,7 @@ export function createDocs(app) {
       await app.api("/api/quit", { method: "POST" }).catch((e) => {
         if (e.code !== "gone") throw e;
       });
+      stopped = true;
       // Hidden, not removed: what still comes in is drawn into the page.
       for (const el of document.body.children) el.hidden = true;
       document.body.append(h("p", { class: "stopped" }, "VocalInk has stopped. You can close this window."));

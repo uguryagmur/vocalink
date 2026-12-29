@@ -7,6 +7,9 @@ import {
 
 const { list, action } = subject();
 
+// Reading ends by itself; "Undone" would then not be true.
+const ifReading = (app, back) => () => (app.reading.on ? void back() : "Reading has ended.");
+
 action({
   id: "read_aloud", effect: "view",
   would: ({ target }) => (target ? `Read ${named(target)} aloud` : "Read aloud"), title: "Read aloud from here", keys: ["mod+4"], word: ["alt+shift+4"], wordMac: ["ctrl+shift+4"], palette: true, when: open,
@@ -14,7 +17,7 @@ action({
   variants: ["sentence", "paragraph", "chapter", "here", "selection"].flatMap((scope, i) => scope === "here" ? [] :
     // ⌥ types [ ] | \\ on many Mac keyboards, so there it is ⌃.
     [{ title: `Read aloud: ${scope}`, keys: ["mod+" + (i + 1)], word: ["alt+shift+" + (i + 1)], wordMac: ["ctrl+shift+" + (i + 1)], args: { scope } }]),
-  revert: (app) => () => app.reading.stop(),
+  revert: (app) => ifReading(app, () => app.reading.stop()),
   run: async (app, { target, scope = "here" }, voice) => {
     if (!app.reading) throw new Error("Reading aloud is not available.");
     await app.reading.start(target ? app.editor.resolve(target) : scope);
@@ -75,7 +78,7 @@ async function rate(app, value) {
 const reading = (app) => app.reading.on;
 
 action({ id: "pause_reading", title: "Pause or resume reading", keys: ["mod+shift+Space"], word: ["alt+shift+P"], wordMac: ["mod+shift+Space"], palette: true, when: reading, effect: "view",
-  ai: { does: "Pause reading aloud, or go on with it." }, revert: (app) => () => app.reading.pause(), run: (app) => void app.reading.pause() || "" });
+  ai: { does: "Pause reading aloud, or go on with it." }, revert: (app) => ifReading(app, () => app.reading.pause()), run: (app) => void app.reading.pause() || "" });
 
 action({ id: "read_next", title: "Next sentence while reading", keys: ["alt+ArrowDown"], palette: true, when: reading, effect: "view", ai: { does: "While reading aloud: on to the next sentence." }, run: (app) => void app.reading.skip(1) || "" });
 

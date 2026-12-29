@@ -89,7 +89,8 @@ VERSION`, ProseMirror by `tools/vendor-prosemirror.sh`, Rust by the version in
 
 Write what users will notice under `## Next` in `CHANGELOG.md`, spelled exactly
 so. The monthly workflow turns what is new there since the last release into
-the section of the version; without anything new, it lists the commit messages. The
+the section of the version, under the same headings (`**Fixed**` and such);
+without anything new, it lists the commit messages. The `## Next`
 heading stays on `main`; entries that are out may be deleted there at any time.
 
 ## Each month
@@ -101,8 +102,11 @@ count).
 
 1. In the pull request, open `CHANGELOG.md` and put the new section into plain
    words: it becomes the release notes. Commit on `monthly-release`.
-2. Merge the pull request. Your merge starts the release (a pull request made
-   by a workflow starts no checks of its own; that is why it looks at main's).
+2. Merge the pull request with a merge commit, not squashed or rebased: the next
+   month knows what is out by where `main` and `release` last met, which only a
+   merge commit moves, so last month's notes would be told again. Your merge
+   starts the release (a pull request made by a workflow starts no checks of its
+   own; that is why it looks at main's).
 3. When the "Release" run is done, try the downloads from the website.
 
 While that pull request is open, the workflow leaves it alone, so that your notes
@@ -136,6 +140,10 @@ workflow; "dry run" only shows what it would propose).
   files are built and added.
 - A "Publish" step failed and left a draft release: run it again. A draft of the
   same commit is completed, one of older code is replaced.
+- A "Publish" step failed after the release was public, and it is incomplete (a
+  file, its line in `SHA256SUMS`, the notes or "latest" is missing): "Re-run
+  failed jobs" of that run. "Run workflow" does not repair it, as it skips
+  systems whose files are there.
 - A release is not "latest" because a system is missing for good: repair and
   release the next version, or on GitHub edit the release and tick "Set as the
   latest release" (then the website has no download for that system).

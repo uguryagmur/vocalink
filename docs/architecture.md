@@ -185,7 +185,8 @@ breaks this.
 
 **Two steps.** The first question has the `voice` tools and `other_command
 {what}`. When chosen, a second request (`other: true`) lists the other actions and
-`set_…` options, with what is open (not sent to a cloud service); a grammar allows
+`set_…` options, with what is open (not sent to a cloud service, which also gets
+only the type of an option marked `private` in `options.js`); a grammar allows
 only those. A wish that says a title plainly ("focus mode") needs no model. The
 server only returns calls: the page runs them (`perform` in `actions.js`), and
 asks first for `effect: "outside"` or an entry's `confirm`.

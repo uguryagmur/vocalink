@@ -1,6 +1,6 @@
 // Suggestions of the AI: asking for them, deciding on them, and their rules.
 
-import { TARGET, backToDocument, object, oneOf, open, quoted, sameAs, span, stateOf, subject, text } from "./base.js";
+import { TARGET, object, oneOf, open, quoted, sameAs, span, stateOf, subject, text } from "./base.js";
 
 const { list, action } = subject();
 
@@ -21,11 +21,8 @@ add("edit_with_ai", "Suggest changes…", "Proofread or edit: suggest changes on
       target = "selection";
     } else if (target?.unit) target = "document";
     void app.editing.start({ ...args, target }).catch(app.report);
+  // No revert: it only opens a dialog, so an Undo would have nothing to take back.
   }, {
-    revert: (app) => {
-      const { from, to } = stateOf(app), back = backToDocument(app);
-      return async () => (await back(), app.editor.select({ from, to }));
-    },
     parameters: async (app, cloud) => object({ ruleset: cloud ? text : oneOf(...await names(app)), strategy: oneOf("quick", "careful", "thorough"), target: TARGET }),
   });
 add("next_change", "Next suggestion", "Go to the next suggested change.", (app) => app.editing.next(),

@@ -134,12 +134,12 @@ const SET = "set_";
 // More values than this are left to the words of the user, and looked up.
 const FEW = 13;
 
-async function valueOf(app, option) {
+async function valueOf(app, option, cloud) {
   if (option.kind === "number") {
     const [minimum, maximum] = await option.values(app);
     return { type: "integer", minimum, maximum };
   }
-  const values = option.kind || option.lookup ? [] : await option.values(app);
+  const values = option.kind || option.lookup || (cloud && option.private) ? [] : await option.values(app);
   if (!values.length || values.length > FEW) return { type: "string" };
   // Words where the value is a code or an id; steps first, they are said most.
   return { enum: [...(option.steps || []), ...values.map(([v, words]) => (v.length > 1 || !Number.isNaN(+v) ? v : words))] };
@@ -159,7 +159,7 @@ function refusals() {
 
 // The other functions and settings, as the assistant is told in the second step.
 // The same whatever is open, so that a model reads it once. `cloud`: told to a
-// service, which gets no names the user has given.
+// service, which gets no names the user has given and nothing about the computer.
 export async function others(app, cloud = false) {
   const list = [];
   for (const { id, ai } of actions) {
@@ -171,7 +171,7 @@ export async function others(app, cloud = false) {
     if (option.ai) continue;
     const { id, title, about } = option;
     list.push({ name: SET + id, description: about ? `${title}: ${about}.` : `${title}.`,
-      parameters: { type: "object", properties: { value: await valueOf(app, option) }, required: ["value"] } });
+      parameters: { type: "object", properties: { value: await valueOf(app, option, cloud) }, required: ["value"] } });
   }
   for (const [name, , titles] of refusals()) {
     const network = name === "cannot_network" ? "Going online, services, API keys, addresses: " : "";
