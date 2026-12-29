@@ -21,7 +21,8 @@ To remove your data too, delete these folders:
     ~/.local/share/vocalink    downloaded models, window settings
     ~/VocalInk                 your writing and recordings
 (.local is hidden: press Ctrl+H in your file manager to see it.)
-Files you saved elsewhere stay.
+Files you saved elsewhere stay. The window's cache may be left in
+~/.cache/vocalink; it holds none of your writing and may be deleted.
 
 TRY IT WITHOUT INSTALLING
     ./vocalink

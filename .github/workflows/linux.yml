@@ -17,6 +17,12 @@ on:
 permissions:
   contents: read
 
+# A newer push of a branch ends the run of the older one. A release calls this
+# with `ref`: that run has a group of its own and is never ended.
+concurrency:
+  group: linux-${{ inputs.ref && github.run_id || github.ref }}
+  cancel-in-progress: ${{ !inputs.ref }}
+
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -47,18 +53,18 @@ jobs:
       # A speech model that writes down espeak-ng's voice well, and the assistant
       # for a computer of this size.
       - name: Get the models
-        run: |
-          mkdir -p "$RUNNER_TEMP/models"
-          get() { curl -sfL -o "$RUNNER_TEMP/models/$2" "https://huggingface.co/$1/resolve/main/$2"; }
-          get handy-computer/cohere-transcribe-2.0-gguf cohere-transcribe-2.0-Q8_0.gguf
-          get unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-Q4_K_M.gguf
+        run: tools/get-models.sh "$RUNNER_TEMP/models" cohere-transcribe-2.0 qwen3.5-4b
 
       - name: All tests
         run: |
           export VOCALINK_PYTHON="$RUNNER_TEMP/py/bin/python" VOCALINK_MODELS="$RUNNER_TEMP/models"
           ./test.sh 2>&1 | tee test.log
           code=${PIPESTATUS[0]}
-          # Nothing may be left out here without it being seen.
-          grep -o 'SKIPPED.*' test.log | sort -u | sed 's/^/::warning::/'
+          # Nothing may be left out here but what this list names: a test of
+          # privacy that is skipped would else vanish from a green release.
+          allowed='SKIPPED real transcription: no .*/nemotron-'
+          if grep -ohE '(SKIPPED|SKIP  ).*' test.log | sort -u | grep -vE "$allowed" | sed 's/^/::error::/' | grep .; then
+            exit 1
+          fi
           exit "$code"
         shell: bash {0}

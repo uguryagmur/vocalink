@@ -6,8 +6,13 @@ Set-Location (Join-Path $PSScriptRoot '..')
 
 # The speech engine would otherwise be compiled for the processor of the building
 # computer and crash on others.
-$env:TRANSCRIBE_CMAKE_ARGS = '-DGGML_NATIVE=OFF'
-cargo build --release -p vocalink -p vocalink-assistant
+$env:TRANSCRIBE_CMAKE_ARGS = '-DGGML_NATIVE=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded'
+# Microsoft's C++ runtime is built into the programs: not every computer has its
+# DLLs, and shipping them with a GPL program would need a permission of its own.
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
+$env:LLAMA_STATIC_CRT = '1'
+$env:CMAKE_MSVC_RUNTIME_LIBRARY = 'MultiThreaded'
+cargo build --release --locked -p vocalink -p vocalink-assistant
 $target = if ($env:CARGO_TARGET_DIR) { "$env:CARGO_TARGET_DIR\release" } else { 'target\release' }
 $found = Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1
 $version = $found.Matches[0].Groups[1].Value
@@ -19,15 +24,6 @@ Copy-Item "$target\vocalink.exe", "$target\vocalink-assistant.exe", 'LICENSE', '
 # Else Python reads cargo's output in the Windows code page and fails on a name.
 $env:PYTHONUTF8 = '1'
 python tools\third-party.py "$stage\THIRD-PARTY.txt"
-
-# Microsoft's C++ libraries, next to the programs: not every computer has them,
-# and installing them for everybody would need an administrator.
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$studio = & $vswhere -latest -property installationPath
-$crt = Get-ChildItem "$studio\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory |
-    Sort-Object FullName | Select-Object -Last 1
-if (-not $crt) { throw 'the Visual C++ libraries were not found' }
-Copy-Item "$($crt.FullName)\msvcp140*.dll", "$($crt.FullName)\vcruntime140*.dll" $stage
 
 Compress-Archive -Force -Path $stage -DestinationPath 'dist\VocalInk-windows-x64.zip'
 

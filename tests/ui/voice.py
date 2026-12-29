@@ -1215,6 +1215,7 @@ def main():
         raise SystemExit(f"FAIL build first: {BINARY} is missing")
     write = "--write-tools" in sys.argv
     names = [a for a in sys.argv[1:] if "/" not in a and not a.startswith("-")]
+    assert all("test_" + n in globals() for n in names), f"no such test among {names}"
     tests = [f for n, f in globals().items() if n.startswith("test_") and (not names or n[5:] in names)]
     # "2/3": the second of three equal parts, so that parts can run side by side.
     for part in [a for a in sys.argv[1:] if "/" in a]:

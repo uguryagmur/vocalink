@@ -16,6 +16,12 @@ on:
 permissions:
   contents: read
 
+# A newer push of a branch ends the run of the older one. A release calls this
+# with `ref`: that run has a group of its own and is never ended.
+concurrency:
+  group: windows-${{ inputs.ref && github.run_id || github.ref }}
+  cancel-in-progress: ${{ !inputs.ref }}
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -24,6 +30,13 @@ jobs:
       # Short: the engines' builds pass Windows' limit for the length of paths.
       CARGO_TARGET_DIR: 'C:\t'
       CARGO_HOME: 'C:\c'
+      # Microsoft's C++ runtime is built into the programs, so that none of its
+      # DLLs is shipped: for Rust, and for each of the two C++ engines. The same
+      # as in windows/package.ps1, so that they are compiled once.
+      RUSTFLAGS: -C target-feature=+crt-static
+      LLAMA_STATIC_CRT: '1'
+      CMAKE_MSVC_RUNTIME_LIBRARY: MultiThreaded
+      TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
     defaults:
       run:
         shell: bash
@@ -41,18 +54,12 @@ jobs:
           git checkout -q FETCH_HEAD
 
       - name: Tests
-        env:
-          TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
-        run: cargo test --release --workspace --no-fail-fast -- --nocapture
+        run: cargo test --release --locked --workspace --no-fail-fast -- --nocapture
 
       - name: Clippy
         # Also when a test failed: one run, all there is to know.
         if: ${{ !cancelled() }}
-        env:
-          TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
-        run: |
-          rustup component add clippy
-          cargo clippy --release --workspace --all-targets -- -D warnings
+        run: cargo clippy --release --locked --workspace --all-targets -- -D warnings
 
       - name: Build the installer and the zip
         shell: pwsh
@@ -64,6 +71,10 @@ jobs:
           for program in dist/VocalInk/*.exe; do
             echo "== $program"
             MSYS_NO_PATHCONV=1 "$dumpbin" /nologo /dependents "$program" | grep -i '\.dll' | tr -d ' \r' | while read -r dll; do
+              # The C++ runtime is linked in: this computer has its DLLs, others may not.
+              if grep -qiE '^(msvcp|vcruntime|vcomp|concrt|ucrtbased|msvcrtd)' <<<"$dll"; then
+                echo "needs Microsoft's runtime: $dll"; exit 1
+              fi
               [ -e "dist/VocalInk/$dll" ] && continue
               [ -e "/c/Windows/System32/$dll" ] && continue
               case "$dll" in api-ms-win-*) continue ;; esac
@@ -106,10 +117,7 @@ jobs:
       - name: Get the models
         run: |
           models="$(cygpath "$RUNNER_TEMP")/models"
-          mkdir -p "$models"
-          get() { curl -sfL -o "$models/$2" "https://huggingface.co/$1/resolve/main/$2"; }
-          get handy-computer/whisper-small-gguf whisper-small-Q8_0.gguf
-          get unsloth/Qwen3.5-2B-GGUF Qwen3.5-2B-Q4_K_M.gguf
+          tools/get-models.sh "$models" whisper-small qwen3.5-2b
           echo "MODELS=$models" >> "$GITHUB_ENV"
 
       - name: A local model reads a sentence, with networking forbidden
@@ -269,14 +277,14 @@ jobs:
           test ! -e "$APP/vocalink.exe"
           ls "$data"/docs/*.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-screen
           path: screen.png
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: |

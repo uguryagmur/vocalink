@@ -1486,6 +1486,7 @@ def main():
         raise SystemExit(f"FAIL build first: {BINARY} is missing")
     names = [a for a in sys.argv[1:] if "/" not in a]
     # `speed` runs only when named: what runs next to it would spoil the numbers.
+    assert all("test_" + n in globals() for n in names), f"no such test among {names}"
     tests = [f for n, f in globals().items() if n.startswith("test_") and (n[5:] in names if names else n != "test_speed")]
     # "2/3": the second of three equal parts, so that parts can run side by side.
     for part in [a for a in sys.argv[1:] if "/" in a]:

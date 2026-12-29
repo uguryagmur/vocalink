@@ -29,7 +29,8 @@ To remove your data too, delete these folders:
     %LOCALAPPDATA%\VocalInk   downloaded models, window settings, log
     VocalInk                  in your user folder: your writing and recordings
 (Type %LOCALAPPDATA% into the address bar of File Explorer to get there.)
-Files you saved elsewhere stay.
+Files you saved elsewhere stay. Windows also keeps a small empty folder for the
+AI helpers, %LOCALAPPDATA%\Packages\VocalInk.helpers; you may delete it.
 
 GOOD TO KNOW
 - If you refused the microphone: Windows Settings, Privacy (& security),

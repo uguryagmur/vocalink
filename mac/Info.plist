@@ -4,15 +4,13 @@
 <dict>
   <key>CFBundleName</key><string>VocalInk</string>
   <key>CFBundleIdentifier</key><string>local.vocalink</string>
-  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundleExecutable</key><string>vocalink</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundleVersion</key><string>@VERSION@</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>CFBundleIconFile</key><string>VocalInk</string>
   <key>NSHighResolutionCapable</key><true/>
-  <!-- The launcher is a script; without this macOS may ask for Rosetta. -->
-  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

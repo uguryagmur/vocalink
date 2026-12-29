@@ -1,0 +1,4 @@
+# Advisories that were read and do not reach VocalInk: "ID reason", one a line.
+# tools/audit.py passes over them; remove one when the part it names is updated.
+CVE-2026-155920 in llama.cpp's ggml-rpc, which is not built
+CVE-2026-158483 in llama.cpp's ggml-rpc, which is not built

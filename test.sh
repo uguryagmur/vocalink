@@ -43,7 +43,7 @@ heavy() {
     fi
 }
 
-first "build" cargo build --release
+first "build" cargo build --release --locked
 first "clippy" cargo clippy --release --workspace --all-targets -- -D warnings
 first "build tests" cargo test --release --workspace --no-run
 # The window on Linux is a program of its own that needs WebKitGTK.
@@ -91,7 +91,7 @@ if "$python" -c 'import playwright' 2>/dev/null; then
     side "website" "$python" tests/site/run.py
     side "end to end" heavy "$python" tests/e2e/run.py
 else
-    echo "SKIPPED the browser tests: $python has no playwright; set VOCALINK_PYTHON"
+    no_browser=1
 fi
 wait
 for suite in "${late[@]}"; do
@@ -127,6 +127,10 @@ done
 echo
 echo "=== summary"
 printf '%s\n' "${summary[@]}"
+# Said at the end, or "no failures" reads as if the page had been tested.
+if [ -n "${no_browser:-}" ]; then
+    echo "SKIP  all browser tests: $python has no playwright; set VOCALINK_PYTHON"
+fi
 if [ "$failures" -gt 0 ]; then
     echo "$failures step(s) FAILED"
     exit 1

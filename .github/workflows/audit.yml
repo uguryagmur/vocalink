@@ -1,0 +1,36 @@
+# Once a week: has anything built into VocalInk a known vulnerability?
+# (tools/audit.py; accepted ones are in tools/audit-accepted.txt). A failed run
+# is what tells the owner: GitHub writes to whoever last changed the schedule.
+name: Vulnerabilities
+
+on:
+  schedule:
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # actions/checkout cannot read SHA-256 repositories like this one.
+      - name: Get the code
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      # With the newest Rust: a newer cargo-audit may need it, and nothing built
+      # here is shipped.
+      - name: Get cargo audit
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable install cargo-audit --locked
+
+      - name: Ask RustSec and OSV
+        run: |
+          cargo fetch --locked
+          python3 tools/audit.py

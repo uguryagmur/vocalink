@@ -834,6 +834,7 @@ def main():
     if not BINARY.exists():
         raise SystemExit(f"FAIL build first: {BINARY} is missing")
     names = [a for a in sys.argv[1:] if "/" not in a]
+    assert all("test_" + n in globals() for n in names), f"no such test among {names}"
     tests = [f for n, f in globals().items() if n.startswith("test_") and (not names or n[5:] in names)]
     for part in [a for a in sys.argv[1:] if "/" in a]:
         i, n = map(int, part.split("/"))

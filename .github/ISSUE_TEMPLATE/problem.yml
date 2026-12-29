@@ -1,0 +1,27 @@
+name: Something is broken
+description: Tell us what went wrong.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. **Do not paste confidential text**, also not in
+        pictures or log files. Security problems: see the Security tab.
+  - type: dropdown
+    attributes:
+      label: Your computer
+      options: [Windows, Mac, Linux]
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Version
+      description: The system's version and VocalInk's, or the day you downloaded it.
+      placeholder: Windows 11, VocalInk 0.2.0
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true

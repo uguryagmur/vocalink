@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 # The speech engine would otherwise be compiled for the processor of the building
 # computer and crash on others. Without it: any x86-64 with AVX2.
 export TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=OFF
-cargo build --release -p vocalink -p vocalink-assistant --features vocalink/window
+cargo build --release --locked -p vocalink -p vocalink-assistant --features vocalink/window
 target=${CARGO_TARGET_DIR:-target}/release
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 [ -n "$version" ] || { echo "no version in Cargo.toml"; exit 1; }

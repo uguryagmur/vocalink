@@ -17,8 +17,13 @@ the files and publishes:
 The names carry no version, so `releases/latest/download/NAME` always works.
 
 A system whose tests fail is left out and named in the notes; the others are
-published. Linux and Windows do not wait for the Mac, whose machines can take a
-day to get: its file is added when its job has passed.
+published. The tests of the page are in `linux.yml` and the page is the same
+everywhere: when that fails, nothing is published, for any system. Linux and
+Windows do not wait for the Mac, whose machines can take a day to get: its file
+is added when its job has passed.
+
+The publish jobs also attest the files (which run built them). That step may
+fail without stopping a release; look at it once after the first one.
 
 The website links to `releases/latest/download/NAME`. So that these links never
 break, a release is marked "latest" only once it has files for every system the
@@ -27,24 +32,58 @@ gives the one before (the notes say so). The first release has nothing before it
 it is latest even without the Mac file, and the website's Mac link leads nowhere
 until that file is added.
 
-## The first release
+## Settings of the repository
 
-In this order:
+Once, by the owner. Each line: where to click, or the command (`R` stands for
+`repos/uguryagmur/vocalink`).
 
-1. Bring `main` up to what is to be released (merge `next` into it) and push it.
-   `CHANGELOG.md` must have a section for the version in `Cargo.toml`.
-2. GitHub → Settings → Pages → Source: GitHub Actions (for the website). The
-   push of step 1 ran "Website" before this was set, and failed: Actions →
-   Website → Run workflow, on `main`.
-3. GitHub → Settings → Actions → General → Workflow permissions: tick "Allow
-   GitHub Actions to create and approve pull requests" (for the monthly one).
-4. Rehearse: Actions → Release → Run workflow, on `main`, with "dry run" ticked.
-   It builds and tests every system and publishes nothing; the two "Publish"
-   steps print what they would do. Go on when every job is green.
-5. Create the branch: `git push origin main:release`. This releases at once.
-6. When the run is done, try the downloads from the website, the Mac one too.
+1. **The monthly pull request** (needed before the 1st): Settings → Actions →
+   General → Workflow permissions → "Allow GitHub Actions to create and approve
+   pull requests".
+   `gh api -X PUT R/actions/permissions/workflow -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true`
+2. **No force push or deletion of `main` and `release`:** Settings → Rules →
+   Rulesets → New branch ruleset. Do not require status checks: the monthly
+   pull request gets none and could never be merged.
+   `echo '{"name":"branches","target":"branch","enforcement":"active","conditions":{"ref_name":{"include":["refs/heads/main","refs/heads/release"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"}]}' | gh api -X POST R/rulesets --input -`
+3. **Release tags never move:** Rulesets → New tag ruleset, `v*`, restrict
+   updates and deletions.
+   `echo '{"name":"tags","target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"update"}]}' | gh api -X POST R/rulesets --input -`
+4. **Alerts:** Settings → Advanced Security → Dependabot alerts.
+   `gh api -X PUT R/vulnerability-alerts`
+5. **Private reports of security problems** (`SECURITY.md` points there):
+   Settings → Advanced Security → Private vulnerability reporting.
+   `gh api -X PUT R/private-vulnerability-reporting`
+6. **A stranger's pull request runs nothing unasked:** Settings → Actions →
+   General → "Require approval for all external contributors".
+   `gh api -X PUT R/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors`
+7. **Website:** Settings → Pages → Source: GitHub Actions.
 
-No secret or token of your own is needed.
+## Signing for Macs
+
+Without these secrets the Mac app is signed ad hoc and a Mac warns when it is
+first opened. With Apple's developer programme (paid, yearly) add under
+Settings → Secrets and variables → Actions, all six:
+
+| Secret | What |
+|---|---|
+| `MAC_CERT_P12` | the "Developer ID Application" certificate with its key, as base64 |
+| `MAC_CERT_PASSWORD` | the password of that file |
+| `MAC_SIGN_ID` | its name, "Developer ID Application: NAME (TEAM)" |
+| `APPLE_API_KEY` | the text of an App Store Connect API key (`.p8`) |
+| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | the key's id and the issuer id |
+
+`mac.yml` then signs, notarizes and staples, and fails rather than publish an
+unsigned app. Then change what says "not signed": `.github/release/notes.sh`,
+`site/index.html`, `README.md`.
+
+## What is built in
+
+Every Monday the workflow "Vulnerabilities" (`tools/audit.py`) asks RustSec and
+OSV about the crates, the JavaScript in `ui/vendor` and llama.cpp. It fails on a
+hit, and GitHub writes to you: update the part, or write it with the reason into
+`tools/audit-accepted.txt`. Mermaid is updated by `tools/vendor-mermaid.sh
+VERSION`, ProseMirror by `tools/vendor-prosemirror.sh`, Rust by the version in
+`rust-toolchain.toml` (a commit of its own).
 
 ## Each month
 
