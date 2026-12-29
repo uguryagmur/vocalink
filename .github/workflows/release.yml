@@ -163,6 +163,9 @@ jobs:
           kill "$server"
           # "Open with" knows about it.
           XDG_DATA_HOME="$PWD/home/.local/share" gio mime text/markdown | grep -q vocalink.desktop
+          # Nor may the helpers read or write where the texts are.
+          export VOCALINK_PROBE="$PWD/home/VocalInk/probe.txt"
+          echo "a text" > "$VOCALINK_PROBE"
           try/VocalInk-linux-x86_64/vocalink-assistant --probe
           try/VocalInk-linux-x86_64/vocalink stt-worker --probe
           HOME="$PWD/home" home/.local/share/vocalink/uninstall.sh
