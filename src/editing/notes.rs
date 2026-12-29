@@ -4,7 +4,10 @@
 
 use super::text::{tokens, words};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::LazyLock,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,13 +40,15 @@ const NAMES: usize = 200;
 /// Names told with one question.
 const TOLD: usize = 20;
 
-/// British and American spellings that are not also other words.
+/// British and American spellings that are not also other words, without their
+/// endings.
 const VARIANTS: &[(&str, &str)] = &[
     ("colour", "color"),
     ("favour", "favor"),
     ("honour", "honor"),
     ("neighbour", "neighbor"),
     ("behaviour", "behavior"),
+    ("behavioural", "behavioral"),
     ("harbour", "harbor"),
     ("labour", "labor"),
     ("rumour", "rumor"),
@@ -51,7 +56,9 @@ const VARIANTS: &[(&str, &str)] = &[
     ("flavour", "flavor"),
     ("centre", "center"),
     ("theatre", "theater"),
-    ("metre", "meter"),
+    ("kilometre", "kilometer"),
+    ("centimetre", "centimeter"),
+    ("millimetre", "millimeter"),
     ("litre", "liter"),
     ("grey", "gray"),
     ("travelled", "traveled"),
@@ -68,19 +75,65 @@ const VARIANTS: &[(&str, &str)] = &[
     ("catalogue", "catalog"),
     ("moustache", "mustache"),
     ("pyjamas", "pajamas"),
-    ("tyre", "tire"),
 ];
 
-/// Whether two words are the British and the American form of one.
+/// Here the American word is also another one ("a parking meter", "to tire"):
+/// they tell nothing about a text and are not put right.
+const DOUBTFUL: [(&str, &str); 4] = [
+    ("metre", "meter"),
+    ("metres", "meters"),
+    ("tyre", "tire"),
+    ("tyres", "tires"),
+];
+
+const PREFIXES: [&str; 8] = ["", "un", "dis", "re", "mis", "over", "multi", "water"];
+/// Not "al" (literal), "ous" (humorous), "ary" (honorary), "ist" (humorist):
+/// they are the same in both.
+const ENDINGS: [&str; 24] = [
+    "", "s", "ed", "er", "ers", "ing", "ings", "ish", "y", "able", "ably", "ation", "ations",
+    "ational", "ful", "fully", "less", "ly", "ite", "ites", "hood", "hoods", "man", "men",
+];
+
+/// From each British form to the American one, and back.
+static FORMS: LazyLock<[HashMap<String, String>; 2]> = LazyLock::new(|| {
+    let with = |word: &str, ending: &str| match word.strip_suffix('e') {
+        Some(stem) if ending.starts_with(['a', 'e', 'i']) => format!("{stem}{ending}"),
+        _ => format!("{word}{ending}"),
+    };
+    let mut forms = [HashMap::new(), HashMap::new()];
+    for (british, american) in VARIANTS {
+        for ending in ENDINGS {
+            let (b, a) = (with(british, ending), with(american, ending));
+            forms[1].insert(a.clone(), b.clone());
+            forms[0].insert(b, a);
+        }
+    }
+    // Also the plural of "analysis", everywhere.
+    forms[0].remove("analyses");
+    forms
+});
+
+/// The American form of a British word, or the British one of an American word.
+fn other_form(word: &str, british: bool) -> Option<String> {
+    let forms = &FORMS[usize::from(!british)];
+    PREFIXES.iter().find_map(|prefix| {
+        let form = forms.get(word.strip_prefix(prefix)?)?;
+        Some(format!("{prefix}{form}"))
+    })
+}
+
+/// Whether two texts differ only in British and American forms of the same words.
 pub fn only_variants(old: &str, new: &str) -> bool {
     let (old, new) = (old.to_lowercase(), new.to_lowercase());
+    let (a, b) = (tokens(&old), tokens(&new));
+    let variant = |a: &str, b: &str| {
+        DOUBTFUL.contains(&(a, b)) || other_form(a, true).is_some_and(|other| other == b)
+    };
     old != new
-        && VARIANTS.iter().any(|(british, american)| {
-            // With what may follow: colours, colouring, realised.
-            let stem = |w: &str| w.trim_end_matches('e').to_string();
-            let (b, a) = (stem(british), stem(american));
-            old.replace(&b, &a) == new || old.replace(&a, &b) == new
-        })
+        && a.len() == b.len()
+        && a.iter()
+            .zip(&b)
+            .all(|(a, b)| a == b || variant(a, b) || variant(b, a))
 }
 
 /// Clearly one and not the other; a text that mixes them has no habit.
@@ -91,9 +144,9 @@ fn mostly(a: usize, b: usize) -> bool {
 fn british(text: &str) -> Option<bool> {
     let lower = text.to_lowercase();
     let (mut british, mut american) = (0, 0);
-    for (b, a) in VARIANTS {
-        british += lower.matches(b).count();
-        american += lower.matches(a).count();
+    for word in tokens(&lower) {
+        british += usize::from(other_form(word, true).is_some());
+        american += usize::from(other_form(word, false).is_some());
     }
     if mostly(british, american) {
         Some(true)
@@ -212,15 +265,8 @@ impl Notes {
         let Some(british) = self.british else {
             return new.to_string();
         };
-        let mut out = new.to_string();
-        for (b, a) in VARIANTS {
-            let (from, to) = if british { (a, b) } else { (b, a) };
-            // "catalogue" begins with "catalog".
-            if !out.contains(to) {
-                out = out.replace(from, to);
-            }
-        }
-        out
+        let kept = |word: &str| other_form(word, !british).unwrap_or_else(|| word.to_string());
+        tokens(new).into_iter().map(kept).collect()
     }
 
     /// Whether this word is a name of the text.
@@ -340,5 +386,38 @@ mod tests {
         assert_eq!(british.in_variant("catalogue"), "catalogue");
         assert_eq!(Notes::default().in_variant("neighbor"), "neighbor");
         assert!(!only_variants("colr", "color") && !only_variants("grey", "great"));
+    }
+
+    #[test]
+    fn a_variant_inside_another_word_is_none() {
+        let british = Notes::read(&["The colour of the harbour."], "en", "");
+        for word in [
+            "entire",
+            "literally",
+            "laboratory",
+            "tired",
+            "literal",
+            "stingray",
+            "parking meter",
+        ] {
+            assert_eq!(british.in_variant(word), word);
+        }
+        assert_eq!(
+            british.in_variant("They realized its unfavorable, moldy centers."),
+            "They realised its unfavourable, mouldy centres."
+        );
+        let american = Notes::read(&["The color of the harbor."], "en", "");
+        for word in ["two analyses", "catalog", "humorous"] {
+            assert_eq!(american.in_variant(word), word);
+        }
+        assert_eq!(american.in_variant("dishonoured"), "dishonored");
+        let spelling = |text: &str| Notes::read(&[text], "en", "").british;
+        assert_eq!(spelling("He was tired. The entire house was tired."), None);
+        assert_eq!(spelling("They organised the catalogue."), Some(true));
+        assert_eq!(spelling("They organized the catalog."), Some(false));
+        // A mistake is not another spelling, whatever is in the word.
+        assert!(!only_variants("litrally", "literally"));
+        assert!(only_variants("ten metres", "ten meters"));
+        assert!(!only_variants("the colour", "colour"));
     }
 }

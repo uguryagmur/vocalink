@@ -3,7 +3,7 @@
 use super::{refusal, App, Reply, Shared};
 use crate::{
     assistant::Assistant,
-    editing::{Decided, Editing, Patch, Strategy, Tools, Wish, OPEN},
+    editing::{Decided, Editing, Patch, Strategy, Tools, Wish, OPEN, OTHER},
     fault::Fault,
 };
 use anyhow::{Context, Result};
@@ -52,8 +52,28 @@ fn tools(app: &App) -> Tools<'_> {
     }
 }
 
+/// A job that is there already, or not any more, is told with 409.
+fn answered(result: Result<Value>) -> Response {
+    match result {
+        Ok(shown) => Json(shown).into_response(),
+        Err(e) => {
+            let fault = e.downcast_ref::<Fault>();
+            let other = fault.is_some_and(|f| [OPEN, OTHER].contains(&f.code));
+            let mut response = refusal(e, false);
+            if other {
+                *response.status_mut() = StatusCode::CONFLICT;
+            }
+            response
+        }
+    }
+}
+
 /// Finds the jobs that were not finished, and the thread that goes on with them.
 pub fn start(app: &Arc<App>) -> Jobs {
+    // Before anything can ask it: `editing/` is in the data folder.
+    if let Some(data) = app.store.editing().parent() {
+        app.assistant.keep_out_of(data);
+    }
     let jobs = Jobs {
         editing: Arc::new(Editing::open(&app.store)),
         app: Arc::downgrade(app),
@@ -157,17 +177,7 @@ async fn begin(
     Json(wish): Json<Wish>,
 ) -> Response {
     let work = move |app: &App, editing: &Editing| editing.start(tools(app), &id, wish);
-    match blocking(app, jobs, work).await {
-        Ok(shown) => Json(shown).into_response(),
-        Err(e) => {
-            let open = e.downcast_ref::<Fault>().is_some_and(|f| f.code == OPEN);
-            let mut response = refusal(e, false);
-            if open {
-                *response.status_mut() = StatusCode::CONFLICT;
-            }
-            response
-        }
-    }
+    answered(blocking(app, jobs, work).await)
 }
 
 #[derive(Deserialize)]
@@ -188,6 +198,8 @@ async fn progress(
 
 #[derive(Deserialize)]
 struct Decisions {
+    /// The job they are about; the present one when it is left out.
+    began: Option<u64>,
     changes: Vec<Decided>,
 }
 
@@ -196,10 +208,11 @@ async fn decide(
     Extension(jobs): Known,
     Path(id): Path<String>,
     Json(decided): Json<Decisions>,
-) -> Reply<Json<Value>> {
-    let work =
-        move |app: &App, editing: &Editing| editing.decide(&app.store, &id, &decided.changes);
-    Ok(Json(blocking(app, jobs, work).await?))
+) -> Response {
+    let work = move |app: &App, editing: &Editing| {
+        editing.decide(&app.store, &id, decided.began, &decided.changes)
+    };
+    answered(blocking(app, jobs, work).await)
 }
 
 async fn pause(

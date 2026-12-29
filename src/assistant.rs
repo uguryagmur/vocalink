@@ -5,6 +5,7 @@
 use crate::{
     fault::Fault,
     models::{context, speeds, Kv, CATALOG},
+    sandbox,
     speech::commands::Doubt,
     worker::{Helper, Line},
 };
@@ -17,7 +18,7 @@ use std::{
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc, Arc, Condvar, Mutex, MutexGuard, Weak,
+        mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak,
     },
     time::{Duration, Instant},
 };
@@ -35,6 +36,8 @@ pub struct Assistant {
 
 struct Shared {
     program: Option<PathBuf>,
+    /// The data folder, which the program has to keep out of.
+    data: OnceLock<PathBuf>,
     queue: Mutex<Queue>,
     wake: Condvar,
     /// How often a program was started.
@@ -143,6 +146,7 @@ impl Assistant {
     fn with(program: Option<PathBuf>, limits: Limits) -> Assistant {
         let shared = Arc::new(Shared {
             program,
+            data: OnceLock::new(),
             queue: Mutex::default(),
             wake: Condvar::new(),
             starts: AtomicUsize::new(0),
@@ -154,6 +158,12 @@ impl Assistant {
 
     pub fn available(&self) -> bool {
         self.shared.program.as_ref().is_some_and(|p| p.is_file())
+    }
+
+    /// The program is told this folder when it starts: a sandbox that forbids
+    /// by name (macOS) cannot guess one that is elsewhere.
+    pub fn keep_out_of(&self, data: &Path) {
+        let _ = self.shared.data.set(data.to_path_buf());
     }
 
     /// How often a program was started; a model that stayed loaded adds nothing.
@@ -296,6 +306,10 @@ impl Assistant {
         let (reply, done) = mpsc::channel();
         let running = {
             let mut queue = self.shared.queue();
+            if queue.closed {
+                // Its thread is gone, and the model with it.
+                return;
+            }
             let queue = &mut *queue;
             for waiting in [&mut queue.urgent, &mut queue.waiting] {
                 waiting.retain(|work| match work {
@@ -332,7 +346,7 @@ impl Drop for Assistant {
 /// Marks the chosen jobs as cancelled, answers those that wait and tells the
 /// program when one of them is running.
 fn stop(shared: &Shared, chosen: impl Fn(&Ticket) -> bool) {
-    let line = {
+    let running = {
         let mut queue = shared.queue();
         let queue = &mut *queue;
         for ticket in queue.jobs.iter().filter_map(Weak::upgrade) {
@@ -352,11 +366,21 @@ fn stop(shared: &Shared, chosen: impl Fn(&Ticket) -> bool) {
         let running = queue.running.as_ref();
         running
             .filter(|r| r.ticket.cancelled.load(Ordering::SeqCst))
-            .and_then(|r| r.line.clone())
+            .and_then(|r| Some((r.ticket.clone(), r.line.clone()?)))
     };
-    if let Some(line) = line {
+    if let Some((ticket, line)) = running {
+        tell(shared, &ticket, &line);
+    }
+}
+
+/// Tells the program to stop answering for this ticket.
+fn tell(shared: &Shared, ticket: &Arc<Ticket>, line: &Line) {
+    // While it is held no question is written. The answer may have come before
+    // that: then the word would hit the question of somebody else.
+    let mut stdin = line.lock();
+    let running = |r: &Running| Arc::ptr_eq(&r.ticket, ticket);
+    if shared.queue().running.as_ref().is_some_and(running) {
         // A program that is gone needs no telling.
-        let mut stdin = line.lock();
         let _ = stdin.write_all(b"{\"op\":\"cancel\"}\n");
         let _ = stdin.flush();
     }
@@ -398,7 +422,11 @@ fn own(shared: &Shared, limits: Limits) {
         match work {
             None => {
                 loaded = None;
-                if shared.queue().closed {
+                let mut queue = shared.queue();
+                if queue.closed {
+                    // What came in the last moment is not waited for in vain.
+                    queue.urgent.clear();
+                    queue.waiting.clear();
                     return;
                 }
             }
@@ -461,6 +489,9 @@ fn answer(
             let mut command = Command::new(program);
             command.arg(model);
             command.args(["--context", &context.to_string()]);
+            if let Some(data) = shared.data.get() {
+                command.env(sandbox::DATA, data);
+            }
             if wants_q8(model) {
                 command.args(["--kv", "q8"]);
             }
@@ -670,6 +701,59 @@ mod tests {
         assert_eq!(assistant.starts(), 1);
         assistant.quit();
         assert!(assistant.judge(&script, &DOUBT).is_err());
+        remove(&script);
+    }
+
+    #[test]
+    fn a_late_cancel_does_not_reach_the_next_question() {
+        let (assistant, script) = fake("late", SLOW);
+        let assistant = Arc::new(assistant);
+        let first = assistant.job("text");
+        assert_eq!(write(&assistant, &script, "x", &first).unwrap(), "New.");
+        let next = {
+            let (a, model, job) = (assistant.clone(), script.clone(), assistant.job("other"));
+            std::thread::spawn(move || write(&a, &model, "slow", &job))
+        };
+        until(|| asked(&script).len() == 2);
+        let line = {
+            let queue = assistant.shared.queue();
+            queue.running.as_ref().unwrap().line.clone().unwrap()
+        };
+        // Its answer came while the cancel was on its way.
+        tell(&assistant.shared, &first.0, &line);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(asked(&script).len(), 2);
+        assistant.cancel("other");
+        assert_eq!(code(&next.join().unwrap().unwrap_err()), Some(CANCELLED));
+        assert_eq!(asked(&script).len(), 3);
+        remove(&script);
+    }
+
+    #[test]
+    fn the_program_is_told_the_data_folder() {
+        let (assistant, script) = fake(
+            "told",
+            r#"echo '{"ready":true}'
+            while read -r line; do echo "{\"text\":\"$VOCALINK_DATA\"}"; done"#,
+        );
+        assistant.keep_out_of(Path::new("/elsewhere/My Ink"));
+        let told = write(&assistant, &script, "x", &assistant.job("")).unwrap();
+        assert_eq!(told, "/elsewhere/My Ink");
+        remove(&script);
+    }
+
+    #[test]
+    fn nothing_waits_for_a_model_after_the_end() {
+        let (assistant, script) = fake("ended", SLOW);
+        assert!(assistant.judge(&script, &DOUBT).unwrap());
+        assistant.quit();
+        let (done, ended) = mpsc::channel();
+        let model = script.clone();
+        std::thread::spawn(move || {
+            assistant.unload(&model);
+            done.send(()).unwrap();
+        });
+        assert!(ended.recv_timeout(Duration::from_secs(5)).is_ok());
         remove(&script);
     }
 

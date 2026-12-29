@@ -93,6 +93,10 @@ pub struct Progress {
     pub next: usize,
     /// Pieces that got no answer, in this round.
     pub skipped: Vec<usize>,
+    /// How often the next piece failed. Kept here, so that a restart does not
+    /// begin anew with a piece that nothing comes of.
+    #[serde(default)]
+    pub tries: usize,
     pub notes: Notes,
     pub changes: Vec<Change>,
     /// What the second look did not want: not to be asked again.
@@ -216,6 +220,7 @@ impl Progress {
             pieces,
             next: 0,
             skipped: Vec::new(),
+            tries: 0,
             notes,
             changes: Vec::new(),
             doubted: Vec::new(),
@@ -365,6 +370,7 @@ impl Progress {
             .collect();
         json!({
             "state": self.state,
+            "began": self.began as u64,
             "ruleset": self.rules.id,
             "strategy": self.strategy,
             "model": self.model,

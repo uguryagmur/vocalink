@@ -38,6 +38,9 @@ use std::{
 // The app sets it; the assistant, which includes this file, has none to read.
 #[cfg_attr(windows, allow(dead_code))]
 pub const RECORDINGS: &str = "VOCALINK_RECORDINGS";
+/// Tells the assistant's helper where the data folder is, for the rules of macOS.
+#[allow(dead_code)]
+pub const DATA: &str = "VOCALINK_DATA";
 
 /// All files of a model that comes in parts ("NAME-00001-of-00002.gguf"): only
 /// the first is named to the helper, which then opens the others beside it.
@@ -227,20 +230,26 @@ fn helper_profile(
 }
 
 /// The data folders of the user as far as a worker can tell: the usual one, the
-/// one the recordings are in, and one that holds the model.
-#[cfg(target_os = "macos")]
-fn data_folders(reads: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
-    let usual = std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join("VocalInk"))
-        .and_then(|p| p.canonicalize().ok());
+/// one it was told, the one the recordings are in, and one that holds the model.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn data_folders(
+    home: Option<&std::path::Path>,
+    told: Option<std::path::PathBuf>,
+    recordings: Option<&std::path::Path>,
+    reads: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    // Rules hold for the real place only.
+    let real = |p: std::path::PathBuf| p.canonicalize().ok();
     let above = reads
         .iter()
         .flat_map(|p| p.ancestors().skip(1))
         .filter(|p| p.join("docs").is_dir() && p.join("audio").is_dir())
         .map(Into::into);
-    let of_recordings = recordings().and_then(|p| p.parent().map(Into::into));
+    let usual = home.map(|h| h.join("VocalInk")).and_then(real);
+    let of_recordings = recordings.and_then(|p| p.parent().map(Into::into));
     usual
         .into_iter()
+        .chain(told.and_then(real))
         .chain(of_recordings)
         .chain(above)
         .collect()
@@ -251,8 +260,10 @@ pub fn cut_network() -> Result<()> {
     if let Some(mut reads) = named(std::env::args_os().skip(1)) {
         let home =
             std::env::var_os("HOME").and_then(|h| std::path::PathBuf::from(h).canonicalize().ok());
-        let data = data_folders(&reads);
-        reads.extend(recordings());
+        let told = std::env::var_os(DATA).map(Into::into);
+        let recordings = recordings();
+        let data = data_folders(home.as_deref(), told, recordings.as_deref(), &reads);
+        reads.extend(recordings);
         let profile = helper_profile(home.as_deref(), &data, &reads);
         let profile = std::ffi::CString::new(profile).context("a path with a zero byte")?;
         match apply(&profile) {
@@ -439,6 +450,21 @@ mod tests {
             Some(vec![real.join("elsewhere.gguf")])
         );
         assert_eq!(ask(&["transcribe".as_ref(), models.as_os_str()]), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn a_data_folder_elsewhere_is_shut_as_well() {
+        let dir = std::env::temp_dir().join(format!("vocalink-told-{}", std::process::id()));
+        let model = dir.join("home/VocalInk/models/a.gguf");
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("link")).unwrap();
+        let real = dir.canonicalize().unwrap();
+        let home = dir.join("home");
+        let found = super::data_folders(Some(&home), Some(dir.join("link")), None, &[model]);
+        assert_eq!(found, [real.join("home/VocalInk"), real.join("elsewhere")]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

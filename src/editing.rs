@@ -14,6 +14,9 @@ mod job;
 mod notes;
 mod questions;
 mod rules;
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)] // clippy does not see that these are tests
+mod tests;
 mod text;
 mod voice;
 
@@ -38,6 +41,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::ErrorKind,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     sync::{Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -46,6 +50,10 @@ use text::Part;
 
 /// The code of a document that has a job already.
 pub const OPEN: &str = "editing";
+/// The code of a decision about a job that is not there any more.
+pub const OTHER: &str = "other_job";
+/// The code of a fault in our own code: trying again would not help.
+const BROKEN: &str = "internal";
 
 /// The name of our questions, by which they are cancelled.
 const JOB: &str = "editing";
@@ -85,9 +93,8 @@ struct Jobs {
     /// Requests that go first, and when the last one ended.
     ahead: usize,
     quiet_since: Option<Instant>,
-    /// Pieces, or tries of one, that failed in a row.
+    /// Pieces that failed in a row.
     failures: usize,
-    tries: usize,
 }
 
 pub struct Editing {
@@ -130,6 +137,14 @@ enum Read {
     /// What happens, and shorter notes in the place of the first so many.
     Story(String, Option<(usize, String)>),
     Changes(Vec<(Part, Vec<(Found, bool)>)>),
+}
+
+/// A panic becomes an error: the thread that edits has to go on with the other
+/// jobs. No lock of ours stays shut after one.
+fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
+        Err(Fault::new(BROKEN, "the program could not work with its answer").into())
+    })
 }
 
 impl Editing {
@@ -208,7 +223,7 @@ impl Editing {
         match job.filter(|_| store.has(id)) {
             Some(job) => job.shown(after),
             None => json!({
-                "state": "none", "ruleset": null, "strategy": null, "model": null, "words": 0,
+                "state": "none", "began": null, "ruleset": null, "strategy": null, "model": null, "words": 0,
                 "done": 0, "seconds_left": null, "notes": [], "error": null, "changes": [],
             }),
         }
@@ -265,10 +280,26 @@ impl Editing {
         Ok(shown)
     }
 
-    pub fn decide(&self, store: &Store, id: &str, decided: &[Decided]) -> Result<Value> {
+    /// `began`: the job the changes are of. Every job counts them from 1.
+    pub fn decide(
+        &self,
+        store: &Store,
+        id: &str,
+        began: Option<u64>,
+        decided: &[Decided],
+    ) -> Result<Value> {
         let mut jobs = self.jobs();
         let was_over = !jobs.open.contains_key(id);
         let found = jobs.open.get(id).or_else(|| jobs.over.get(id));
+        if let Some(began) = began {
+            ensure!(
+                found.is_some_and(|job| job.began == u128::from(began)),
+                Fault::new(
+                    OTHER,
+                    "this suggestion is from an editing that has ended; nothing was changed"
+                )
+            );
+        }
         let mut job = found.context("this document is not being edited")?.clone();
         for one in decided {
             if let Some(change) = job.changes.iter_mut().find(|c| c.id == one.id) {
@@ -319,8 +350,9 @@ impl Editing {
         if from.contains(&job.state) {
             job.state = to;
             job.error = None;
+            job.tries = 0;
             self.save(job)?;
-            (jobs.failures, jobs.tries) = (0, 0);
+            jobs.failures = 0;
         }
         Ok(())
     }
@@ -368,18 +400,40 @@ impl Editing {
         let Some(job) = self.take(tools.store) else {
             return false;
         };
-        let began = Instant::now();
-        let read = self.read(tools, &job);
-        let mut jobs = self.jobs();
-        let Some(current) = jobs.open.get(&job.doc) else {
-            return true;
-        };
-        // Paused, stopped or begun anew meanwhile: this answer is not wanted.
-        if current.began != job.began || current.state != State::Running {
-            return true;
+        if let Err(e) = guarded(|| self.step(tools, &job)) {
+            self.give_up(&job, &e);
         }
+        true
+    }
+
+    /// The job as it is now, unless it was paused, stopped or begun anew.
+    fn current<'a>(jobs: &'a Jobs, job: &Progress) -> Option<&'a Progress> {
+        let same = |now: &&Progress| now.began == job.began && now.state == State::Running;
+        jobs.open.get(&job.doc).filter(same)
+    }
+
+    /// For a job that cannot go on, so that the others can.
+    fn give_up(&self, job: &Progress, error: &anyhow::Error) {
+        eprintln!("editing: {error:#}");
+        let mut jobs = self.jobs();
+        let Some(mut job) = Self::current(&jobs, job).cloned() else {
+            return;
+        };
+        job.state = State::Failed;
+        job.error = Some("something went wrong in VocalInk; stop this and begin again".into());
+        self.keep(&mut jobs, job);
+    }
+
+    fn step(&self, tools: Tools, job: &Progress) -> Result<()> {
+        let began = Instant::now();
+        let read = guarded(|| self.read(tools, job));
+        let mut jobs = self.jobs();
+        // Else this answer is not wanted.
+        let Some(current) = Self::current(&jobs, job) else {
+            return Ok(());
+        };
         if !tools.store.has(&job.doc) {
-            return true;
+            return Ok(());
         }
         let mut job = current.clone();
         let share = job.share();
@@ -400,21 +454,22 @@ impl Editing {
             }
             Err(e) => {
                 if !Self::failed(&mut jobs, &mut job, &e) {
+                    self.keep(&mut jobs, job);
                     drop(jobs);
                     std::thread::sleep(AGAIN);
-                    return true;
+                    return Ok(());
                 }
                 false
             }
         };
         if went_on {
-            (jobs.failures, jobs.tries) = (0, 0);
+            (jobs.failures, job.tries) = (0, 0);
             job.advance();
             job.seconds += began.elapsed().as_secs_f64();
             job.spent_on += (job.share() - share).max(0.0);
         }
         self.keep(&mut jobs, job);
-        true
+        Ok(())
     }
 
     /// Stores a job after a step.
@@ -444,8 +499,8 @@ impl Editing {
         jobs.open.insert(id, job);
     }
 
-    /// What to do after an error. `false`: ask the same again, else the job was
-    /// changed.
+    /// What to do after an error. `false`: ask the same again, else the job goes
+    /// on elsewhere or has failed.
     fn failed(jobs: &mut Jobs, job: &mut Progress, error: &anyhow::Error) -> bool {
         let code = error.downcast_ref::<Fault>().map(|f| f.code);
         // Somebody went first, the model was let go or the program is ending:
@@ -459,16 +514,19 @@ impl Editing {
                 for told in job.notes.story.iter_mut().filter(|t| t.piece > job.next) {
                     told.piece += 1;
                 }
+                for skipped in job.skipped.iter_mut().filter(|n| **n > job.next) {
+                    *skipped += 1;
+                }
                 return true;
             }
         }
         // The message can only hold what the helper says, never the text.
         eprintln!("editing: {error:#}");
-        jobs.tries += 1;
-        if jobs.tries < 2 {
+        job.tries += 1;
+        if job.tries < 2 && code != Some(BROKEN) {
             return false;
         }
-        jobs.tries = 0;
+        job.tries = 0;
         jobs.failures += 1;
         job.skipped.push(job.next);
         if jobs.failures < FAILURES.min(job.pieces.len()) {
@@ -494,8 +552,15 @@ impl Editing {
         let spec = spec(tools, &job.model)?;
         let model = tools.models.path(spec);
         let ticket = tools.assistant.job(JOB);
-        // Between taking the job and here somebody may have gone ahead.
-        ensure!(self.jobs().ahead == 0, Fault::new(CANCELLED, "cancelled"));
+        // Between taking the job and here somebody may have gone ahead, or the
+        // job may have been paused or stopped: that cancelled nothing yet.
+        {
+            let jobs = self.jobs();
+            ensure!(
+                jobs.ahead == 0 && Self::current(&jobs, job).is_some(),
+                Fault::new(CANCELLED, "cancelled")
+            );
+        }
         let reader = Reader {
             assistant: tools.assistant,
             model: &model,
