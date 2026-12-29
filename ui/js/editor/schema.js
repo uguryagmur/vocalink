@@ -12,7 +12,10 @@ function toPt(css) {
   return Math.round((css.endsWith("px") ? n * 0.75 : n) * 2) / 2;
 }
 
-const fontName = (css) => css.split(",")[0].replace(/["']/g, "").trim();
+// A font's name goes into a style: nothing in it may end the name or the
+// declaration. Files and the clipboard are not trusted.
+const cleanFont = (name) => String(name).replace(/[\p{Cc}"';{}<>\\]/gu, "").slice(0, 64);
+const fontName = (css) => cleanFont(css.split(",")[0]).trim();
 
 // "left" is only ever chosen for text that starts on the right; on a web page it
 // is just how things are.
@@ -217,9 +220,9 @@ export const schema = new Schema({
     },
     font: {
       attrs: { name: {} },
-      toDOM: (mark) => ["span", { style: `font-family: "${mark.attrs.name}"` }, 0],
+      toDOM: (mark) => ["span", { style: `font-family: "${cleanFont(mark.attrs.name)}"` }, 0],
       parseDOM: [
-        { tag: "font[face]", getAttrs: (el) => ({ name: fontName(el.getAttribute("face")) }) },
+        { tag: "font[face]", getAttrs: (el) => (fontName(el.getAttribute("face")) ? { name: fontName(el.getAttribute("face")) } : false) },
         { style: "font-family", getAttrs: (v) => (fontName(v) ? { name: fontName(v) } : false) },
       ],
     },

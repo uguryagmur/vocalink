@@ -1,6 +1,7 @@
 // How letters and paragraphs look.
 
 import { address } from "../editor/format.js";
+import { isRtl } from "../editor/schema.js";
 import {
   STYLES, asks, cannot, command, onTarget, oneOf, oneStep, open, openLink, named, subject, text,
 } from "./base.js";
@@ -62,7 +63,8 @@ action({
     app.editor.edit((tr) => {
       for (const { from, to: end } of found) {
         tr.doc.nodesBetween(from, end, (node, pos) => {
-          if (node.isTextblock) tr.setNodeMarkup(pos, null, { ...node.attrs, align: to === "left" ? null : to });
+          // Its own side is no alignment: the rule of the toolbar.
+          if (node.isTextblock) tr.setNodeMarkup(pos, null, { ...node.attrs, align: to === (isRtl(node) ? "right" : "left") ? null : to });
         });
       }
     });

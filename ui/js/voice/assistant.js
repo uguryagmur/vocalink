@@ -2,6 +2,7 @@
 // out. Instructions run as one unit that can be undone.
 
 import { byId, reopen, stateOf, tools } from "../actions.js";
+import { working } from "../actions/base.js";
 import * as intent from "./intent.js";
 import { learnNames } from "./names.js";
 import { throughNetwork } from "./network.js";
@@ -16,13 +17,25 @@ const would = (calls) => calls.map(({ tool, args = {} }) => byId(tool)?.would?.(
 // After these, what follows belongs to the document they show.
 const MOVES = ["new_document", "open_document", "switch_document"];
 
+// The assistant that answers: "cloud", "off", or the id of a downloaded model
+// ("" when there is none). Settings show it and questions go to it.
+export function assistantInUse(app) {
+  const wanted = app.prefs.get("assistant");
+  if (wanted === "off" || wanted === "cloud") return wanted;
+  // The program lists the best first.
+  const ready = (app.engines?.assistant || []).filter((m) => m.downloaded);
+  const found = ready.find((m) => m.id === wanted) || ready.find((m) => m.id === app.engines?.recommended?.assistant) ||
+    ready.find((m) => m.fit !== "too_big");
+  return found?.id || "";
+}
+
 export function createAssistant(app) {
   // What "scratch that" takes back, whether the hint was given, and the
   // "Do it instead" that waits for the next passage.
   let last = null, hinted = false, offered = null;
   const wrote = learnNames(app);
   const reviews = createReview(app, {
-    again: (instruction, text) => api.write(instruction, text),
+    again: (instruction, text, attempt) => working(app, (job) => api.write(instruction, text, { job, attempt })),
     used: ({ said }, before, after) => {
       if (!said?.passage) return;
       const id = app.docs.current.id;
@@ -39,13 +52,9 @@ export function createAssistant(app) {
   const warn = (text) => text && app.message(sentence(text[0].toUpperCase() + text.slice(1)), { kind: "error" });
 
   function model() {
-    const wanted = app.prefs.get("assistant");
-    if (wanted === "off") return "";
-    if (wanted === "cloud") return "cloud";
-    if (app.engines?.helper?.available === false) return "";
-    // The program lists the best first.
-    const list = (app.engines?.assistant || []).filter((m) => m.downloaded);
-    return (list.find((m) => m.id === wanted) || list.find((m) => m.fit !== "too_big"))?.id || "";
+    const used = assistantInUse(app);
+    if (used === "off" || (used !== "cloud" && app.engines?.helper?.available === false)) return "";
+    return used;
   }
 
   const context = () => ({ title: app.docs.current.title, mode: app.docs.current.mode, ...app.editor.textAround(600) });
@@ -98,24 +107,14 @@ export function createAssistant(app) {
     }
   }
 
-  // Makes the last `count` changes one Undo step, when they are the only ones.
-  function join(before, count) {
-    const after = stateOf(app);
-    for (let i = 0; i < count; i++) app.editor.undo();
-    if (!stateOf(app).doc.eq(before)) {
-      for (let i = 0; i < count; i++) app.editor.redo();
-      return false;
-    }
-    app.editor.edit((tr) => { tr.replaceWith(0, tr.doc.content.size, after.doc.content); });
-    app.editor.select(after);
-    return true;
-  }
-
   // Runs the calls in order. Returns what was said, how to take it all back and
   // why it stopped.
   async function carryOut(calls, voice) {
     const done = [], reverts = [], changes = [];
-    let history = false, failed = "";
+    let failed = "";
+    // Several changes are one Undo step, unless one of the calls goes through
+    // the history itself.
+    const gathered = calls.length > 1 && !calls.some((c) => byId(c.tool)?.history) && app.editor.gather();
     for (const { tool, args = {} } of calls) {
       try {
         const entry = byId(tool);
@@ -129,7 +128,6 @@ export function createAssistant(app) {
           failed = "Cancelled";
           break;
         }
-        history ||= Boolean(entry.history);
         const id = app.docs.current?.id;
         const was = id && stateOf(app);
         const before = was?.doc;
@@ -155,13 +153,14 @@ export function createAssistant(app) {
           reverts.push(change);
         }
       } catch (e) {
-        failed = e.message;
+        failed = e.code === "cancelled" ? "Cancelled" : e.message;
         break;
       }
     }
+    const steps = gathered ? gathered() : 0;
     const id = app.docs.current?.id;
     const alone = reverts.every((r) => r.on !== "text" || changes.includes(r));
-    if (!history && alone && changes.length > 1 && changes.every((c) => c.id === id) && join(changes[0].before, changes.length)) {
+    if (steps === 1 && alone && changes.length > 1 && changes.every((c) => c.id === id)) {
       changes[0].after = stateOf(app).doc;
       for (const change of changes.slice(1)) reverts.splice(reverts.indexOf(change), 1);
     }
@@ -195,7 +194,7 @@ export function createAssistant(app) {
         // A document opened again has no history to go back in. Otherwise what
         // differs from before was typed while the model was at work, and stays.
         if (!undone && !stateOf(app).doc.eq(before)) {
-          app.editor.edit((tr) => { tr.replaceWith(0, tr.doc.content.size, before.content); });
+          app.editor.restore(before);
           again = () => app.editor.undo();
         }
         forth.push({ id, again });
@@ -546,9 +545,10 @@ export function createAssistant(app) {
     get model() { return model(); },
     review: (next) => reviews.open(next),
     dropReview: (args) => reviews.close(args),
-    async write(instruction, text) {
+    // `job`: the name it can be cancelled by. `attempt`: 2 and up after "Try again".
+    async write(instruction, text, { job, attempt } = {}) {
       if (!model()) throw new Error(HINT);
-      const answer = await ask(true, { instruction, text, lang: app.lang, context: context() });
+      const answer = await ask(true, { instruction, text, lang: app.lang, context: context(), job, ...(attempt ? { attempt } : {}) });
       if (!answer) throw new Error("Nothing was sent, so nothing was changed.");
       return answer.text;
     },

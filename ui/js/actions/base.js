@@ -1,5 +1,7 @@
 // What the actions share: parameters of the voice tools and small helpers.
 
+import { WORDS } from "../editor/sentences.js";
+
 // ------------------------------------------------------------------ parameters
 
 export const object = (properties = {}, required = []) => ({ type: "object", properties, required });
@@ -24,7 +26,7 @@ export const onTarget = (more = {}) => object({ target: TARGET, ...more }, ["tar
 
 export const open = (app) => Boolean(app.docs.current);
 export const quoted = (s) => `“${s.length > 40 ? s.slice(0, 40) + "…" : s}”`;
-export const WORDS = /[\p{L}\p{N}]+(['’][\p{L}]+)*/gu;
+export { WORDS };
 
 // The document and the selection, without changing anything.
 export const stateOf = (app) => app.editor.edit((tr) => ({ doc: tr.doc, from: tr.selection.from, to: tr.selection.to }));
@@ -54,13 +56,12 @@ export const asks = (verb) => (app, { target }) => large(app, verb, app.editor.r
 
 // Several changes of the editor made into one Undo step.
 export function oneStep(app, change) {
-  const before = stateOf(app).doc;
-  const said = change();
-  const after = stateOf(app).doc;
-  let steps = 0;
-  while (!stateOf(app).doc.eq(before) && app.editor.undo()) steps++;
-  if (steps) app.editor.edit((tr) => { tr.replaceWith(0, tr.doc.content.size, after.content); });
-  return said;
+  const done = app.editor.gather();
+  try {
+    return change();
+  } finally {
+    done();
+  }
 }
 
 export const keepSelection = (app) => {
@@ -145,12 +146,31 @@ export function nothing(voice, why) {
   return "";
 }
 
-export async function working(app, job) {
-  const message = app.message("Working…", { kind: "info", sticky: true });
+const TOO_LONG = "That is too much text for the assistant at once. Choose a shorter part.";
+
+// Waits for the assistant, with a way to stop waiting. `send(job)` asks under
+// that name, so that the assistant can be told to stop too.
+export async function working(app, send, said = "Working…") {
+  const job = crypto.randomUUID();
+  let stop;
+  const stopped = new Promise((_, reject) => (stop = reject));
+  const card = app.message(said, {
+    kind: "info", sticky: true,
+    actions: [{
+      label: "Cancel",
+      run: () => {
+        app.api(`/api/assistant/jobs/${job}`, { method: "DELETE" }).catch(() => {});
+        stop(Object.assign(new Error("Cancelled, so nothing was changed."), { code: "cancelled" }));
+      },
+    }],
+  });
   try {
-    return await job();
+    return await Promise.race([send(job), stopped]);
+  } catch (e) {
+    if (e.code === "too_long") e.message = TOO_LONG;
+    throw e;
   } finally {
-    message.close();
+    card.close();
   }
 }
 

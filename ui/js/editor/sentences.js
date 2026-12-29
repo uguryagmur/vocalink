@@ -3,6 +3,9 @@
 
 import { inlinePairs, lines, shownRanges } from "./markdown.js";
 
+// A word, for counting.
+export const WORDS = /[\p{L}\p{N}]+(['’][\p{L}]+)*/gu;
+
 // A paragraph: its shown text and `pieces`, which place that text in the
 // document. from/to are the positions of its first and after its last node;
 // first/last the indexes of those nodes.
@@ -87,12 +90,6 @@ export function posOf(u, offset) {
 export function endOf(u, offset) {
   const piece = findLast(u.pieces, (p) => p.at < offset);
   return piece ? piece.pos + Math.min(offset - piece.at, piece.length) : u.pieces[0].pos;
-}
-
-// The offset in the shown text of a place in the document.
-export function offsetOf(u, pos) {
-  const piece = findLast(u.pieces, (p) => p.pos <= pos);
-  return piece ? piece.at + Math.min(pos - piece.pos, piece.length) : 0;
 }
 
 function findLast(list, test) {

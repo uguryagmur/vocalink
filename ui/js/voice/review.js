@@ -6,6 +6,9 @@ import { escapes, home } from "../core/dialogs.js";
 import { h } from "../core/dom.js";
 import { passage as passageOf, stateOf } from "../actions/base.js";
 import { diff } from "../core/diff.js";
+import { startsRtl } from "../editor/schema.js";
+
+const RTL = ["ar", "fa", "he", "ur"];
 
 export function createReview(app, { again, used }) {
   // The one offer: {docId, range, old, written, instruction, said, busy}.
@@ -43,8 +46,11 @@ export function createReview(app, { again, used }) {
     const button = (label, run, kind = "") => h("button", {
       type: "button", class: kind, disabled: offer.busy, onmousedown: (e) => e.preventDefault(), onclick: () => void run(),
     }, label);
+    // The side and language of the new words. A translation into another kind of
+    // script than the document's has a language that is not known here.
+    const rtl = startsRtl(offer.written);
     panel = h("section", { class: "review", "aria-label": "New wording", onkeydown: escapes },
-      h("p", { class: "review-text", tabindex: "0" }, diff(offer.old, offer.written, app.lang).map(({ kind, text }) =>
+      h("p", { class: "review-text", tabindex: "0", dir: rtl ? "rtl" : "ltr", lang: rtl === RTL.includes(app.lang) ? app.lang : "" }, diff(offer.old, offer.written, app.lang).map(({ kind, text }) =>
         (kind === "same" ? text : h(kind, {}, text)))),
       h("div", { class: "review-buttons" },
         offer.busy && h("span", { class: "muted", role: "status" }, "Working…"),
@@ -59,6 +65,7 @@ export function createReview(app, { again, used }) {
 
   function use() {
     if (!here() || offer.busy) return;
+    // Where the passage is now.
     const { range: { from, to }, old, written } = offer;
     const taken = offer;
     let unchanged = false;
@@ -98,11 +105,12 @@ export function createReview(app, { again, used }) {
     asked.busy = true;
     draw();
     try {
-      const written = await again(asked.instruction, asked.old);
+      asked.attempt = (asked.attempt || 1) + 1;
+      const written = await again(asked.instruction, asked.old, asked.attempt);
       if (offer !== asked) return;
       asked.written = written.trim();
     } catch (e) {
-      app.message(e.message, { kind: "error" });
+      if (e.code !== "cancelled") app.message(e.message, { kind: "error" });
     }
     asked.busy = false;
     if (offer === asked) draw();

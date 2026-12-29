@@ -36,8 +36,7 @@ function newParagraph(tr, mode) {
 
 // '\n' in the text is a line break and '\u2029' a new paragraph. Returns why
 // nothing was written, or "".
-export function insertDictated(session, view, text) {
-  const state = view.state;
+export function insertDictated(session, state, text, commit) {
   text = text.replace(/^[ \t]+|[ \t]+$/g, "");
   if (!text) {
     wroteNothing(session);
@@ -99,8 +98,7 @@ export function insertDictated(session, view, text) {
     before: state.doc, after: tr.doc, selection: state.selection.getBookmark(),
     end: before(tr.selection.$head).replace(/ +$/, ""), from, to: tr.selection.head,
   };
-  view.dispatch(closeHistory(tr));
-  view.dispatch(closeHistory(view.state.tr));
+  commit(tr);
   session.dictated = [...session.dictated.slice(-19), passage];
   return "";
 }
@@ -127,9 +125,21 @@ export function undoDictated(session, view) {
   // Undo keeps ⌘Z working as usual. Should it give something else, take it back.
   if (undo(view.state, dispatch) && !view.state.doc.eq(passage.before)) redo(view.state, dispatch);
   const tr = view.state.tr;
-  if (!view.state.doc.eq(passage.before)) tr.replaceWith(0, tr.doc.content.size, passage.before.content);
+  restore(tr, passage.before);
   dispatch(closeHistory(tr.setSelection(passage.selection.resolve(tr.doc))));
   return "";
+}
+
+// Makes the document of `tr` the same as `doc`, replacing only from the first
+// difference to the last: all other places stay where they are.
+export function restore(tr, doc) {
+  const from = tr.doc.content.findDiffStart(doc.content);
+  if (from === null) return tr;
+  let { a, b } = tr.doc.content.findDiffEnd(doc.content);
+  // Where text repeats, the two ends can cross.
+  const over = from - Math.min(a, b);
+  if (over > 0) [a, b] = [a + over, b + over];
+  return tr.replace(from, a, doc.slice(from, b));
 }
 
 // The last passage was undone by other means: it is not the last any more.

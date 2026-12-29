@@ -1,7 +1,7 @@
 // Diagrams by command: made from the text by the assistant, or from a template
 // to fill in by hand. Also saves the pictures, which the editor only asks for.
 
-import { made as remember } from "../actions/base.js";
+import { made as remember, working } from "../actions/base.js";
 import { api } from "../core/api.js";
 import { message } from "../core/dialogs.js";
 import { diagramSource, lines } from "../editor/markdown.js";
@@ -122,27 +122,6 @@ async function template(app) {
   return "Inserted a diagram";
 }
 
-// The assistant's answer, with a way to stop waiting for it.
-async function working(app, job) {
-  let stop, card;
-  const stopped = new Promise((_, reject) => (stop = reject));
-  card = app.message("Working… Reading the text takes a while.", {
-    kind: "info", sticky: true,
-    actions: [{
-      label: "Cancel",
-      run: () => {
-        app.api("/api/assistant/diagram", { method: "DELETE" }).catch(() => {});
-        stop(new Error("Cancelled, so nothing was changed."));
-      },
-    }],
-  });
-  try {
-    return await Promise.race([job(), stopped]);
-  } finally {
-    card.close();
-  }
-}
-
 export async function make(app, args) {
   const { kind, about = "", target } = args;
   if (!kind) return template(app);
@@ -153,9 +132,11 @@ export async function make(app, args) {
   const { text, what } = passage(app, target);
   if (!text.trim()) throw new Error("There is no text to draw a diagram from.");
   const json = { kind, about, text, title: title === "Untitled" ? "" : title, lang: app.lang, model };
-  const post = (once) => app.api("/api/assistant/diagram", { method: "POST", json: { ...json, ...(once ? { once: true } : {}) } });
-  const answer = await working(app, () => model !== "cloud" ? post(false) : throughNetwork(app, "assistant",
-    (host) => `To draw the diagram, ${what}, the document's title and what you asked for are sent to ${host}.`, post));
+  const answer = await working(app, (job) => {
+    const post = (once) => app.api("/api/assistant/diagram", { method: "POST", json: { ...json, job, ...(once ? { once: true } : {}) } });
+    return model !== "cloud" ? post(false) : throughNetwork(app, "assistant",
+      (host) => `To draw the diagram, ${what}, the document's title and what you asked for are sent to ${host}.`, post);
+  }, "Working… Reading the text takes a while.");
   if (!answer) throw new Error("Nothing was sent, so nothing was changed.");
   if (app.docs.current?.id !== id) throw new Error("You changed documents while I was working, so nothing was drawn.");
   const note = answer.note ? ` ${answer.note}` : "";

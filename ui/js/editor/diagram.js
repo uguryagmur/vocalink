@@ -233,11 +233,15 @@ export function picture(edit) {
   open.onclick = () => edit();
 
   const self = { id, dom, set, redraw: () => source !== null && set(source) };
-  alive.add(self);
+  alive.add(new WeakRef(self));
   return self;
 }
 
 // A change of the theme redraws what is on the screen.
 new MutationObserver(() => {
-  for (const p of alive) if (p.dom.isConnected) p.redraw();
+  for (const ref of alive) {
+    const p = ref.deref();
+    if (!p) alive.delete(ref);
+    else if (p.dom.isConnected) p.redraw();
+  }
 }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
