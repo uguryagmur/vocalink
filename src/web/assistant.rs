@@ -3,14 +3,15 @@
 
 use super::{App, Reply, Shared};
 use crate::{
+    assistant::{Rewrite, CANCELLED, TOO_LONG},
     cloud,
     fault::{Fault, OFFLINE},
     models, prompts,
 };
 use anyhow::{bail, ensure, Context, Result};
 use axum::{
-    extract::{DefaultBodyLimit, State},
-    routing::post,
+    extract::{DefaultBodyLimit, Path, State},
+    routing::{delete, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -32,6 +33,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/assistant", post(decide))
         .route("/api/assistant/write", post(write))
         .route("/api/assistant/prepare", post(prepare))
+        .route("/api/assistant/jobs/{job}", delete(cancel))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
@@ -62,6 +64,12 @@ struct Task {
     context: Value,
     #[serde(default)]
     once: bool,
+    /// The name to cancel it by.
+    #[serde(default)]
+    job: String,
+    /// From the second on, another wording is wanted.
+    #[serde(default)]
+    attempt: u32,
 }
 
 /// Who answers.
@@ -216,13 +224,23 @@ fn new_text(app: &App, task: &Task) -> Result<String> {
     );
     ensure!(
         task.text.chars().count() <= TEXT,
-        "this passage is too long for the assistant; choose a shorter one"
+        Fault::new(
+            TOO_LONG,
+            "this passage is too long for the assistant; choose a shorter one"
+        )
     );
+    let job = app.assistant.job(&task.job);
     let context = context(&task.context);
     let text = match model(app, &task.model)? {
         Model::Local(path) => {
-            app.assistant
-                .write(&path, lang, &task.instruction, &task.text, &context)?
+            let rewrite = Rewrite {
+                lang,
+                instruction: &task.instruction,
+                text: &task.text,
+                context: &context,
+                attempt: task.attempt.max(1),
+            };
+            app.assistant.write(&path, &rewrite, &job)?
         }
         Model::Cloud => {
             let user = prompts::write_user(lang, &task.instruction, &task.text, &context);
@@ -239,6 +257,7 @@ fn new_text(app: &App, task: &Task) -> Result<String> {
                 .to_string()
         }
     };
+    ensure!(!job.cancelled(), Fault::new(CANCELLED, "cancelled"));
     // An empty answer would delete the passage.
     ensure!(!text.trim().is_empty(), "the assistant wrote nothing");
     Ok(text)
@@ -276,6 +295,11 @@ async fn decide(State(app): Shared, Json(heard): Json<Heard>) -> Reply<Json<Valu
     Ok(Json(
         json!({ "parts": parts, "calls": calls, "warning": warning }),
     ))
+}
+
+async fn cancel(State(app): Shared, Path(job): Path<String>) -> Json<Value> {
+    app.assistant.cancel(&job);
+    Json(json!({}))
 }
 
 async fn write(State(app): Shared, Json(task): Json<Task>) -> Reply<Json<Value>> {

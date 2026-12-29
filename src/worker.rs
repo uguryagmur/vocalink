@@ -13,7 +13,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
 };
@@ -61,10 +61,22 @@ pub fn program(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// The way into a running child, for a thread that interrupts it while another
+/// one waits for its answer. A child that is gone makes writing an error.
+#[derive(Clone)]
+pub struct Line(Arc<Mutex<ChildStdin>>);
+
+impl Line {
+    /// Held only while writing, so that lines stay whole and in order.
+    pub fn lock(&self) -> MutexGuard<'_, ChildStdin> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// A running child that is asked one thing at a time. Dropping it kills it.
 pub struct Helper {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Line,
     lines: mpsc::Receiver<String>,
 }
 
@@ -91,7 +103,7 @@ impl Helper {
         });
         let mut helper = Helper {
             child,
-            stdin,
+            stdin: Line(Arc::new(Mutex::new(stdin))),
             lines,
         };
         let hello = helper.receive(timeout).map_err(|e| helper.explain(e))?;
@@ -137,8 +149,21 @@ impl Helper {
     pub fn ask(&mut self, request: &impl Serialize, timeout: Duration) -> Result<Value> {
         let mut line = serde_json::to_vec(request)?;
         line.push(b'\n');
-        self.stdin.write_all(&line)?;
-        self.stdin.flush()?;
+        {
+            let mut stdin = self.stdin.lock();
+            stdin.write_all(&line)?;
+            stdin.flush()?;
+        }
+        self.answer(timeout)
+    }
+
+    /// For writing to it from another thread, or before waiting.
+    pub fn line(&self) -> Line {
+        self.stdin.clone()
+    }
+
+    /// The answer to what was written through [`Helper::line`].
+    pub fn answer(&mut self, timeout: Duration) -> Result<Value> {
         self.receive(timeout)
     }
 }

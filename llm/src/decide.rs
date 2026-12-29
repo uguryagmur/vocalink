@@ -3,7 +3,7 @@
 //! is; a grammar made from the tools forces the calls into shape.
 
 use crate::{
-    engine::{Engine, CONTEXT},
+    engine::{Engine, Refusal},
     prompts,
 };
 use anyhow::{anyhow, Result};
@@ -120,7 +120,7 @@ impl Decide {
     fn grammar(&mut self, tools: &Value) -> Result<String> {
         if self.grammar.as_ref().is_none_or(|(t, _)| t != tools) {
             let grammar = json_schema_to_grammar(&prompts::calls_schema(tools))
-                .map_err(|_| anyhow!("the tools cannot be made into a grammar"))?;
+                .map_err(|_| Refusal::Other("the tools cannot be made into a grammar"))?;
             self.grammar = Some((tools.clone(), grammar));
         }
         let (_, grammar) = self.grammar.as_ref().ok_or_else(|| anyhow!("no grammar"))?;
@@ -130,7 +130,7 @@ impl Decide {
     /// Writes at least one call.
     fn sampler(&self, engine: &Engine, grammar: &str) -> Result<LlamaSampler> {
         let grammar = LlamaSampler::grammar(engine.model, grammar, "root")
-            .map_err(|_| anyhow!("the tools make a bad grammar"))?;
+            .map_err(|_| Refusal::Other("the tools make a bad grammar"))?;
         let biases: Vec<_> = self
             .none
             .iter()
@@ -174,18 +174,18 @@ impl Decide {
             places.push(tokens.len() - 1);
         }
         let start = engine.open(opening)?;
-        if start + tokens.len() > CONTEXT as usize && sentences.len() > 1 {
+        if start + tokens.len() > engine.size && sentences.len() > 1 {
             // A long passage is read in halves.
             let (first, rest) = sentences.split_at(sentences.len() / 2);
             let mut leads = self.leads(engine, opening, first, q)?;
             leads.extend(self.leads(engine, opening, rest, q)?);
             return Ok(leads);
         }
-        engine.read_at(&tokens, start, &places)?;
-        Ok(places
-            .iter()
-            .map(|&p| engine.score(p, &self.some) - engine.score(p, &self.none))
-            .collect())
+        let mut leads = Vec::with_capacity(places.len());
+        engine.read_at(&tokens, start, &places, |engine, p| {
+            leads.push(engine.score(p, &self.some) - engine.score(p, &self.none));
+        })?;
+        Ok(leads)
     }
 
     /// The second question, without the tools: how far "app" is ahead of "book".
@@ -193,8 +193,8 @@ impl Decide {
         let start = engine.open(&second_opening(engine))?;
         let user = prompts::second_user(words);
         let tokens = engine.tokens(&engine.template.question(&user), false);
-        engine.read(&tokens, start)?;
-        let last = tokens.len() - 1;
+        let batch = engine.read(&tokens, start)?;
+        let last = batch.n_tokens() as usize - 1;
         Ok(engine.score(last, &self.app) - engine.score(last, &self.book))
     }
 

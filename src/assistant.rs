@@ -3,25 +3,120 @@
 //! It runs in its own process, without network.
 
 use crate::{
+    fault::Fault,
     models::{Kv, CATALOG},
     speech::commands::Doubt,
-    worker::Helper,
+    worker::{Helper, Line},
 };
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
+    io::Write as _,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc, Arc, Condvar, Mutex, MutexGuard, Weak,
+    },
+    time::{Duration, Instant},
 };
 
+/// The code of a question that was cancelled.
+pub const CANCELLED: &str = "cancelled";
+/// The code of a text the model has no room for.
+pub const TOO_LONG: &str = "too_long";
+
+/// Questions are asked of one thread, which owns the program: spoken
+/// instructions first, the others in turn, and any of them can be cancelled.
 pub struct Assistant {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
     program: Option<PathBuf>,
-    loaded: Mutex<Option<(PathBuf, Helper)>>,
-    load_timeout: Duration,
-    ask_timeout: Duration,
-    write_timeout: Duration,
+    queue: Mutex<Queue>,
+    wake: Condvar,
+    /// How often a program was started.
+    starts: AtomicUsize,
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    load: Duration,
+    ask: Duration,
+    write: Duration,
+    /// Without a question for this long the model is let go.
+    idle: Duration,
+}
+
+const LIMITS: Limits = Limits {
+    load: Duration::from_secs(300),
+    // The first question of a kind also reads its fixed prompt, which takes
+    // most of a minute on a slow computer.
+    ask: Duration::from_secs(180),
+    // A long passage is written word by word.
+    write: Duration::from_secs(600),
+    idle: Duration::from_secs(15 * 60),
+};
+
+#[derive(Default)]
+struct Queue {
+    urgent: VecDeque<Work>,
+    waiting: VecDeque<Work>,
+    /// What is being answered, and the way to tell its program to stop.
+    running: Option<Running>,
+    /// Every job still in somebody's hands, also between two questions.
+    jobs: Vec<Weak<Ticket>>,
+    closed: bool,
+}
+
+struct Running {
+    ticket: Arc<Ticket>,
+    model: PathBuf,
+    line: Option<Line>,
+}
+
+struct Ticket {
+    name: String,
+    cancelled: AtomicBool,
+}
+
+/// What the questions of one piece of work share, so that all of them can be
+/// cancelled by its name, or by nobody when the name is empty.
+#[derive(Clone)]
+pub struct Job(Arc<Ticket>);
+
+impl Job {
+    pub fn cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+enum Work {
+    Ask {
+        model: PathBuf,
+        question: Value,
+        /// A long answer is given more time.
+        long: bool,
+        job: Job,
+        reply: mpsc::Sender<Result<Value>>,
+    },
+    Unload {
+        model: PathBuf,
+        reply: mpsc::Sender<()>,
+    },
+}
+
+/// A passage to change, or a wish for new text.
+pub struct Rewrite<'a> {
+    pub lang: &'a str,
+    pub instruction: &'a str,
+    /// Empty when new text is wanted.
+    pub text: &'a str,
+    pub context: &'a Value,
+    /// From the second on, another wording is wanted.
+    pub attempt: u32,
 }
 
 /// The program sits next to our executable.
@@ -30,22 +125,65 @@ pub fn program() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name(name))
 }
 
+fn cancelled() -> anyhow::Error {
+    Fault::new(CANCELLED, "cancelled").into()
+}
+
+impl Shared {
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 impl Assistant {
     pub fn new(program: Option<PathBuf>) -> Assistant {
-        Assistant {
+        Assistant::with(program, LIMITS)
+    }
+
+    fn with(program: Option<PathBuf>, limits: Limits) -> Assistant {
+        let shared = Arc::new(Shared {
             program,
-            loaded: Mutex::new(None),
-            load_timeout: Duration::from_secs(300),
-            // The first question of a kind also reads its fixed prompt, which
-            // takes most of a minute on a slow computer.
-            ask_timeout: Duration::from_secs(180),
-            // A long passage is written word by word.
-            write_timeout: Duration::from_secs(600),
-        }
+            queue: Mutex::default(),
+            wake: Condvar::new(),
+            starts: AtomicUsize::new(0),
+        });
+        let owner = shared.clone();
+        std::thread::spawn(move || own(&owner, limits));
+        Assistant { shared }
     }
 
     pub fn available(&self) -> bool {
-        self.program.as_ref().is_some_and(|p| p.is_file())
+        self.shared.program.as_ref().is_some_and(|p| p.is_file())
+    }
+
+    /// How often a program was started; a model that stayed loaded adds nothing.
+    pub fn starts(&self) -> usize {
+        self.shared.starts.load(Ordering::SeqCst)
+    }
+
+    pub fn job(&self, name: &str) -> Job {
+        let ticket = Arc::new(Ticket {
+            name: name.to_string(),
+            cancelled: AtomicBool::new(false),
+        });
+        let mut queue = self.shared.queue();
+        queue.jobs.retain(|job| job.strong_count() > 0);
+        queue.jobs.push(Arc::downgrade(&ticket));
+        Job(ticket)
+    }
+
+    /// Ends the jobs of this name, waiting or running.
+    pub fn cancel(&self, name: &str) {
+        if !name.is_empty() {
+            stop(&self.shared, |ticket| ticket.name == name);
+        }
+    }
+
+    /// Ends everything and lets the model go; nothing is answered afterwards.
+    pub fn quit(&self) {
+        self.shared.queue().closed = true;
+        stop(&self.shared, |_| true);
+        self.shared.wake.notify_all();
     }
 
     pub fn judge(&self, model: &Path, doubt: &Doubt<'_>) -> Result<bool> {
@@ -57,17 +195,15 @@ impl Assistant {
             "after": doubt.after,
             "meaning": doubt.meaning,
         });
-        self.ask(model, &question, self.ask_timeout, |reply| {
-            reply["command"].as_bool()
-        })
+        let reply = self.ask(model, question, &self.job(""))?;
+        read(&reply, reply["command"].as_bool())
     }
 
     /// Loads the model and reads the fixed part of the prompt for these tools.
     pub fn prepare(&self, model: &Path, tools: &Value) -> Result<()> {
         let question = json!({ "op": "prepare", "tools": tools });
-        self.ask(model, &question, self.ask_timeout, |reply| {
-            reply["prepared"].as_bool().map(drop)
-        })
+        let reply = self.ask(model, question, &self.job(""))?;
+        read(&reply, reply["prepared"].as_bool().map(drop))
     }
 
     /// The parts of what was heard, see `docs/architecture.md`, with unchecked
@@ -89,78 +225,278 @@ impl Assistant {
             "tools": tools,
             "context": context,
         });
-        self.ask(model, &question, self.ask_timeout, |reply| {
-            reply["parts"].is_array().then(|| reply["parts"].clone())
-        })
+        let reply = self.ask(model, question, &self.job(""))?;
+        let parts = reply["parts"].is_array().then(|| reply["parts"].clone());
+        read(&reply, parts)
     }
 
-    /// New text: `text` changed as told, or written when `text` is empty.
-    pub fn write(
-        &self,
-        model: &Path,
-        lang: &str,
-        instruction: &str,
-        text: &str,
-        context: &Value,
-    ) -> Result<String> {
+    /// The new text.
+    pub fn write(&self, model: &Path, rewrite: &Rewrite, job: &Job) -> Result<String> {
         let question = json!({
             "op": "write",
-            "lang": lang,
-            "instruction": instruction,
-            "text": text,
-            "context": context,
+            "lang": rewrite.lang,
+            "instruction": rewrite.instruction,
+            "text": rewrite.text,
+            "context": rewrite.context,
+            "attempt": rewrite.attempt,
         });
-        self.ask(model, &question, self.write_timeout, |reply| {
-            reply["text"].as_str().map(str::to_string)
-        })
+        let reply = self.ask(model, question, job)?;
+        read(&reply, reply["text"].as_str().map(str::to_string))
     }
 
-    /// Starts the program if needed and keeps it, with one model loaded. On a
-    /// crash or silence it is killed and dropped, so the next question starts a
-    /// fresh one.
-    pub(crate) fn ask<T>(
-        &self,
-        model: &Path,
-        question: &Value,
-        timeout: Duration,
-        read: impl FnOnce(&Value) -> Option<T>,
-    ) -> Result<T> {
-        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        // Taken out, so that it is only put back after an answer. Another
-        // model's program is dropped before the next one loads.
-        let current = loaded
-            .take()
-            .filter(|(path, _)| path == model)
-            .and_then(|(_, mut h)| h.alive().then_some(h));
-        let mut helper = match current {
-            Some(h) => h,
-            None => {
-                let program = self.program.as_ref().context("the program is missing")?;
-                let mut command = Command::new(program);
-                command.arg(model);
-                if wants_q8(model) {
-                    command.args(["--kv", "q8"]);
-                }
-                Helper::start(&mut command, self.load_timeout)?
+    /// How many of the model's tokens `text` is.
+    pub fn count(&self, model: &Path, text: &str) -> Result<usize> {
+        let question = json!({ "op": "count", "text": text });
+        let reply = self.ask(model, question, &self.job(""))?;
+        read(&reply, reply["tokens"].as_u64().map(|n| n as usize))
+    }
+
+    /// `{"read", "write"}`: tokens per second on this computer, tried out in
+    /// about ten seconds.
+    pub fn measure(&self, model: &Path) -> Result<Value> {
+        let reply = self.ask(model, json!({ "op": "measure" }), &self.job(""))?;
+        let found = reply["read"].is_number() && reply["write"].is_number();
+        read(&reply, found.then(|| reply.clone()))
+    }
+
+    /// Queues `question` and waits for the reply. The program is started if
+    /// needed and kept, with one model loaded; on a crash or silence it is
+    /// killed, so the next question starts a fresh one.
+    pub(crate) fn ask(&self, model: &Path, question: Value, job: &Job) -> Result<Value> {
+        let op = question["op"].as_str().unwrap_or_default();
+        let urgent = matches!(op, "decide" | "judge");
+        let long = matches!(op, "write" | "fill");
+        let (reply, result) = mpsc::channel();
+        {
+            let mut queue = self.shared.queue();
+            if queue.closed || job.cancelled() {
+                return Err(cancelled());
             }
-        };
-        let reply = helper.ask(question, timeout)?;
-        let answer = read(&reply).with_context(|| {
-            reply["error"]
-                .as_str()
-                .unwrap_or("it gave no answer")
-                .to_string()
-        })?;
-        *loaded = Some((model.to_path_buf(), helper));
-        Ok(answer)
+            let work = Work::Ask {
+                model: model.to_path_buf(),
+                long,
+                question,
+                job: job.clone(),
+                reply,
+            };
+            if urgent {
+                queue.urgent.push_back(work);
+            } else {
+                queue.waiting.push_back(work);
+            }
+        }
+        self.shared.wake.notify_all();
+        result.recv().context("the assistant stopped")?
     }
 
+    /// Lets this model go, ending what it is doing.
     pub fn unload(&self, model: &Path) {
-        let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        if loaded.as_ref().is_some_and(|(path, _)| path == model) {
-            *loaded = None;
+        let (reply, done) = mpsc::channel();
+        let running = {
+            let mut queue = self.shared.queue();
+            let queue = &mut *queue;
+            for waiting in [&mut queue.urgent, &mut queue.waiting] {
+                waiting.retain(|work| match work {
+                    Work::Ask {
+                        model: m, reply, ..
+                    } if m == model => {
+                        let _ = reply.send(Err(cancelled()));
+                        false
+                    }
+                    _ => true,
+                });
+            }
+            queue.urgent.push_front(Work::Unload {
+                model: model.to_path_buf(),
+                reply,
+            });
+            let running = queue.running.as_ref().filter(|r| r.model == model);
+            running.map(|r| r.ticket.clone())
+        };
+        self.shared.wake.notify_all();
+        if let Some(running) = running {
+            stop(&self.shared, |ticket| std::ptr::eq(ticket, &*running));
+        }
+        let _ = done.recv();
+    }
+}
+
+impl Drop for Assistant {
+    fn drop(&mut self) {
+        self.quit();
+    }
+}
+
+/// Marks the chosen jobs as cancelled, answers those that wait and tells the
+/// program when one of them is running.
+fn stop(shared: &Shared, chosen: impl Fn(&Ticket) -> bool) {
+    let line = {
+        let mut queue = shared.queue();
+        let queue = &mut *queue;
+        for ticket in queue.jobs.iter().filter_map(Weak::upgrade) {
+            if chosen(&ticket) {
+                ticket.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
+        for waiting in [&mut queue.urgent, &mut queue.waiting] {
+            waiting.retain(|work| match work {
+                Work::Ask { job, reply, .. } if job.cancelled() => {
+                    let _ = reply.send(Err(cancelled()));
+                    false
+                }
+                _ => true,
+            });
+        }
+        let running = queue.running.as_ref();
+        running
+            .filter(|r| r.ticket.cancelled.load(Ordering::SeqCst))
+            .and_then(|r| r.line.clone())
+    };
+    if let Some(line) = line {
+        // A program that is gone needs no telling.
+        let mut stdin = line.lock();
+        let _ = stdin.write_all(b"{\"op\":\"cancel\"}\n");
+        let _ = stdin.flush();
+    }
+}
+
+/// The next thing to do; `None` when nothing came for as long as `idle`.
+fn next(shared: &Shared, idle: Option<Duration>) -> Option<Work> {
+    let began = Instant::now();
+    let mut queue = shared.queue();
+    loop {
+        if let Some(work) = queue.urgent.pop_front() {
+            return Some(work);
+        }
+        if let Some(work) = queue.waiting.pop_front() {
+            return Some(work);
+        }
+        if queue.closed {
+            return None;
+        }
+        queue = match idle {
+            Some(idle) => {
+                let left = idle.checked_sub(began.elapsed())?;
+                let waited = shared.wake.wait_timeout(queue, left);
+                waited.unwrap_or_else(|e| e.into_inner()).0
+            }
+            None => shared.wake.wait(queue).unwrap_or_else(|e| e.into_inner()),
+        };
+    }
+}
+
+/// The thread that owns the program.
+fn own(shared: &Shared, limits: Limits) {
+    let mut loaded: Option<(PathBuf, Helper)> = None;
+    loop {
+        let work = next(shared, loaded.is_some().then_some(limits.idle));
+        match work {
+            None => {
+                loaded = None;
+                if shared.queue().closed {
+                    return;
+                }
+            }
+            Some(Work::Unload { model, reply }) => {
+                if loaded.as_ref().is_some_and(|(path, _)| *path == model) {
+                    loaded = None;
+                }
+                let _ = reply.send(());
+            }
+            Some(Work::Ask {
+                model,
+                question,
+                long,
+                job,
+                reply,
+            }) => {
+                shared.queue().running = Some(Running {
+                    ticket: job.0.clone(),
+                    model: model.clone(),
+                    line: None,
+                });
+                let timeout = if long { limits.write } else { limits.ask };
+                let load = limits.load;
+                let answer = answer(shared, &mut loaded, &model, &question, load, timeout, &job);
+                shared.queue().running = None;
+                // Whatever came of it, nobody wants it any more.
+                let answer = if job.cancelled() {
+                    Err(cancelled())
+                } else {
+                    answer
+                };
+                let _ = reply.send(answer);
+            }
         }
     }
+}
+
+/// One question to the program, which is left in `loaded` when it can go on.
+/// The limits of time start here, not while the question waited.
+fn answer(
+    shared: &Shared,
+    loaded: &mut Option<(PathBuf, Helper)>,
+    model: &Path,
+    question: &Value,
+    load: Duration,
+    timeout: Duration,
+    job: &Job,
+) -> Result<Value> {
+    // Taken out, so that it is only put back after an answer. Another model's
+    // program is dropped before the next one loads.
+    let current = loaded
+        .take()
+        .filter(|(path, _)| path == model)
+        .and_then(|(_, mut h)| h.alive().then_some(h));
+    let mut helper = match current {
+        Some(h) => h,
+        None => {
+            let program = shared.program.as_ref().context("the program is missing")?;
+            let mut command = Command::new(program);
+            command.arg(model);
+            if wants_q8(model) {
+                command.args(["--kv", "q8"]);
+            }
+            shared.starts.fetch_add(1, Ordering::SeqCst);
+            Helper::start(&mut command, load)?
+        }
+    };
+    let mut bytes = serde_json::to_vec(question)?;
+    bytes.push(b'\n');
+    let line = helper.line();
+    {
+        // Held until the question is written, so that a cancel cannot overtake it.
+        let mut stdin = line.lock();
+        {
+            let mut queue = shared.queue();
+            if job.cancelled() {
+                *loaded = Some((model.to_path_buf(), helper));
+                return Err(cancelled());
+            }
+            if let Some(running) = &mut queue.running {
+                running.line = Some(line.clone());
+            }
+        }
+        stdin.write_all(&bytes)?;
+        stdin.flush()?;
+    }
+    let reply = helper.answer(timeout)?;
+    let error = reply["error"].as_str();
+    let refused = reply["refused"] == true;
+    if reply["cancelled"] == true || refused || error.is_none() {
+        *loaded = Some((model.to_path_buf(), helper));
+    }
+    match error {
+        _ if reply["cancelled"] == true => Err(cancelled()),
+        Some(why) if reply["too_long"] == true => Err(Fault::new(TOO_LONG, why).into()),
+        Some(why) => Err(anyhow!("{why}")),
+        None => Ok(reply),
+    }
+}
+
+/// What was asked for out of a reply.
+fn read<T>(reply: &Value, found: Option<T>) -> Result<T> {
+    found.with_context(|| format!("it gave no answer: {reply}"))
 }
 
 /// Whether the catalog says to keep this model's working memory in 8 bits.
@@ -183,10 +519,13 @@ mod tests {
         let script = dir.join("judge.sh");
         std::fs::write(&script, body).unwrap();
         // Run through sh: executing a file just written can fail with "busy".
-        let mut assistant = Assistant::new(Some("/bin/sh".into()));
-        assistant.load_timeout = Duration::from_secs(5);
-        assistant.ask_timeout = Duration::from_millis(500);
-        assistant.write_timeout = Duration::from_millis(500);
+        let limits = Limits {
+            load: Duration::from_secs(5),
+            ask: Duration::from_millis(500),
+            write: Duration::from_millis(500),
+            idle: LIMITS.idle,
+        };
+        let assistant = Assistant::with(Some("/bin/sh".into()), limits);
         (assistant, script)
     }
 
@@ -227,7 +566,7 @@ mod tests {
             while read -r line; do
                 case $line in
                 *'"op":"decide"'*) echo '{"parts":[{"heard":"Save.","calls":[{"tool":"save","args":{}}],"score":3}]}' ;;
-                *'"op":"write"'*'"text":"long"'*) echo '{"error":"the passage is too long"}' ;;
+                *'"op":"write"'*'"text":"long"'*) echo '{"error":"the passage is too long","refused":true,"too_long":true}' ;;
                 *'"op":"write"'*) echo '{"text":"New."}' ;;
                 esac
             done"#,
@@ -236,12 +575,108 @@ mod tests {
             .decide(&script, "en", "Save.", false, &json!([]), &json!({}))
             .unwrap();
         assert_eq!(parts[0]["calls"], json!([{ "tool": "save", "args": {} }]));
-        let write = |text| assistant.write(&script, "en", "shorter", text, &json!({}));
+        let write = |text| write(&assistant, &script, text, &assistant.job(""));
         assert_eq!(write("Old.").unwrap(), "New.");
         let error = write("long").unwrap_err();
         assert_eq!(error.to_string(), "the passage is too long");
-        // After a refusal the next question starts a fresh one.
-        assert!(assistant.loaded.lock().unwrap().is_none());
+        assert_eq!(code(&error), Some(TOO_LONG));
+        // A refusal keeps the model: the same program answers again.
+        assert_eq!(write("Old.").unwrap(), "New.");
+        assert_eq!(assistant.starts(), 1);
+        remove(&script);
+    }
+
+    fn write(a: &Assistant, model: &Path, text: &str, job: &Job) -> Result<String> {
+        let rewrite = Rewrite {
+            lang: "en",
+            instruction: "shorter",
+            text,
+            context: &json!({}),
+            attempt: 1,
+        };
+        a.write(model, &rewrite, job)
+    }
+
+    fn code(error: &anyhow::Error) -> Option<&'static str> {
+        error.downcast_ref::<Fault>().map(|f| f.code)
+    }
+
+    /// A program whose `write` of "slow" only ends when it is cancelled, and
+    /// which notes what it was asked.
+    const SLOW: &str = r#"echo '{"ready":true}'; asked="$(dirname "$0")/asked"
+        while read -r line; do
+            echo "$line" >> "$asked"
+            case $line in
+            *'"text":"slow"'*) read -r stop; echo "$stop" >> "$asked"; echo '{"cancelled":true}' ;;
+            *'"op":"judge"'*) echo '{"command":true}' ;;
+            *) echo '{"text":"New."}' ;;
+            esac
+        done"#;
+
+    fn asked(script: &Path) -> Vec<String> {
+        let path = script.with_file_name("asked");
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        text.lines().map(str::to_string).collect()
+    }
+
+    fn until(what: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !what() {
+            assert!(Instant::now() < end, "it did not happen");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_cancelled_job_stops_and_the_instruction_goes_first() {
+        let (assistant, script) = fake("queue", SLOW);
+        // The limit would end the slow one; it has to be the cancel.
+        let assistant = Arc::new(assistant);
+        let long = assistant.job("text");
+        let ask = |text: &'static str, job: Job| {
+            let (a, model) = (assistant.clone(), script.clone());
+            std::thread::spawn(move || write(&a, &model, text, &job))
+        };
+        let slow = ask("slow", long.clone());
+        until(|| asked(&script).len() == 1);
+        let queued = ask("later", assistant.job("other"));
+        until(|| assistant.shared.queue().waiting.len() == 1);
+        let spoken = {
+            let (a, model) = (assistant.clone(), script.clone());
+            std::thread::spawn(move || a.judge(&model, &DOUBT))
+        };
+        until(|| assistant.shared.queue().urgent.len() == 1);
+        assistant.cancel("text");
+        assert_eq!(code(&slow.join().unwrap().unwrap_err()), Some(CANCELLED));
+        assert!(spoken.join().unwrap().unwrap());
+        assert_eq!(queued.join().unwrap().unwrap(), "New.");
+        let asked = asked(&script);
+        assert_eq!(asked[1], r#"{"op":"cancel"}"#);
+        assert!(
+            asked[2].contains("judge") && asked[3].contains("later"),
+            "{asked:?}"
+        );
+        // Nothing more is asked for a cancelled job, and the model stayed.
+        let error = write(&assistant, &script, "x", &long).unwrap_err();
+        assert_eq!(code(&error), Some(CANCELLED));
+        assert_eq!(assistant.starts(), 1);
+        assistant.quit();
+        assert!(assistant.judge(&script, &DOUBT).is_err());
+        remove(&script);
+    }
+
+    #[test]
+    fn the_model_is_let_go_after_a_quiet_time() {
+        let (_, script) = fake("idle", SLOW);
+        let limits = Limits {
+            idle: Duration::from_millis(100),
+            ..LIMITS
+        };
+        let assistant = Assistant::with(Some("/bin/sh".into()), limits);
+        assert!(assistant.judge(&script, &DOUBT).unwrap());
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(assistant.judge(&script, &DOUBT).unwrap());
+        assert_eq!(assistant.starts(), 2);
         remove(&script);
     }
 
@@ -263,7 +698,9 @@ mod tests {
             if name == "vanishes" {
                 assert!(format!("{error:#}").contains("signal: 9"), "{error:#}");
             }
-            assert!(assistant.loaded.lock().unwrap().is_none(), "{name}");
+            // It was dropped: the next question starts another.
+            let _ = assistant.judge(&script, &DOUBT);
+            assert_eq!(assistant.starts(), 2, "{name}");
             remove(&script);
         }
         assert!(Assistant::new(None).judge(Path::new("m"), &DOUBT).is_err());

@@ -2,10 +2,10 @@
 //! text is written here from it, so it is always valid and nothing in the text
 //! can become part of the syntax.
 
-use crate::assistant::Assistant;
+use crate::assistant::{Assistant, Job};
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{collections::HashSet, path::Path};
 
 /// More than this cannot be read at a glance.
 pub const MAX_NODES: usize = 20;
@@ -621,6 +621,7 @@ impl Assistant {
         instruction: &str,
         text: &str,
         schema: &Value,
+        job: &Job,
     ) -> Result<Value> {
         let question = json!({
             "op": "fill",
@@ -628,10 +629,10 @@ impl Assistant {
             "text": text,
             "schema": schema,
         });
-        let timeout = Duration::from_secs(600);
-        self.ask(model, &question, timeout, |reply| {
-            reply["value"].is_object().then(|| reply["value"].clone())
-        })
+        let mut reply = self.ask(model, question, job)?;
+        let value = reply["value"].take();
+        anyhow::ensure!(value.is_object(), "it gave no answer");
+        Ok(value)
     }
 }
 
