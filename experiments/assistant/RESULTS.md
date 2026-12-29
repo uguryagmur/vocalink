@@ -69,9 +69,40 @@ What the first step gets wrong is the weak point: "Suggest some changes to the
 selection" became `rewrite` with both models (shown first, nothing is replaced
 unasked), and "reject that suggestion" became `delete` with E4B, as an offer.
 
-Not known: how Qwen 3.5 and E2B do in the second step; Qwen4 on stories of
-`others_new.tsv` and on the other half of its instructions; services on the internet;
+Qwen4 35B on the 18 stories, later: none carried out, 1 offered, and never
+`other_command`, so the second step was not asked.
+
+Not known: how Qwen 3.5 and E2B do in the second step; Qwen4 on the other half of
+its instructions; services on the internet;
 real users' words. Turkish and German have 21 of the 59 cases, other languages none.
+
+## In the middle of a text
+
+All of the above has the cursor at the end of the text. The app also sends what is
+after the cursor and what is selected. `middle.tsv`: 60 cases of the tuning sets (40
+English, 20 Turkish), each with a text after the cursor, 17 also with a selection;
+the stories are mostly those that sound like orders. "At the end" is the same case
+without these two.
+
+| Model | Cursor | Wholly right | Story carried out, offered | Instructions done right | offered right | wrong | not noticed |
+|---|---|---|---|---|---|---|---|
+| Gemma 4 E4B | in the middle | 37/60 = 62 % (49-73) | 2, 9 of 30 | 18/30 | 10 | 1 | 1 |
+| Gemma 4 E4B | at the end | 38/60 = 63 % (51-74) | 1, 11 of 30 | 20/30 | 6 | 4 | 0 |
+| Qwen4 35B | in the middle | - | 1, 8 of 29 | not measured | | | |
+| Qwen4 35B | at the end | - | 3, 8 of 29 | not measured | | | |
+
+No sign that more of a story is carried out, but 30 cases would only show a large
+effect. E4B's one more is "Paragraph three shall be deleted and replaced by the
+following", 8.004 against its margin of 8 (6.5 at the end). With 22 stories without a
+selection its scores moved by 0.1 on average, with the 8 that have one by +0.7 (at
+most 1.8); its instructions lost 0.6. "Undo it. Undo what you have done to this
+family" was carried out in both places. On these cases E4B would need a margin of 9
+to carry out one story in the middle, 10 for none, and would then do 10 or 4 of the
+30 instructions by itself instead of 18. The margins stay.
+
+These sentences chose the margins, so the counts compare the two places; they are not
+a rate for new text. Not measured: Qwen4's instructions and its last story, E2B and
+Qwen 3.5, other languages than English and Turkish, longer selections.
 
 ## How it works
 
@@ -108,15 +139,17 @@ answers in about two seconds.
 
 - **8 GB: Gemma 4 E2B.** Unsure, so it mostly offers. Nothing better fits beside a
   speech model on every such computer.
-- **16 to 32 GB: Gemma 4 E4B.** Qwen 3.5 9B is better at instructions (38 cases only
-  it got right, 3 only E4B, p < 0.001), but it carried out one more story sentence and
-  rewrites worse. It is offered from 24 GB, not put first.
-- **From 48 GB: Qwen4 35B A3B**, a mixture of experts: 16 points better than E4B
+- **From 16 GB: Gemma 4 E4B**, up to where Qwen4 is recommended. Qwen 3.5 9B is better at instructions (38 cases only
+  it got right, 3 only E4B, p < 0.001), but it carried out more story sentences (5
+  against 4, with today's first question 3) and rewrites worse. It can be chosen where
+  it fits, never put first.
+- **From 32 GB without a graphics chip, 48 GB on a Mac: Qwen4 35B A3B**, a mixture of experts: 16 points better than E4B
   (41 cases only it got right, 4 only E4B, p < 0.001), no more of the story carried
   out (2 against 4: that difference is noise), and as quick, also on a processor. We
   measured the file squeezed to about 2 bits, and that is the one offered. It can be
-  chosen from 32 GB; it is not put first there, because 11.5 GB of its 26.6 are a
-  table that should stay out of a Mac's graphics memory, and nobody has tried.
+  chosen on smaller computers where it fits (`src/models/fit.rs`), such as 24 GB. On
+  a Mac with 32 GB it is not put first, because 11.5 GB of its 26.6 are a table that
+  should stay out of the graphics memory, and nobody has tried.
 - **Gemma 4 26B** is no longer offered: not better than E4B in the first test, slower,
   and Qwen4 does more in less memory. It could not be measured on the new cases (it
   needs 15 GB of its own, more than our computer had free).
@@ -152,15 +185,16 @@ or with a graphics chip.
 | Gemma 4 E2B | 5 s | 4.2 GB | 1.6 GB |
 | Gemma 4 E4B | 21 s | 7.3 GB | 3.1 GB |
 | Gemma 4 26B | 36 s | 18.9 GB | 15.2 GB |
-| Qwen 3.5 4B | 50 s | 4.7 GB | 1.9 GB |
+| Qwen 3.5 4B | 48 s | 4.6 GB | 1.9 GB |
 | Qwen 3.5 9B | 59 s | 9.2 GB | 3.5 GB |
 | Qwen4 35B, `UD-IQ2_M` | 38 s | 16.4 GB | 1.1 GB |
 | LFM3 1.7B | 9 s | 2.1 GB | |
 
 The peak counts the whole model file, which is only read while loading. While it
 answers, E4B touches 3.2 GB and E2B 1.7 GB: over a third of their files is a table
-of which few lines are read. The catalog takes that plus 1 GB for these two, and
-the peak for the others.
+of which few lines are read. Qwen 3.5 4B touches 3.2 GB, 9B 5.8 GB, Qwen4 14.7 GB.
+The catalog keeps two numbers: `own`, and `cached`, the file pages. Together they are
+what a model touches while it answers, for E4B and E2B 1 GB more.
 
 ## Limits
 
@@ -180,10 +214,13 @@ the peak for the others.
 
 ## Measuring again
 
-`tuning.tsv`, `cases_tune.tsv`, `cases_heldout.tsv`, `heldout.tsv` and `fresh.tsv`
-choose the prompt and the margins; `final2.tsv` chooses nothing. Who changes the
+`tuning.tsv`, `cases_tune.tsv`, `cases_heldout.tsv`, `heldout.tsv`, `fresh.tsv` and
+`middle.tsv` choose the prompt and the margins; `final2.tsv` chooses nothing. Who changes the
 prompt or the margins needs new cases, written by someone who sees no result.
 
     experiments/assistant/run.py decide MODEL.gguf final2.tsv --save out.jsonl
     experiments/assistant/run.py table out.jsonl
     experiments/assistant/run.py sweep out.jsonl     # what other margins would do
+    experiments/assistant/run.py decide MODEL.gguf middle.tsv --save middle.jsonl
+    experiments/assistant/run.py decide MODEL.gguf middle.tsv --end --save end.jsonl
+    experiments/assistant/run.py show middle.jsonl --margins=-3,1,9

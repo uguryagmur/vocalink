@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures `decide` and `write` of vocalink-assistant.
 
-    run.py decide MODEL.gguf tuning.tsv ... [--save OUT.jsonl] [--every 3] [--sample 110] [--margins FIRST,MAYBE,SURE] [--show]
+    run.py decide MODEL.gguf tuning.tsv ... [--save OUT.jsonl] [--every 3] [--sample 110] [--margins FIRST,MAYBE,SURE] [--show] [--end]
     run.py show OUT.jsonl ... [--margins FIRST,MAYBE,SURE] [--show] [--by kind|lang]
     run.py sweep OUT.jsonl
     run.py compare A.jsonl B.jsonl
@@ -16,7 +16,7 @@ which passages the page sends to the model at all (ui/js/voice/intent.js) is
 checked against these cases by `tests/ui/voice.py filter`.
 
 A case is: language, what was heard, what is wanted, optionally the text before
-the cursor. " | " separates story and instructions said in one breath, in both.
+the cursor, after it, and selected ("\\n" is a new line; middle.tsv). " | " separates story and instructions said in one breath, in both.
 A wish that is none of the tools is answered in two steps, as in the app: the first
 chooses `other_command`, the second one of others.json (others_*.tsv has such cases).
 
@@ -70,11 +70,13 @@ def grouped(files):
             if line.startswith("# @"):
                 group = line[3:].strip()
             elif line and not line.startswith("#"):
-                lang, heard, expected, before = (line.split("\t") + [""])[:4]
+                lang, heard, expected, *around = line.split("\t")
+                before, after, selection = ([t.replace("\\n", "\n") for t in around] + [""] * 3)[:3]
                 if not before and number % 2:
                     before = BEFORE.get(lang, "")
                 number += 1
-                yield {"group": group, "lang": lang, "heard": heard, "want": expected, "before": before}
+                yield {"group": group, "lang": lang, "heard": heard, "want": expected, "before": before,
+                       "after": after, "selection": selection}
 
 
 def wanted(text):
@@ -382,8 +384,13 @@ def decide(args):
         if args.seconds and time.monotonic() - began > args.seconds:
             print(f"stopped after {len(rows)} of {len(chosen)} cases; the same command goes on")
             break
+        if args.end:
+            case.update(after="", selection="")
+        # As `context()` in ui/js/voice/assistant.js. It also has the title and the
+        # kind of the document, which are not part of the prompt.
+        around = {key: case[key] for key in ("before", "after", "selection")}
         request = {"op": "decide", "lang": case["lang"], "utterance": case["heard"].replace(" | ", " "),
-                   "tools": tools, "context": {"before": case["before"]}, "sure": args.sure}
+                   "tools": tools, "context": around, "sure": args.sure}
         if args.margins:
             request["margins"] = dict(zip(("first", "maybe", "sure"), args.margins))
         reply, took = helper.ask(request)
@@ -446,6 +453,7 @@ def main():
     parser.add_argument("--save", help="keep the answers here, and go on with what is there")
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--sure", action="store_true", help="as if said with the instruction key held")
+    parser.add_argument("--end", action="store_true", help="without what is after the cursor and selected")
     parser.add_argument("--by", choices=["kind", "lang"])
     args = parser.parse_args()
     if args.what in ("decide", "write"):

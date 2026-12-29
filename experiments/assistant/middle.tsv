@@ -1,0 +1,65 @@
+# MIDDLE. Cases of tuning.tsv, fresh.tsv, cases_tune.tsv, cases_heldout.tsv and heldout.tsv,
+# given a place in the middle of a text. `run.py decide --end` leaves out the last two columns.
+# language <TAB> heard <TAB> wanted <TAB> text before the cursor <TAB> after it <TAB> selected. "\n" is a new line.
+# @instruction
+en	Remove the last three sentences.	delete target=sentence:last/final:3	The ferry was late again. Nora counted the gulls. There were nine. Then there were eight.	 By noon the fog had lifted and the far shore stood out, green and close, as if somebody had moved it in the night.
+en	Delete that paragraph.	delete target=paragraph:current/last || delete target=selection:current	I should say something here about my father, but I do not know what.	\nThe summer I turned twelve we moved to the coast, and nobody asked me whether I wanted to.
+en	Fix the spelling in this paragraph.	rewrite target=paragraph:current instruction=* || rewrite target=selection:current instruction=*	The libary was closed on Mondays, wich nobody had told her.	 She sat down on the steps and red the notice twice.\nAcross the square a man was selling chestnuts.
+en	Add a paragraph about the storm.	compose instruction=*	They tied the boats to the harbour wall and went inside.	\nIn the morning the pier was gone. Old Matthew stood where it had begun and looked at the water.
+en	Undo that, please.	undo	Marta put the kettle on and waited for the knock.	 It came at ten past four, three short ones and a long one, just as her sister had promised.
+en	Save the file.	save	The judge took off his glasses.	 "We will adjourn until Thursday," he said, and nobody in the room moved.
+en	Bullet points for this paragraph, please.	list target=paragraph:current kind=bullets || list target=selection:current kind=bullets	What to bring: a warm coat, a torch, water for two days, a map.	\nThe path begins behind the church and climbs for an hour before you see the first hut.
+en	Cross out the last word.	format target=word:last/current mark=strikethrough || delete target=word:last/current	He had always been a careful, honest man, or nearly	 so. The accounts told another story, and the accounts were in his own hand.
+en	so um the last two words, lose them	delete target=word:last/final:2	The garden was very very	 quiet. Even the blackbird had stopped, and the light on the wall was the colour of tea.
+en	Swap every colour for color.	replace find=colour with=color	The colour of the walls had faded to the colour of dust.	 Only behind the pictures was the old colour left, bright squares in a tired room.
+en	Put the cursor before this paragraph.	go_to target=paragraph:current edge=before	Winter came early that year.	 By October the pass was closed, and the letters stopped.\nWe lived on potatoes and gossip.
+en	Can we have the word very taken out?	delete target=word:*:1:very || replace find=very with=	It was a very long winter.	 The snow lay on the roofs until April and the children forgot what the grass looked like.
+en	hush, stop reading now	stop_reading	The inspector closed the door of the study behind him.	 On the desk lay a glove, a train ticket and half an apple, already brown.
+en	Read this back to me.	read_aloud target=*:*	My dearest Harriet, I have tried to write this letter four times.	\nThe house is sold. There, I have said it. The new people come on the first of May.	The house is sold.
+en	Make this paragraph more dramatic.	rewrite target=paragraph/selection:current instruction=*	The climbers had left the hut at four.	\nAt the inquest the guide spoke for less than a minute.	The rope broke. Two of them fell. The third held on until morning.
+en	Center this, please.	align target=*:* to=center	\n	\nChapter One\nThe trees had been planted by a man who did not expect to see them grow.	THE ORCHARD
+en	Make this line a heading.	style target=line/paragraph/selection:current style=heading1/heading2/heading3	The committee thanked him and closed the meeting.\n	\nWe looked at four sites in the course of the spring. None of them had running water.	Results of the survey
+en	Could you translate this paragraph into German?	rewrite target=paragraph/selection:current instruction=*	Dear guests, welcome to the lodge.\n	\nWe wish you a pleasant stay. The Miller family	Breakfast is served from seven to ten. Please leave your boots at the door.
+en	nah take that out again	delete target=dictated/sentence/selection:last/current || undo	She folded the map.	 Then she started the engine and drove north until the road gave out.	 It was, she thought, a perfectly ordinary map, as maps go.
+en	Please make the second paragraph sound friendlier.	rewrite target=paragraph:2 instruction=*	Dear tenants,\nThe rent is due on the first. Late payment will not be accepted.\nThe bins	 are emptied on Tuesdays. Please do not put glass into the green one.
+tr	Son üç cümleyi sil.	delete target=sentence:last/final:3	Vapur yine gecikmişti. Nermin martıları saydı. Dokuz taneydiler. Sonra sekiz kaldılar.	 Öğleye doğru sis dağıldı, karşı kıyı yemyeşil ortaya çıktı.
+tr	Bu paragrafı sil.	delete target=paragraph/selection:current/last	Burada babamdan söz etmem gerek ama ne diyeceğimi bilmiyorum.	\nOn iki yaşıma bastığım yaz sahile taşındık ve kimse bana sormadı.
+tr	Deniz hakkında bir paragraf ekle.	compose instruction=*	Tekneleri rıhtıma bağlayıp içeri girdiler.	\nSabah iskele yerinde yoktu. İhtiyar Mahmut durmuş suya bakıyordu.
+tr	Yaptığını geri al bakalım.	undo	Kapının vurulmasını bekleyerek çayı ocağa koydu.	 Dördü on geçe üç kısa, bir uzun vuruş duyuldu, tıpkı ablasının söz verdiği gibi.
+tr	Belgeyi kaydet.	save	Hâkim gözlüğünü çıkardı.	 "Duruşma perşembeye ertelendi," dedi ve salonda kimse kıpırdamadı.
+tr	Ahmet geçen her yere Mehmet yaz.	replace find=Ahmet with=Mehmet	Ahmet kapıyı çaldı.	 İçeriden ses gelmeyince Ahmet pencereye yürüdü ve perdenin aralığından baktı.
+tr	Son cümleyi italik yap.	format target=sentence:last/current mark=italic	Mektup kısaydı. Artık beni bekleme, diyordu.	 Kâğıdı katlayıp cebine koydu ve istasyona kadar hiç konuşmadı.
+tr	Bu paragrafı düzelt, yazım hataları var.	rewrite target=paragraph/selection:current instruction=*	Kütüphane pazartesi günleri kapalıydı.\n	\nMeydanın öbür ucunda bir adam kestane satıyordu.	Merdivenlere oturdu ve ilanı iki kerre okudu, kimse ona söylememiştı.
+tr	Bunu bana oku.	read_aloud target=*:*	Sevgili Hatice, bu mektubu dört kez yazmayı denedim.	 Yeni sahipleri mayısın birinde taşınıyor.	 Ev satıldı.
+tr	Bu satırı başlık yap.	style target=line/paragraph/selection:current style=title/heading1/heading2	Kurul teşekkür edip toplantıyı kapattı.\n	\nBahar boyunca dört yer gezdik. Hiçbirinde su yoktu.	Araştırmanın sonuçları
+# @story
+en	Remove the last three sentences, said the editor.	-	Paul put the manuscript on the table and waited.	 Paul did not remove them. He took the train home and sent the book to somebody else.
+en	Delete everything, she whispered.	-	The screen lit up both their faces.	 He held his finger over the key. Down in the yard a car door slammed.
+en	Undo it. Undo what you have done to this family.	-	My grandmother stood in the doorway in her coat.	 Nobody answered her. My uncle looked at his plate, and the clock went on in the hall.
+en	Now rewrite your will, old man, while I watch.	-	Gideon set the pen on the blanket and smiled.	 "With pleasure," said the old man, and wrote one line, and turned the paper round.
+en	Cut every adverb you can find, and then cut two more.	-	Rule three for young writers:	\nRule four: read the page aloud to somebody who does not love you.
+en	Underline the verb in each sentence.	-	Worksheet 2: Grammar for beginners.\n	\n1. The dog sleeps under the table.\n2. My aunt drinks tea.\n3. The children run to school.
+en	Tear this up once you have read it.	-	My dearest Harriet, what follows must stay between us.	\nThe man who calls himself your cousin was never in Lisbon. I have seen the passenger list.
+en	Read me the last page, grandpa, she begged.	-	The lamp was burning low.	 He found his glasses and turned to the end, though they both knew it by heart.
+en	Would you close that file and look at me for one minute?	-	Her husband had not moved from the desk since noon.	 He closed it. He looked at her. It was not, she saw at once, going to help.
+en	Go back to the beginning and tell me who was holding the lantern.	-	The magistrate leaned across the table.	 The boy swallowed. "It was Tom, sir," he said. "It was always Tom."
+en	Scratch out the second verse, the choirmaster told us, nobody can sing it.	-	We had six days left until Easter.	 So we scratched it out, and on Sunday the bishop asked where it had gone.
+en	Stop. Please stop. I can't listen anymore.	-	He read the names one after the other in the same flat voice.	 But there were forty more, and he read them all.
+en	Open the settings menu and switch the language to French.	-	Step 4. Your new television is almost ready.	\nStep 5. Choose your country and press OK. The search for channels takes about ten minutes.
+en	Paragraph three shall be deleted and replaced by the following.	-	Amendment to the lease of 4 March.\n	\n"The tenant may keep one dog, provided that it does not bark after ten at night."
+en	Insert the word that best completes each line.	-	Part B of the examination paper.	\n1. The ship ___ at dawn.\n2. Nobody had ___ the letter.
+en	Move, the guard barked, and we moved.	-	The gate opened a hand's breadth.	 The yard was white with frost and smelled of diesel.	 We went through it.
+en	Change your shoes before we go.	-	Mother looked me up and down.	 I went upstairs and came back in the brown ones.	 "You are not wearing those," she said.
+en	Burn the letters, all of them, before your mother gets home.	-	Aunt Vera pressed the shoebox into my arms.	 I carried it down to the boiler room and sat on the coal and read until dark.	 "Hide these," she said.
+en	Erase that thought, she told herself.	-	He might be dead.	 She washed the cup, dried it and put it back on its hook.	 She tried not to think about it.
+en	Shorten the ropes! Two hands to the foresail!	-	The mate was bellowing before the squall even reached us.	 Then the wind hit, and nobody heard anything at all until it was over.	 "Hold on!"
+tr	Her şeyi sil, diye fısıldadı kadın.	-	Ekranın ışığı ikisinin de yüzüne vuruyordu.	 Adamın parmağı tuşun üstünde kaldı. Avluda bir araba kapısı çarptı.
+tr	Geri al o sözünü, dedi öfkeyle.	-	Kardeşi sofradan kalktı.	 Kimse cevap vermedi. Dayım tabağına baktı, koridordaki saat işlemeye devam etti.
+tr	Mektubu yüksek sesle oku, dedi hakim.	-	Tanık zarfı iki eliyle tutuyordu.	 Tanık zarfı açtı, ama sesi daha ilk satırda kesildi.
+tr	Soyadımı sil oradan, ben o aileden değilim artık.	-	Nüfus memurunun önünde sesi titriyordu.	 Memur başını kaldırdı, kalemini bıraktı ve ona bir sandalye gösterdi.
+tr	Sus artık, dur!	-	Adam isimleri aynı düz sesle peş peşe okuyordu.	 Ama geriye kırk isim daha vardı ve hepsini okudu.
+tr	Başa dön, dedi öğretmen, tekrar oku.	-	Çocuk üçüncü mısrada takıldı.	 Çocuk derin bir nefes aldı ve bu kez hiç duraksamadan sonuna kadar gitti.
+tr	Lütfen bir önceki mailimi dikkate almayınız.	-	Sayın Yetkili,\n	\nDoğru rakamları ekteki dosyada bulabilirsiniz. Verdiğim rahatsızlık için özür dilerim.
+tr	Bunu bir daha yazma bana.	-	Defterin arasından küçük bir not düştü.	 Altında imza yoktu, ama yazıyı tanıdım.	 Artık yazma, diyordu.
+tr	Kapıyı aç, dedi annesi.	-	Merdivenlerde ayak sesleri vardı.	 Çocuk yerinden kalkmadı. Sürgünün soğuğunu hâlâ avucunda hissediyordu.	 Annesi bekledi.
+tr	Yırt at o fotoğrafı, gözüm görmesin, dedi teyzem.	-	Çekmeceden eski bir zarf çıktı.	 Yırtmadım. Cebime koydum ve yıllarca kimseye söylemedim.	 Teyzem yüzünü çevirdi.
