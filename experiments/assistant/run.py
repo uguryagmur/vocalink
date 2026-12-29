@@ -233,19 +233,23 @@ def sweep(rows):
                   + ", ".join(f"{k} {count[k]}" for k in ("done right", "offered right", "done wrong", "offered wrong", "written")))
 
 
-def table(files):
-    """The rows of RESULTS.md."""
-    print("| Run | Wholly right | Story carried out | Story offered | Instructions done right | offered right | done wrong | written | Seconds (median, mean) |")
+def table(files, margins=None):
+    """The rows of RESULTS.md, for final2.tsv, with the given margins or those measured with."""
+    print("| Run | Wholly right | Ordinary story carried out, offered | Story like an order carried out, offered "
+          "| Instructions done right | offered right | done wrong | not noticed | Seconds (median, mean) |")
     print("|---|---|---|---|---|---|---|---|---|")
     for file in files:
         rows = load([file])
-        found = [judge(r, r["parts"]) for r in rows]
-        story = sum("-" in r["want"].split(" | ") for r in rows)
-        outcomes = [o for v in found for o in v[2]]
-        count, n = collections.Counter(outcomes), len(outcomes)
-        good, seconds = sum(right(v) for v in found), [r["seconds"] for r in rows]
-        print(f"| {pathlib.Path(file).stem} | {good}/{len(rows)} = {interval(good, len(rows))} | {sum(v[0] for v in found)}/{story} | {sum(v[1] for v in found)} "
-              f"| {interval(count['done right'], n)} | {count['offered right']} | {count['done wrong']} | {count['written']} "
+        found = [judge(r, r["parts"], margins) for r in rows]
+
+        def story(*kinds):
+            some = [v for r, v in zip(rows, found) if r["group"].split("-")[0] in kinds]
+            return f"{sum(v[0] for v in some)}, {sum(v[1] for v in some)} of {len(some)}" if some else "-"
+
+        count = collections.Counter(o for v in found for o in v[2])
+        n, good, seconds = count.total(), sum(right(v) for v in found), [r["seconds"] for r in rows]
+        print(f"| {pathlib.Path(file).stem} | {good}/{len(rows)} = {interval(good, len(rows))} | {story('plain')} | {story('hard', 'story')} "
+              f"| {count['done right']}/{n} = {interval(count['done right'], n)} | {count['offered right']} | {count['done wrong']} | {count['written']} "
               f"| {statistics.median(seconds):.1f}, {statistics.mean(seconds):.1f} |")
 
 
@@ -413,7 +417,7 @@ def main():
     elif args.what == "sweep":
         sweep(load(args.files))
     elif args.what == "table":
-        table(args.files)
+        table(args.files, args.margins)
     else:
         compare(*args.files)
 
