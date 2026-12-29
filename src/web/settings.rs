@@ -1,6 +1,6 @@
 //! The settings, the computer and the languages.
 
-use super::{App, Reply, Shared};
+use super::{files::blocking, App, Reply, Shared};
 use crate::{
     languages::LANGUAGES,
     net,
@@ -31,9 +31,10 @@ const EARLY: &str = "/js/core/early.js";
 
 /// The theme it reads is the page's copy of the stored one. A page on a new
 /// port has none, so the stored one is put there first.
-async fn early(State(app): Shared) -> impl IntoResponse {
+async fn early(State(app): Shared) -> Reply<impl IntoResponse> {
+    let prefs = blocking(app, |app| Ok(app.settings.prefs())).await?;
     let mut script = String::new();
-    if let Some(prefs) = app.settings.prefs() {
+    if let Some(prefs) = prefs {
         // Only known words go into a script.
         let theme = ["light", "dark", "sepia"]
             .into_iter()
@@ -48,24 +49,25 @@ async fn early(State(app): Shared) -> impl IntoResponse {
     if let Some((.., bytes)) = super::ASSETS.iter().find(|(name, ..)| *name == EARLY) {
         script.push_str(&String::from_utf8_lossy(bytes));
     }
-    (
+    Ok((
         [
             (header::CONTENT_TYPE, "text/javascript"),
             (header::CACHE_CONTROL, "no-cache"),
         ],
         script,
-    )
+    ))
 }
 
-async fn read_prefs(State(app): Shared) -> Json<Value> {
-    Json(json!({ "prefs": app.settings.prefs() }))
+async fn read_prefs(State(app): Shared) -> Reply<Json<Value>> {
+    let prefs = blocking(app, |app| Ok(app.settings.prefs())).await?;
+    Ok(Json(json!({ "prefs": prefs })))
 }
 
 async fn change_prefs(
     State(app): Shared,
     Json(part): Json<BTreeMap<String, Option<String>>>,
 ) -> Reply<Json<Value>> {
-    app.settings.change_prefs(part)?;
+    blocking(app, move |app| app.settings.change_prefs(part)).await?;
     Ok(Json(json!({})))
 }
 
@@ -217,8 +219,8 @@ fn shown(app: &App) -> Value {
     })
 }
 
-async fn read(State(app): Shared) -> Json<Value> {
-    Json(shown(&app))
+async fn read(State(app): Shared) -> Reply<Json<Value>> {
+    Ok(Json(blocking(app, |app| Ok(shown(app))).await?))
 }
 
 #[derive(Deserialize, Default)]
@@ -308,7 +310,7 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
     let network = patch.network;
     let speech_key = patch.cloud.speech.key.take();
     let assistant_key = patch.cloud.assistant.key.take();
-    let edit = |values: &mut Values| {
+    let edit = move |values: &mut Values| {
         values.network = patch.network.unwrap_or(values.network);
         values.setup_done = patch.setup_done.unwrap_or(values.setup_done);
         values.recordings = patch.recordings.unwrap_or(values.recordings);
@@ -321,10 +323,14 @@ async fn change(State(app): Shared, body: Bytes) -> Reply<Json<Value>> {
         patch.cloud.speech.apply(&mut values.cloud.speech);
         patch.cloud.assistant.apply(&mut values.cloud.assistant);
     };
-    app.settings
-        .change_with_keys(edit, speech_key.as_deref(), assistant_key.as_deref())?;
-    if let Some(on) = network {
-        app.net.set(on);
-    }
-    Ok(Json(shown(&app)))
+    let answer = blocking(app, move |app| {
+        app.settings
+            .change_with_keys(edit, speech_key.as_deref(), assistant_key.as_deref())?;
+        if let Some(on) = network {
+            app.net.set(on);
+        }
+        Ok(shown(app))
+    })
+    .await?;
+    Ok(Json(answer))
 }

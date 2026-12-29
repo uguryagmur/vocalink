@@ -25,10 +25,15 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/docs/{id}/versions/{v}", post(restore))
         .route("/api/docs/{id}/export", post(export))
         .route("/api/import", post(import))
+        .merge(trash::routes())
 }
 
+#[path = "trash.rs"]
+mod trash;
+
 async fn list(State(app): Shared) -> Reply<Json<Value>> {
-    Ok(Json(json!(app.store.list()?)))
+    let list = blocking(app, |app| Ok(json!(app.store.list()?))).await?;
+    Ok(Json(list))
 }
 
 fn check(doc: &Doc) -> anyhow::Result<()> {
@@ -40,11 +45,12 @@ fn check(doc: &Doc) -> anyhow::Result<()> {
 async fn create(State(app): Shared, Json(mut doc): Json<Doc>) -> Reply<Json<Doc>> {
     check(&doc)?;
     doc.home = Home::Draft;
-    Ok(Json(app.store.create(doc)?))
+    let doc = blocking(app, move |app| app.store.create(doc)).await?;
+    Ok(Json(doc))
 }
 
 async fn load(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Doc>> {
-    Ok(Json(app.store.load(&id)?))
+    Ok(Json(blocking(app, move |app| app.store.load(&id)).await?))
 }
 
 async fn save(
@@ -54,35 +60,38 @@ async fn save(
 ) -> Reply<Json<Value>> {
     check(&doc)?;
     doc.id = id;
-    Ok(Json(json!({ "rev": app.store.save(doc)? })))
+    let rev = blocking(app, move |app| app.store.save(doc)).await?;
+    Ok(Json(json!({ "rev": rev })))
 }
 
 async fn trash(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
-    app.store.trash(&id)?;
+    blocking(app, move |app| app.store.trash(&id)).await?;
     Ok(Json(json!({})))
 }
 
 async fn untrash(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Doc>> {
-    app.store.untrash(&id)?;
-    Ok(Json(app.store.load(&id)?))
+    let doc = blocking(app, move |app| {
+        app.store.untrash(&id)?;
+        app.store.load(&id)
+    })
+    .await?;
+    Ok(Json(doc))
 }
 
 async fn versions(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
-    let v: Vec<String> = app
-        .store
-        .versions(&id)?
-        .iter()
-        .map(u128::to_string)
-        .collect();
-    Ok(Json(json!(v)))
+    let found = blocking(app, move |app| app.store.offered_versions(&id)).await?;
+    let found: Vec<String> = found.iter().map(u128::to_string).collect();
+    Ok(Json(json!(found)))
 }
 
 async fn restore(State(app): Shared, Path((id, v)): Path<(String, u128)>) -> Reply<Json<Doc>> {
-    Ok(Json(app.store.restore(&id, v)?))
+    let doc = blocking(app, move |app| app.store.restore(&id, v)).await?;
+    Ok(Json(doc))
 }
 
 async fn keep(State(app): Shared, Path(id): Path<String>) -> Reply<Json<Value>> {
-    Ok(Json(json!({ "home": app.store.keep(&id)? })))
+    let home = blocking(app, move |app| app.store.keep(&id)).await?;
+    Ok(Json(json!({ "home": home })))
 }
 
 #[derive(Deserialize)]
@@ -119,8 +128,11 @@ async fn import(
     Query(q): Query<ImportQuery>,
     body: Bytes,
 ) -> Reply<Json<Value>> {
-    let (mut doc, kept) = docx::read(&body, &q.title)?;
-    doc.original = Some(app.store.save_original(&body, "docx")?);
-    let doc = app.store.create(doc)?;
+    let (doc, kept) = blocking(app, move |app| {
+        let (mut doc, kept) = docx::read(&body, &q.title)?;
+        doc.original = Some(app.store.save_original(&body, "docx")?);
+        Ok((app.store.create(doc)?, kept))
+    })
+    .await?;
     Ok(Json(json!({ "doc": doc, "kept": kept })))
 }
