@@ -164,6 +164,8 @@ body.focus .vi-page > * { opacity: .32; transition: opacity .15s; }
   .toast { max-height: max(80px, 30vh); overflow-y: auto; }
   .toast .more:not([hidden]) { display: inline-flex; }
 }
+/* Here the status bar can have a second line, and the microphone sits higher. */
+@media (max-width: 480px) { #toasts { bottom: 184px; } }
 
 @media print {
   /* Paper is always black on white, whatever the theme. */

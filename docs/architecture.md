@@ -50,6 +50,8 @@ document's home is, so a crash loses nothing.
   (`doc::FIELDS`, now 1). The store upgrades an older document from its file
   (`formats::upgrade`), and writing Word never removes from a file what such a
   document could not know.
+- A block's `rtl` is the direction its Word file gives it: the page shows it, and
+  what it sends for it is ignored.
 
 Recordings are `audio/DOC/N.wav`, renamed to `N.done.wav` once the page says that it
 has dealt with it and the document is stored; silence at once, speech that came

@@ -305,6 +305,7 @@ def test_first_run(open_page):
     p.shot("setup-1-language")
     p.click('.languages [data-lang="tr"]')
     p.button("Continue")
+    p.wait("document.querySelector('dialog[open]').innerText.includes('Your computer:')")
     text = p.dialog()
     for part in ("Your computer:", "Best speech", "Recommended", "2.4 GB download", "needs 2.9 GB of memory", "about 97 of 100 words right",
                  "huggingface.co", "IP address", "More choices", "Small helper"):
@@ -1745,6 +1746,8 @@ def test_cards_on_a_small_screen(open_page):
     for width, height in ((360, 740), (600, 425)):
         p = open_page(width=width, height=height)
         p.new_doc("Some words.")
+        # The wider letters of other systems: the status bar then has two lines.
+        p.js("document.head.append(Object.assign(document.createElement('style'), { textContent: '#status * { letter-spacing: 0.08em }' }))")
         p.js("""() => { for (const n of [1, 2, 3]) app.message(`Card ${n}: “delete the last sentence, she said” — Removed one sentence.`,
             { sticky: true, actions: [{ label: 'Undo', run() {} }, { label: 'Write it instead', run() {} }] }) }""")
         p.wait(SETTLED)
