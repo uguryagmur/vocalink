@@ -64,8 +64,8 @@ export const GROUPS = {
   "Letters": "bold italic underline strikethrough subscript superscript grow_font shrink_font grow_font_point shrink_font_point letters clear_format all_caps change_case link copy_format paste_format format",
   "Paragraphs": "style align list indent_more indent_less line_spacing page_break",
   "Speaking and listening": "toggle_dictation undo_dictated write_down stop_dictating read_aloud stop_reading pause_reading read_next read_previous read_faster read_slower",
-  "VocalInk": "palette sidebar settings models shortcuts setup theme focus_mode set_option own_command go_to_card quit",
-  "AI Editing": "edit_with_ai next_change previous_change accept_change reject_change accept_all_changes reject_all_changes stop_editing rulesets",
+  "VocalInk": "palette sidebar settings models shortcuts setup theme focus_mode set_option own_command measure_model go_to_card quit",
+  "AI Editing": "edit_with_ai next_change previous_change accept_change reject_change accept_all_changes reject_all_changes stop_editing rulesets make_rules copy_rules change_rules delete_rules",
 };
 const groups = new Map(Object.entries(GROUPS).flatMap(([group, ids]) => ids.split(" ").map((id) => [id, group])));
 
@@ -104,7 +104,7 @@ const ORDER = [
   "link repeat replace_text find_next go_to_place move_up move_down nbsp nbhyphen insert_date ",
   "pause_reading read_next read_previous read_faster read_slower palette library sidebar versions ",
   "settings models shortcuts setup theme focus_mode quit write_down go_to_card ",
-  "delete_document trash recordings move_tab letters set_option own_command",
+  "delete_document trash recordings move_tab letters set_option own_command measure_model",
 ].join("").split(" ");
 const entries = new Map([text, format, documents, speaking, app].flat().map((entry) => [entry.id, entry]));
 for (const id of ORDER) action(entries.get(id));
@@ -199,6 +199,7 @@ export function situation(app) {
     `documents open: ${tabs.map((d) => JSON.stringify((d.title || "Untitled").slice(0, 40))).slice(0, 8).join(", ") || "none"}`,
     current && `this one is ${current.mode === "rich" ? "rich text" : current.mode}`,
     current && `text selected: ${app.editor.textAround(1).selection ? "yes" : "no"}`,
+    app.editing?.active && `suggested changes to decide on: ${app.editing.open}`,
     ...chosen,
   ].filter(Boolean).join("; ").slice(0, 1200);
 }
@@ -229,7 +230,7 @@ export async function titled(app, heard) {
   }
   if (on === "off") return null;
   // Its whole title, or whole words that only one title has.
-  const runs = actions.filter((a) => a.id !== "set_option" && a.base !== false && !a.ai?.never && !needs(a).some((n) => n !== "target"));
+  const runs = actions.filter((a) => a.id !== "set_option" && a.base !== false && !a.ai?.never && !needs(a).some((n) => n !== "target" || a.effect === "text"));
   const exact = runs.filter((a) => words(a.title) === rest);
   const part = exact.length ? exact : runs.filter((a) => ` ${words(a.title)} `.includes(` ${rest} `));
   if (part.length !== 1) return null;
@@ -239,7 +240,9 @@ export async function titled(app, heard) {
 
 // ------------------------------------------------------------------ the one runner
 
-export const wantsTarget = (id) => needs(byId(id) || {}).includes("target");
+// Whether "that" is meant when an instruction names no part of the text. Only for
+// what another action is the same as ("bold"): nothing is deleted on a guess.
+export const wantsTarget = (id) => needs(byId(id) || {}).includes("target") && actions.some((a) => a.ai?.as === id && !a.ai.args?.target);
 
 // What an action cannot do without. A tool's parameters may depend on the app.
 function needs({ voice, ai }) {
@@ -256,6 +259,8 @@ export async function perform(app, id, args = {}, voice) {
   if (voice && entry.ai?.never) throw new Error(entry.ai.never);
   if (entry.when && !entry.when(app)) throw new Error(voice ? `“${entry.title}” is not possible right now.` : "That cannot be done right now.");
   if (!voice) return { said: await entry.run(app, args) };
+  // The editor would take the piece at the cursor.
+  if (needs(entry).some((name) => args[name] === undefined)) throw new Error("Say which part of the text you mean, or what it should be.");
   const question = await (entry.confirm ? entry.confirm(app, args) : entry.effect === "outside" && `${entry.title.replace("…", "")}?`);
   if (question && !await app.ask({
     title: question, text: "You asked for this by voice.",

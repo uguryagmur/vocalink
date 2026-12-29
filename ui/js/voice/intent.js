@@ -14,9 +14,9 @@ const PHRASES = { de, en, es, fr, tr };
 // Starts of words for what the assistant finds in its second step (the functions
 // and settings that are not among its tools): printing, looks, the program.
 const MORE = {
-  en: "quit|exit|print|export|allow|enable|disable|hide|zoom|theme|set|insert|indent|focus|pause|setting|shortcut|renam|landscape|portrait|version|slow|use|online|internet",
-  tr: "tema|odak|yazdır|çık|internet|büyüt|küçült|gizle|göster|ayar|sürüm|yavaş|hızlı|izin|kenar|tarih|girinti",
-  de: "schalt|zeig|druck|exportier|version|seite|design|einstellung|beend|größer|kleiner|langsam|schneller|internet|datum|fokus|benenn",
+  en: "quit|exit|print|export|allow|enable|disable|hide|zoom|theme|set|insert|indent|focus|pause|setting|shortcut|renam|landscape|portrait|version|slow|use|online|internet|proofread|suggest|accept|reject|rule|copy|measur|edit|next|previous",
+  tr: "tema|odak|yazdır|çık|internet|büyüt|küçült|gizle|göster|ayar|sürüm|yavaş|hızlı|izin|kenar|tarih|girinti|öner|düzelt|kabul|reddet|kural|ölç",
+  de: "schalt|zeig|druck|exportier|version|seite|design|einstellung|beend|größer|kleiner|langsam|schneller|internet|datum|fokus|benenn|vorschl|schlag|akzeptier|annehm|lehn|regel|kopier|miss",
 };
 const stemsOf = (lang) => PHRASES[lang]?.stems && [...PHRASES[lang].stems, ...(MORE[lang]?.split("|") || [])];
 

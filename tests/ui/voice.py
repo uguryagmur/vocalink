@@ -56,7 +56,9 @@ OTHERS = ("save_as export print rename_document next_tab previous_tab toggle_dic
           "copy_format paste_format paste_plain indent_more indent_less line_spacing page_break link repeat replace_text find_next "
           "go_to_place move_up move_down nbsp nbhyphen insert_date pause_reading read_next read_previous read_faster read_slower palette library sidebar versions "
           "settings models shortcuts setup theme focus_mode quit write_down go_to_card "
-          "delete_document trash recordings move_tab letters set_option own_command").split()
+          "delete_document trash recordings move_tab letters set_option own_command measure_model "
+          "edit_with_ai next_change previous_change accept_change reject_change accept_all_changes reject_all_changes stop_editing "
+          "rulesets make_rules copy_rules change_rules delete_rules").split()
 
 
 def test_the_list(open_page):

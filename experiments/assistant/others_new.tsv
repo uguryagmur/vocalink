@@ -44,3 +44,25 @@ tr	Yavaş oku, acelemiz yok, dedi annem.	-	Mektubu titreyen ellerle açtım.
 tr	İzin ver de anlatayım.	-	Ona sırtımı döndüm.
 de	Mach das Fenster größer, sagte der Architekt, dann reden wir weiter.	-	Der Plan lag auf dem Boden.
 de	Blättere um und lies, was dort steht.	-	Sie reichte mir das alte Buch.
+# AI Editing, its rules, and what a model needs: written before any result was seen.
+# @editing-instruction
+en	Proofread this chapter for me.	edit_with_ai ruleset=Proofreading target=section:current strategy=*? || rewrite target=section:current instruction=*
+en	Suggest some changes to the selection.	edit_with_ai target=selection:* strategy=*? ruleset=*?
+en	Go through the whole story with the fiction rules, and be thorough.	edit_with_ai ruleset=Fiction strategy=thorough target=document:*
+en	Accept all the suggestions.	accept_all_changes
+en	Stop suggesting things.	stop_editing
+en	I don't want that suggestion, reject it.	reject_change
+en	Make a copy of the fiction rules and call it My Novel.	copy_rules name=Fiction new_name="My Novel"
+en	Rename the article rules to Column.	change_rules name=Article new_name=Column
+en	Make new editing rules called Ada: keep every sentence short.	make_rules name=Ada rules=* level=*?
+en	How fast is the assistant on this machine? Measure it.	measure_model
+en	Let the assistant read more at once.	set_context value=more
+tr	Bütün önerileri kabul et.	accept_all_changes
+tr	Bu bölümdeki yazım hataları için öneri ver.	edit_with_ai ruleset=Proofreading target=section:current strategy=*?
+de	Alle Vorschläge ablehnen.	reject_all_changes
+# @editing-story
+en	Accept every offer they make you, my uncle advised.	-	He had sold horses for thirty years.
+en	Reject the first suggestion and the second one looks cheap.	-	Three rules for buying a carpet:
+en	Copy the rules on the blackboard, the teacher said.	-	Nobody in the last row had a pencil.
+tr	Teklifleri kabul et, sonra pişman olursun.	-	Dayım bana dönüp gülümsedi.
+de	Lehn den Vorschlag ab, bat sie ihn.	-	Der Brief lag offen auf dem Tisch.
