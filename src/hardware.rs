@@ -45,10 +45,14 @@ impl Hardware {
         }
     }
 
-    /// The size the computer is sold as: Linux keeps a little of the memory
-    /// back, so a 16 GB computer shows some 15.4.
+    /// The size the computer is sold as. A Mac names it; others keep a little of
+    /// the memory back: a 16 GB computer shows some 15.4, one with 48 GB 46.9.
     pub fn size_gb(&self) -> u64 {
-        self.memory.div_ceil(GB)
+        let gb = self.memory.div_ceil(GB);
+        match self.gpu.is_empty() && gb > 8 {
+            true => gb.next_multiple_of(4),
+            false => gb,
+        }
     }
 }
 
@@ -242,6 +246,25 @@ mod tests {
     use super::*;
 
     const MEMINFO: &str = "MemTotal:       16197432 kB\nMemFree:         1000000 kB\n";
+
+    #[test]
+    fn a_computer_has_the_size_it_was_sold_with() {
+        let size = |tenths: u64, gpu: &str| {
+            Hardware::new(tenths * GB / 10, String::new(), 8, None, gpu.into()).size_gb()
+        };
+        for (shown, sold) in [
+            (76, 8),
+            (154, 16),
+            (232, 24),
+            (312, 32),
+            (469, 48),
+            (626, 64),
+        ] {
+            assert_eq!(size(shown, ""), sold);
+        }
+        assert_eq!(size(180, "Apple M3"), 18);
+        assert_eq!(size(360, "Apple M4"), 36);
+    }
 
     #[test]
     fn memory_is_the_computers_or_the_containers() {

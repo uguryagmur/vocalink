@@ -332,6 +332,17 @@
    "bytes": 2185030624
   },
   {
+   "id": "qwen4-35b-a3b",
+   "name": "Qwen4 35B (mixture of experts)",
+   "purpose": "assistant",
+   "memory": 16400000000,
+   "languages": null,
+   "note": "The best in our test: it did 8 of 10 instructions at once and offered most others on a card. It acted on 2 of 66 story sentences made to sound like orders. About 2 seconds, also without a graphics chip. Not tried on a Mac yet.",
+   "needs_gpu": false,
+   "from_gb": 48,
+   "bytes": 26612994336
+  },
+  {
    "id": "gemma-4-e4b",
    "name": "Gemma 4 E4B",
    "purpose": "assistant",
@@ -341,28 +352,6 @@
    "needs_gpu": false,
    "from_gb": 16,
    "bytes": 4215695776
-  },
-  {
-   "id": "gemma-4-26b-a4b",
-   "name": "Gemma 4 26B (mixture of experts)",
-   "purpose": "assistant",
-   "memory": 18900000000,
-   "languages": null,
-   "note": "Not better than Gemma 4 E4B at instructions in our first test, and slower. A larger model for rewriting text.",
-   "needs_gpu": true,
-   "from_gb": 32,
-   "bytes": 14249047104
-  },
-  {
-   "id": "qwen4-35b-a3b",
-   "name": "Qwen4 35B (mixture of experts)",
-   "purpose": "assistant",
-   "memory": 16400000000,
-   "languages": null,
-   "note": "Understands the most: in our test it did 9 of 10 instructions at once. About 2 seconds, also without a graphics chip.",
-   "needs_gpu": false,
-   "from_gb": 32,
-   "bytes": 26612994336
   },
   {
    "id": "qwen3.5-9b",

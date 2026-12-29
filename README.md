@@ -136,8 +136,8 @@ something new, bold, headings, lists, change case, align, move, select, find,
 read aloud, draw a diagram, open, save, switch documents, count words.
 
 A sentence of your story that sounds like an instruction (“Remove the last three
-sentences, said the editor”) is written. In our last test the model for 16 GB and
-more acted on none of 65 passages of ordinary dictation, and on 4 of 66 written to
+sentences, said the editor”) is written. In our last test the model for 16 GB
+(Gemma 4 E4B) acted on none of 65 passages of ordinary dictation, and on 4 of 66 written to
 sound like orders to the app. It did 6 of 10 real instructions at once and offered
 2 more on a card. The light one for 8 GB does 1 of 10 at once and offers 6: one
 click more (`experiments/assistant/RESULTS.md`). A model can also get a diagram
@@ -214,7 +214,8 @@ VocalInk suggests the best pair for your language and memory. In short:
 | Memory | Speech | Assistant |
 |---|---|---|
 | 8 GB | a small one where the language has one (0.5 to 2.4 GB download) | Gemma 4 E2B |
-| 16 to 128 GB | the best for the language (0.5 to 2.4 GB) | Gemma 4 E4B; larger ones as further choices |
+| 16 to 32 GB | the best for the language (0.5 to 2.4 GB) | Gemma 4 E4B (4 GB); larger ones as further choices |
+| 48 GB and more | the same | Qwen4 35B (27 GB), the best in our tests; also a choice from 32 GB |
 
 On 8 GB Windows and Linux computers, Arabic, Hindi and Czech get dictation but
 no assistant: the two do not fit together.

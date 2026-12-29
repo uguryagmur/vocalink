@@ -117,9 +117,9 @@ mod tests {
             (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
             (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
             (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
-            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
-            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
-            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
+            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
+            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
         ];
         for (gb, speech, assistant) in table {
             for (lang, speech) in ["en", "tr", "ru", "hi"].into_iter().zip(speech) {
@@ -137,9 +137,9 @@ mod tests {
             (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
             (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
             (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
-            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
-            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
-            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
+            (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
+            (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
         ];
         for (gb, speech, assistant) in table {
             for (lang, speech) in ["en", "tr", "ru", "hi"].into_iter().zip(speech) {

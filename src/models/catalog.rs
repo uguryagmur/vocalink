@@ -368,57 +368,11 @@ pub const CATALOG: &[ModelSpec] = &[
     // (experiments/assistant/RESULTS.md, where the numbers are from). Memory of
     // E4B and E2B: what they touch while they answer, and 1 GB; much of the file is
     // a table of which little is read. Of the others: the measured peak.
-    // The recommendation from 16 GB on.
-    ModelSpec {
-        id: "gemma-4-e4b",
-        name: "Gemma 4 E4B",
-        purpose: Purpose::Assistant,
-        repo: "unsloth/gemma-4-E4B-it-qat-GGUF",
-        revision: "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265",
-        files: &[ModelFile {
-            path: "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
-            bytes: 4_215_695_776,
-            sha256: "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
-        }],
-        languages: Languages::All,
-        names: false,
-        licence: "Apache-2.0",
-        memory: 4_100_000_000,
-        kv: Kv::F16,
-        note: "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 4 of 66 story sentences made to sound like orders; Undo takes that back.",
-        retired: false,
-        needs_gpu: false,
-        from_gb: 16,
-        right: Some(68),
-    },
-    // Slower than E4B and not better at telling them apart.
-    ModelSpec {
-        id: "gemma-4-26b-a4b",
-        name: "Gemma 4 26B (mixture of experts)",
-        purpose: Purpose::Assistant,
-        repo: "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
-        revision: "7b92b5b28818151e8669af2e45e88d6086f490dd",
-        files: &[ModelFile {
-            path: "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
-            bytes: 14_249_047_104,
-            sha256: "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
-        }],
-        languages: Languages::All,
-        names: false,
-        licence: "Apache-2.0",
-        memory: 18_900_000_000,
-        kv: Kv::F16,
-        note: "Not better than Gemma 4 E4B at instructions in our first test, and slower. A larger model for rewriting text.",
-        retired: false,
-        needs_gpu: true,
-        from_gb: 32,
-        // The held-out run is still going.
-        right: None,
-    },
     // The best at instructions by far, also squeezed to about 2 bits (UD-IQ2_M,
     // the one measured). Quick on a processor too: of its experts few work at a
     // time. Memory: the measured peak; the second file is a table that is read
-    // from disk as needed.
+    // from disk as needed. Recommended from 48 GB: nobody has tried yet whether a
+    // Mac with 32 GB keeps that table out of the graphics memory.
     ModelSpec {
         id: "qwen4-35b-a3b",
         name: "Qwen4 35B (mixture of experts)",
@@ -442,11 +396,58 @@ pub const CATALOG: &[ModelSpec] = &[
         licence: "Apache-2.0",
         memory: 16_400_000_000,
         kv: Kv::F16,
-        note: "Understands the most: in our test it did 9 of 10 instructions at once. About 2 seconds, also without a graphics chip.",
+        note: "The best in our test: it did 8 of 10 instructions at once and offered most others on a card. It acted on 2 of 66 story sentences made to sound like orders. About 2 seconds, also without a graphics chip. Not tried on a Mac yet.",
         retired: false,
         needs_gpu: false,
+        from_gb: 48,
+        right: Some(84),
+    },
+    // The recommendation from 16 GB on, below 48.
+    ModelSpec {
+        id: "gemma-4-e4b",
+        name: "Gemma 4 E4B",
+        purpose: Purpose::Assistant,
+        repo: "unsloth/gemma-4-E4B-it-qat-GGUF",
+        revision: "8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265",
+        files: &[ModelFile {
+            path: "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+            bytes: 4_215_695_776,
+            sha256: "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
+        }],
+        languages: Languages::All,
+        names: false,
+        licence: "Apache-2.0",
+        memory: 4_100_000_000,
+        kv: Kv::F16,
+        note: "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 4 of 66 story sentences made to sound like orders; Undo takes that back.",
+        retired: false,
+        needs_gpu: false,
+        from_gb: 16,
+        right: Some(68),
+    },
+    // Retired: slower than E4B and not better in the first test, and Qwen4 does more
+    // with less memory. Who has it keeps it.
+    ModelSpec {
+        id: "gemma-4-26b-a4b",
+        name: "Gemma 4 26B (mixture of experts)",
+        purpose: Purpose::Assistant,
+        repo: "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
+        revision: "7b92b5b28818151e8669af2e45e88d6086f490dd",
+        files: &[ModelFile {
+            path: "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+            bytes: 14_249_047_104,
+            sha256: "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
+        }],
+        languages: Languages::All,
+        names: false,
+        licence: "Apache-2.0",
+        memory: 18_900_000_000,
+        kv: Kv::F16,
+        note: "",
+        retired: true,
+        needs_gpu: true,
         from_gb: 32,
-        right: Some(90),
+        right: None,
     },
     // Better than E4B at instructions (p < 0.001), but it carried out one more
     // story sentence, so by our rule it does not go first.

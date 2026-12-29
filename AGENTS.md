@@ -164,7 +164,8 @@ file size + 0.5 GB for speech, file size + KV cache + 1 GB for the assistant.
 | Memory | Speech | Assistant |
 |---|---|---|
 | 8 GB | light one of the language | Gemma 4 E2B |
-| 16-128 GB | best one of the language | Gemma 4 E4B; bigger ones as further choices |
+| 16-32 GB | best one of the language | Gemma 4 E4B; bigger ones as further choices |
+| 48 GB and more | the same | Qwen4 35B |
 
 **Bigger is not better by itself.** The order in the catalog is the order of
 recommendation. A bigger model goes first only when, on the same new cases (`run.py
@@ -199,8 +200,7 @@ sentences (speech); write the numbers down in the experiment's RESULTS.md; run
 - One subject per commit; the message says why. `main` always works.
 - What loads a model runs under `flock /tmp/vocalink-heavy.lock`; what does not may
   run side by side. Timing checks run alone, at the end of `test.sh`.
-- Several agents at once: one git worktree each, files owned by one of them, the
-  contract in `docs/architecture.md` agreed first.
+- Several agents at once: one git worktree and own files each, the contract first.
 - Release: raise the version in `Cargo.toml`, write its `CHANGELOG.md` section and
   merge `main` into `release` (`docs/releasing.md`); the website links the latest.
 

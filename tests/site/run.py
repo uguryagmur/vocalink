@@ -292,7 +292,7 @@ def picker(browser, url):
     for gb, lang, want in [(8, "en", ["cohere-transcribe-2.0-nano", "gemma-4-e2b"]),
                            (24, "tr", ["whisper-large-v3", "gemma-4-e4b"]),
                            (32, "ru", ["gigaam-multilingual-v2", "gemma-4-e4b"]),
-                           (48, "hi", ["qwen3-asr-1.7b", "gemma-4-e4b"])]:
+                           (48, "hi", ["qwen3-asr-1.7b", "qwen4-35b-a3b"])]:
         equal(f"picker, Mac {gb} GB {lang}", pick(page, gb, lang, True), want)
     if sys.platform == "linux":
         with tempfile.TemporaryDirectory() as tmp:
