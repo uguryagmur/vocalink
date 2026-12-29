@@ -41,8 +41,10 @@ for file in "$files"/VocalInk-*; do
     cp "$file" "$work/$name"
     new+=("$work/$name")
 done
-# A draft with every file still has to be published.
-if [ "${#new[@]}" -eq 0 ] && [ "$draft" != true ]; then echo "nothing new for $tag"; exit 0; fi
+# Without new files the checksums, the notes and "latest" are still brought up to
+# date: a run that failed after its upload left them behind.
+[ "${#new[@]}" -gt 0 ] || echo "no new files for $tag"
+compgen -G "$work/VocalInk-*" >/dev/null || { echo "there are no files for $tag" >&2; exit 1; }
 (cd "$work" && sha256sum VocalInk-* >SHA256SUMS)
 
 # The website links to releases/latest/download/NAME. So a release becomes the

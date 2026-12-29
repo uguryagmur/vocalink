@@ -4,6 +4,11 @@
 # full clone with origin/main, origin/release and the tags. Prints the version;
 # exits 3 when main has nothing that release does not.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+notes=$(mktemp -d)
+trap 'rm -rf "$notes"' EXIT
+# The branch below may not have it.
+cp "$here/changelog.py" "$notes/changelog.py"
 if [ -z "$(git log --oneline origin/release..origin/main)" ]; then
     echo "nothing new on main" >&2
     exit 3
@@ -21,27 +26,18 @@ if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
     sed -i "0,/^version = \"$old\"/s//version = \"$version\"/" Cargo.toml
     sed -i "/^name = \"vocalink\"$/{n;s/\"$old\"/\"$version\"/}" Cargo.lock
 fi
-[ -e CHANGELOG.md ] || printf '# What is new in VocalInk\n' >CHANGELOG.md
-if ! grep -qE "^## $version( |$)" CHANGELOG.md; then
-    if grep -qx '## Next' CHANGELOG.md; then
-        sed -i "s/^## Next$/## $version/" CHANGELOG.md
-    else
-        last=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
-        {
-            echo "## $version"
-            echo
-            # For the owner to put into plain words before merging.
-            git log --no-merges --pretty='- %s' ${last:+"$last"..}HEAD
-            echo
-        } >"${TMPDIR:-/tmp}/section.md"
-        # Above the newest section, or at the end of a file without one.
-        awk -v section="${TMPDIR:-/tmp}/section.md" '
-            function put() { while ((getline line < section) > 0) print line; done = 1 }
-            /^## / && !done { put() }
-            { print }
-            END { if (!done) { print ""; put() } }' CHANGELOG.md >CHANGELOG.new
-        mv CHANGELOG.new CHANGELOG.md
-    fi
+# The notes: those of earlier releases as they were published, and a section with
+# what came under "## Next" on main since. What stood there at the last release is
+# published already, perhaps in other words.
+if ! git grep -qE "^## $version( |$)" origin/main -- CHANGELOG.md; then
+    at() { git show "$1:CHANGELOG.md" 2>/dev/null || true; }
+    at origin/release >"$notes/released.md"
+    at origin/main >"$notes/now.md"
+    at "$(git merge-base origin/main origin/release)" >"$notes/before.md"
+    last=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+    git log --no-merges --pretty='- %s' ${last:+"$last"..}origin/main >"$notes/commits.md"
+    python3 "$notes/changelog.py" "$version" "$notes" >"$notes/new.md"
+    cp "$notes/new.md" CHANGELOG.md
 fi
 git add Cargo.toml Cargo.lock CHANGELOG.md
 git diff --cached --quiet || git commit -qm "Version $version, for the next release"

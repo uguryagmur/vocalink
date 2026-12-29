@@ -63,7 +63,8 @@ fn an_assistant_says_how_often_it_was_right() {
         (&json!(8192), &json!(131_072), &json!(5500))
     );
     assert_eq!(e4b["speed"]["measured"], false);
-    assert_eq!(e4b["speed"]["tokens"]["write"], 18.0);
+    // A guess from the number of cores.
+    assert!(e4b["speed"]["tokens"]["write"].as_f64().unwrap() > 0.0);
     let choices = e4b["contexts"].as_array().unwrap();
     let tokens: Vec<_> = choices
         .iter()
@@ -225,13 +226,23 @@ fn a_measurement_is_kept_and_deleting_unloads_first() {
     let args = || std::fs::read_to_string(dir.0.join("starts")).unwrap();
     let first = args();
     assert!(first.starts_with("--context "), "{first}");
+    // Less by itself where memory is short.
+    let other = if first.starts_with("--context 4096") {
+        8192
+    } else {
+        4096
+    };
     app_settings
         .change(|v| {
-            v.context.insert(spec.id.into(), 4096);
+            v.context.insert(spec.id.into(), other);
         })
         .unwrap();
     assert_eq!(ask("POST", measure).0, 200);
-    assert!(args().ends_with("--context 4096\n"), "{}", args());
+    assert!(
+        args().ends_with(&format!("--context {other}\n")),
+        "{}",
+        args()
+    );
     assert_eq!(ask("DELETE", "/api/models/gemma-4-e4b/measure").0, 200);
     assert!(dir.0.join("speeds.json").is_file());
     // A delete that fails has still unloaded the model: unloading comes first.

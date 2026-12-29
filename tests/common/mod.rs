@@ -79,8 +79,10 @@ pub fn send(port: u16, method: &str, path: &str, headers: &[&str], body: &[u8]) 
     // A refused request may be answered before the body is taken.
     let _ = s.write_all(body);
     let mut out = Vec::new();
-    s.read_to_end(&mut out)
-        .unwrap_or_else(|e| panic!("{method} {path} on port {port}: {e}"));
+    if let Err(e) = s.read_to_end(&mut out) {
+        // A Mac may say "reset" after the last byte of the answer.
+        assert!(!out.is_empty(), "{method} {path} on port {port}: {e}");
+    }
     let end = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     let head = String::from_utf8_lossy(&out[..end]).to_lowercase();
     Response {

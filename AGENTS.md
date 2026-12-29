@@ -159,7 +159,7 @@ A text in `src/editing/words/` and a line in `SHIPPED` (`editing/rules.rs`):
 id (never changes), name, one-line `about`, `level`. Write it like a brief for a
 human editor: what to change, what to leave alone, when in doubt leave it, at most
 4,000 characters. Measure needless changes on clean text with `experiments/editing`
-before you say what it does; so far only Proofreading was measured.
+before you say what it does; so far Proofreading and Article were measured.
 
 ## Adding a formatting field
 

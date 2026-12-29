@@ -88,8 +88,9 @@ VERSION`, ProseMirror by `tools/vendor-prosemirror.sh`, Rust by the version in
 ## Notes between releases
 
 Write what users will notice under `## Next` in `CHANGELOG.md`, spelled exactly
-so. The monthly workflow turns that heading into the version; without it, it
-lists the commit messages.
+so. The monthly workflow turns what is new there since the last release into
+the section of the version; without anything new, it lists the commit messages. The
+heading stays on `main`; entries that are out may be deleted there at any time.
 
 ## Each month
 
@@ -116,7 +117,8 @@ next month's pull request brings them along. A repair made directly on
 
 Rename `## Next` in `CHANGELOG.md` to `## X.Y.Z` (or write that section), raise `version` in `Cargo.toml`
 (run `cargo build` so that `Cargo.lock` follows), commit to `main`, and merge
-`main` into `release`. Or run the monthly workflow by hand (Actions → Run
+`main` into `release`, in this order: GitHub may refuse a release whose workflows
+`main` does not have. Or run the monthly workflow by hand (Actions → Run
 workflow; "dry run" only shows what it would propose).
 
 ## When something fails
@@ -124,8 +126,8 @@ workflow; "dry run" only shows what it would propose).
 - A system's job failed: fix it on `release` (and on `main`), then push. What is
   already published stays; only missing files are added, and only as long as the
   version is the same. These are built from the commit of the release's tag, so a
-  fix in the code needs a new version; a failure of GitHub's machines only needs
-  "Re-run failed jobs".
+  fix in the code, or in a workflow that needs a new file, needs a new version; a
+  failure of GitHub's machines only needs "Re-run failed jobs".
 - The Mac job never got a machine: Windows and Linux are published without it.
   In the first release the website's Mac link then leads nowhere; in a later one
   the website keeps giving the release before. GitHub gives up on a waiting job
@@ -144,4 +146,5 @@ workflow; "dry run" only shows what it would propose).
 
 After a change to the models, run `python3 tests/site/models.py` and commit
 `site/models.json`; the website is published by itself when `site/` changes on
-`main`.
+`main`. So what `site/` says about new functions goes to `main` only right before
+the release that has them.

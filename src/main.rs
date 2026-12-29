@@ -733,6 +733,8 @@ async fn asked_to_stop(
 }
 
 /// SIGTERM, on the systems that have it. Listened for as soon as this is called.
+// On Windows nothing comes before the `async`, and clippy wants an `async fn`.
+#[cfg_attr(not(unix), allow(clippy::manual_async_fn))]
 fn terminated() -> impl std::future::Future<Output = ()> {
     #[cfg(unix)]
     let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());

@@ -45,7 +45,7 @@ jobs:
           rustup component add rustfmt clippy
           rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc # for tests/*-types.sh
           python3 -m venv "$RUNNER_TEMP/py"
-          "$RUNNER_TEMP/py/bin/pip" install -q playwright
+          "$RUNNER_TEMP/py/bin/pip" install -q playwright==1.66.1
           "$RUNNER_TEMP/py/bin/playwright" install --with-deps chromium
           # Ubuntu forbids `unshare -rn` by default; this runner is thrown away.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true

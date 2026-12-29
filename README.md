@@ -24,8 +24,9 @@ Windows 10 and 11, Linux x86_64)
 
 ## Install
 
-The downloads are not signed with a paid certificate, so your computer asks once
-whether you trust them. Only go on with a file from this project's releases.
+The downloads are not signed with a paid certificate, so your computer asks
+whether you trust them; a Mac may ask again after an update, also for the
+microphone. Only go on with a file from this project's releases.
 
 | System | Download | First start |
 |---|---|---|
@@ -77,7 +78,8 @@ What the app does:
 - **The AI models cannot reach the internet.** Each runs in its own process that
   switches networking off for itself before it loads anything; the operating
   system then refuses any connection. It is also kept from your documents and
-  from writing files (on Linux this needs a kernel with Landlock). Automated
+  from writing files (on Linux this needs a kernel with Landlock; a Mac that refuses
+  these stricter rules keeps the network cut alone, and the log says so). Automated
   tests check this.
 - It has its own window, not a web browser, so no browser extension or browser
   spell-checking service can see the text. The page is not allowed to contact
@@ -153,9 +155,9 @@ language the model knows: delete, replace, rewrite, translate, shorten, write
 something new, bold, headings, lists, change case, align, move, select, find,
 read aloud, draw a diagram, open, save, switch documents, count words.
 
-The assistant reaches every other function and setting too (“switch to the dark
+The assistant reaches the other functions and settings too (“switch to the dark
 theme”, “show me earlier versions”, “save this as a Word file”), but never the
-network settings, services or keys. It asks before anything that leaves the app,
+network settings, services or keys, nor the browser's spelling check. It asks before anything that leaves the app,
 such as printing, exporting or quitting. It can also pick the wrong function; the
 card says what it did.
 
@@ -181,7 +183,7 @@ graphics chip; the start dialog estimates it.
   Settings → AI Editing.
 - **Three ways to work:** Careful (recommended) looks at every change twice; Quick
   once, and shows some changes that are not needed; Thorough takes about twice as
-  long, and we have not measured that it finds more.
+  long, and in our one small test found no more than Careful.
 - **It misses mistakes**, and it can suggest wrong changes. Read your text
   yourself too. What was measured: `experiments/editing/RESULTS.md`.
 

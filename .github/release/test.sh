@@ -20,7 +20,7 @@ case "$1 $2 $3" in
     [ -n "${THERE:-}" ] || exit 1
     case "$*" in *isDraft*) printf '%s\n' "${DRAFT:-false}" "${BEGUN:-abc}" ;; *) printf '%s\n' $THERE ;; esac ;;
 "release download "*) # GitHub does not give the files of a published one here
-    [ "${DRAFT:-}" = true ] || exit 1
+    [ "${DRAFT:-}" = true ] || [ -n "${GIVES:-}" ] || exit 1
     for f in $THERE; do case $f in VocalInk-*) echo old >"$7/$f" ;; esac; done ;;
 *) echo "gh $*" >>calls ;;
 esac
@@ -72,6 +72,50 @@ check "and keeps what it had, in the checksums too" "  VocalInk-linux-x86_64.deb
 out=$(DRAFT=true BEGUN=old THERE=$draft really windows-x64.zip)
 check "a draft of older code is replaced" "gh release delete v1.1.0 --yes" "$out"
 check "by a new one" "gh release create v1.1.0 --draft --target abc" "$out"
+
+# A run that stopped after its upload is finished by the next one.
+out=$(GIVES=1 THERE="VocalInk-linux-x86_64.deb SHA256SUMS" really linux-x86_64.deb)
+check "without new files the notes and the checksums still follow" "gh release edit v1.1.0 --draft=false" "$out"
+
+# Two months of notes, in a repository of its own.
+months() (
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+    git init -q -b main --bare origin
+    git clone -q origin clone 2>/dev/null
+    cd clone
+    git checkout -q -b main
+    printf 'version = "1.0.0"\n' >Cargo.toml
+    printf 'name = "vocalink"\nversion = "1.0.0"\n' >Cargo.lock
+    printf '# News\n\n## 1.0.0\n\n- First.\n' >CHANGELOG.md
+    git add . && git commit -qm one && git tag v1.0.0
+    git push -q origin main main:release
+    printf '# News\n\n## Next\n\n- Tabs,\n  many of them.\n\n## 1.0.0\n\n- First.\n' >CHANGELOG.md
+    git commit -qam two && git push -q origin main && git fetch -q
+    "$here/prepare.sh" | tail -n 1
+    # The owner puts the notes into other words, and merges.
+    sed -i 's/^- Tabs,$/- As many tabs as you like,/' CHANGELOG.md
+    git commit -qam words && git tag v1.0.1 && git push -q origin monthly-release:release
+    git checkout -q main
+    sed -i 's/^## Next$/## Next\n\n- A clock./' CHANGELOG.md
+    git commit -qam three && git push -q origin main && git fetch -q
+    "$here/prepare.sh" | tail -n 1
+    cat CHANGELOG.md
+)
+git() { command git -c protocol.file.allow=always "$@"; }
+out=$(cd "$work" && months 2>&1)
+check "the first month has its number" "1.0.1" "$out"
+want="## 1.0.2
+
+- A clock.
+
+## 1.0.1
+
+- As many tabs as you like,
+  many of them.
+
+## 1.0.0"
+[[ "$out" == *"$want"* ]] && same=yes || same="no: $out"
+check "the second has only what is new, the first as it was put" "yes" "$same"
 
 # Whether the month's pull request may be proposed.
 green() { if PATH="$work/bin:$PATH" "$here/green.sh" abc 2>&1; then echo "go"; else echo "stop"; fi; }

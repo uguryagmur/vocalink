@@ -9,8 +9,8 @@ Each release takes its notes from its section here.
 - AI Editing: a model on your computer suggests changes, like tracked changes.
   You accept or reject each one. It misses mistakes; read your text yourself too.
   Six rulesets, and your own.
-- The assistant reaches every function and setting of the app, but never the
-  network settings.
+- The assistant reaches the functions and settings of the app, but never the
+  network, online services, keys or the browser's spelling check.
 - Settings shows for every model how good it is, how fast it is on your computer
   and what it needs. You can measure the speed and choose how much it reads.
 - “Recently deleted”, to put documents back or delete them for good, and
