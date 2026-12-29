@@ -3,7 +3,11 @@
 mod common;
 
 use common::Server;
-use serde_json::Value;
+#[cfg(unix)]
+use common::{send, Temp};
+use serde_json::{json, Value};
+#[cfg(unix)]
+use std::sync::Arc;
 
 fn ids(list: &Value) -> Vec<&str> {
     let list = list.as_array().unwrap();
@@ -24,9 +28,18 @@ fn a_small_computer_is_offered_small_models() {
     for list in ["speech", "assistant"] {
         assert!(!ids(&engines[list]).is_empty(), "{list}");
         for model in engines[list].as_array().unwrap() {
-            assert!(model["memory"].as_u64().unwrap() <= budget, "{model}");
+            let [memory, own, cached] =
+                ["memory", "own", "cached"].map(|f| model[f].as_u64().unwrap());
+            assert!(own <= budget && memory == own + cached, "{model}");
         }
     }
+    // What does not fit is named, with why.
+    let others = engines["others"].as_array().unwrap();
+    let big = others.iter().find(|m| m["id"] == "qwen4-35b-a3b").unwrap();
+    assert_eq!(big["fit"], "too_big");
+    let reason = big["reason"].as_str().unwrap();
+    assert!(reason.ends_with("; this computer has 8"), "{reason}");
+    assert!(!ids(&engines["assistant"]).contains(&"qwen4-35b-a3b"));
     assert!(!ids(&engines["assistant"]).contains(&"gemma-4-26b-a4b"));
     assert!(engines["hidden"].as_u64().unwrap() > 0);
 }
@@ -40,6 +53,21 @@ fn an_assistant_says_how_often_it_was_right() {
     assert_eq!(of("gemma-4-e4b")["right"], 68);
     assert_eq!(of("gemma-4-e4b")["retired"], false);
     assert_eq!(of("gemma-4-e2b")["right"], 46);
+    let e4b = of("gemma-4-e4b");
+    assert_eq!(
+        e4b["quality"],
+        json!({ "at_once": 56, "offered": 17, "of": 92, "story": 4, "story_of": 66 })
+    );
+    assert_eq!(
+        (&e4b["context"], &e4b["context_max"], &e4b["words"]),
+        (&json!(4096), &json!(131_072), &json!(2700))
+    );
+    assert_eq!(e4b["speed"]["measured"], false);
+    assert!(e4b["speed"]["write"].as_f64().unwrap() > 0.0);
+    assert_eq!(e4b["reason"], Value::Null);
+    let speech = &engines["speech"][0];
+    assert_eq!(speech["context"], Value::Null);
+    assert_eq!(speech["speed"]["write"], Value::Null);
 }
 
 #[test]
@@ -106,4 +134,72 @@ fn half_a_download_is_listed_after_a_restart_and_can_be_deleted() {
     let gone = server.request("DELETE", "/api/models/whisper-small", b"");
     assert_eq!(gone.status, 200);
     assert!(!part.exists());
+}
+
+/// The server with a shell script in the place of the assistant's program and of
+/// its model file.
+#[test]
+#[cfg(unix)]
+fn a_measurement_is_kept_and_deleting_unloads_first() {
+    use vocalink::{assistant::Assistant, models, web};
+    let dir = Temp::new();
+    models::speeds::open(&dir.0);
+    let spec = models::spec("gemma-4-e4b").unwrap();
+    let store = models::Models::new(dir.0.join("models"));
+    let file = store.path(spec);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // Each start of the program is noted.
+    let script = "echo start >> \"$(dirname \"$0\")/../starts\"\necho '{\"ready\":true}'\n\
+        while read -r line; do echo '{\"read\":150,\"write\":30}'; done\n";
+    std::fs::write(&file, script).unwrap();
+    let handle = std::fs::File::options().write(true).open(&file).unwrap();
+    handle.set_len(spec.files[0].bytes).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(web::App {
+        store: vocalink::store::Store::open(&dir.0).unwrap(),
+        models: store,
+        stt: vocalink::worker::Stt::start(dir.0.join("models")),
+        assistant: Assistant::new(Some("/bin/sh".into())),
+        settings: vocalink::settings::Settings::open(&dir.0),
+        net: vocalink::net::Net::new(false),
+        dialogs: Box::new(vocalink::dialogs::None),
+        port,
+        exports: dir.0.clone(),
+        token: "secret".into(),
+        codes: Default::default(),
+        quit: Default::default(),
+    });
+    runtime.spawn(async move { axum::serve(listener, web::router(app)).await });
+    let ask = |method, path: &str| {
+        let host = format!("Host: localhost:{port}");
+        let cookie = format!("Cookie: vocalink-{port}=secret");
+        let headers = [host.as_str(), cookie.as_str(), "x-vocalink: 1"];
+        let reply = send(port, method, path, &headers, b"");
+        (reply.status, reply.json())
+    };
+    let measure = "/api/models/gemma-4-e4b/measure?lang=en";
+    assert_eq!(
+        ask("POST", measure),
+        (200, json!({ "read": 100.0, "write": 20.0 }))
+    );
+    let engines = ask("GET", "/api/engines?lang=en").1;
+    let list = engines["assistant"].as_array().unwrap();
+    let e4b = list.iter().find(|m| m["id"] == spec.id).unwrap();
+    assert_eq!(
+        e4b["speed"],
+        json!({ "read": 100.0, "write": 20.0, "measured": true })
+    );
+    assert!(dir.0.join("speeds.json").is_file());
+    // A delete that fails has still unloaded the model: unloading comes first.
+    let stuck = file.with_extension("part");
+    std::fs::create_dir(&stuck).unwrap();
+    assert_eq!(ask("DELETE", "/api/models/gemma-4-e4b").0, 400);
+    assert_eq!(ask("POST", measure).0, 200);
+    let starts = std::fs::read_to_string(dir.0.join("starts")).unwrap();
+    assert_eq!(starts.lines().count(), 2);
+    assert_eq!(ask("POST", "/api/models/whisper-small/measure").0, 400);
 }

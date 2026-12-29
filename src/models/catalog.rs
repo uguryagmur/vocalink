@@ -1,11 +1,12 @@
 //! Every model on offer. Speech: error rates on FLEURS from the model cards of
-//! huggingface.co/handy-computer (measured on Q8_0 files), memory measured
-//! (experiments/speech/RESULTS.md). Sizes and checksums are compared with
+//! huggingface.co/handy-computer (measured on Q8_0 files). Their memory is the
+//! measured peak (experiments/speech/RESULTS.md), all of it counted as `own`:
+//! what part of it is the file was not measured (an estimate). Sizes and checksums are compared with
 //! huggingface.co by experiments/speech/check_catalog.py. A language is listed
 //! only where the rate is 10 % or less. AGENTS.md, "Choosing and adding AI
 //! models".
 
-use super::{Kv, Languages, ModelFile, ModelSpec, Purpose};
+use super::{Kv, Languages, Lm, ModelFile, ModelSpec, Purpose, Quality};
 
 // An error rate of 3.14 is not a sloppy pi.
 #[allow(clippy::approx_constant)]
@@ -40,13 +41,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: false,
         licence: "Apache-2.0",
-        memory: 2_800_000_000,
+        own: 2_800_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // The light one for Japanese, Korean, Vietnamese and Greek.
     ModelSpec {
@@ -76,13 +80,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: false,
         licence: "Apache-2.0",
-        memory: 800_000_000,
+        own: 800_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // The best for Russian and Romanian.
     ModelSpec {
@@ -110,13 +117,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: false,
         licence: "MIT",
-        memory: 1_000_000_000,
+        own: 1_000_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // The best for Ukrainian, and the small one that can be told names.
     ModelSpec {
@@ -144,13 +154,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: true,
         licence: "CC-BY-4.0",
-        memory: 1_300_000_000,
+        own: 1_300_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // The only one good enough for Czech.
     ModelSpec {
@@ -181,13 +194,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: false,
         licence: "CC-BY-4.0",
-        memory: 2_100_000_000,
+        own: 2_100_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // The light one for Turkish, the Nordic languages and many more.
     ModelSpec {
@@ -224,13 +240,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: true,
         licence: "MIT",
-        memory: 1_100_000_000,
+        own: 1_100_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // The best for Turkish, Norwegian, Swedish and Finnish. Kept at Q5_K_M, the
     // file people already have: Q8_0, which the rates are from, is only 0.02
@@ -270,13 +289,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: true,
         licence: "Apache-2.0",
-        memory: 1_700_000_000,
+        own: 1_700_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // The best for Hindi, Chinese and Indonesian.
     ModelSpec {
@@ -309,13 +331,16 @@ pub const CATALOG: &[ModelSpec] = &[
         ]),
         names: true,
         licence: "Apache-2.0",
-        memory: 2_800_000_000,
+        own: 2_800_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // Retired: others are more accurate at the same size. Its languages stay
     // what they were, so that it goes on working for who has it.
@@ -333,13 +358,16 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::Measured(&[("en", 7.9), ("tr", 15.4)]),
         names: true,
         licence: "OpenMDW-1.1",
-        memory: 1_000_000_000,
+        own: 1_000_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: true,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     ModelSpec {
         id: "whisper-small",
@@ -355,24 +383,35 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::Measured(&[("en", 6.51), ("tr", 15.95)]),
         names: true,
         licence: "MIT",
-        memory: 600_000_000,
+        own: 600_000_000,
+        cached: 0,
         kv: Kv::Fixed,
         note: "",
         retired: true,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: None,
     },
     // Assistants. The first one that fits is recommended, so a bigger one stands
     // first only when it was better at telling an instruction from the story
-    // (experiments/assistant/RESULTS.md, where the numbers are from). Memory of
-    // E4B and E2B: what they touch while they answer, and 1 GB; much of the file is
-    // a table of which little is read. Of the others: the measured peak.
+    // (experiments/assistant/RESULTS.md, where the numbers are from).
+    // `own`: the measured own memory. `cached`: the rest of what was measured as
+    // the whole need, pages of the file that the system can take back.
+    // `context_max`: from the metadata of the files. `quality`: the last check
+    // (final2.tsv). `read` and `write`: tokens per second on our laptop without a
+    // graphics chip, 8 threads. `read` comes from the time to read the tools
+    // (about 2500 tokens), `write` was timed for E4B and Qwen 3.5 4B; the other
+    // `write` numbers are estimates.
     // The best at instructions by far, also squeezed to about 2 bits (UD-IQ2_M,
     // the one measured). Quick on a processor too: of its experts few work at a
-    // time. Memory: the measured peak; the second file is a table that is read
-    // from disk as needed. Recommended from 48 GB: nobody has tried yet whether a
-    // Mac with 32 GB keeps that table out of the graphics memory.
+    // time. Memory: measured while it answered (1.1 GB own, 13.6 GB of file
+    // pages); the second file is a table that is read from disk as needed.
+    // Without a graphics chip recommended on a computer sold with 32 GB (28: one
+    // that keeps 4 GB back where we cannot see it). On a Mac from 48 GB: nobody
+    // has tried yet whether one with 32 GB keeps that table out of the graphics
+    // memory.
     ModelSpec {
         id: "qwen4-35b-a3b",
         name: "Qwen4 35B (mixture of experts)",
@@ -394,15 +433,24 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 16_400_000_000,
+        own: 1_100_000_000,
+        cached: 13_600_000_000,
         kv: Kv::F16,
         note: "The best in our test: it did 8 of 10 instructions at once and offered most others on a card. It acted on 2 of 66 story sentences made to sound like orders. About 2 seconds, also without a graphics chip. Not tried on a Mac yet.",
         retired: false,
         needs_gpu: false,
         from_gb: 48,
+        from_gb_cpu: 28,
         right: Some(84),
+        lm: Some(Lm {
+            context_max: 1_048_576,
+            read: 67,
+            write: 12,
+            quality: Some(Quality { at_once: 71, offered: 14, of: 92, story: 2, story_of: 66 }),
+        }),
     },
     // The recommendation from 16 GB on, below 48.
+    // `cached` keeps the need at what it touches while it answers and 1 GB.
     ModelSpec {
         id: "gemma-4-e4b",
         name: "Gemma 4 E4B",
@@ -417,13 +465,21 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 4_200_000_000,
+        own: 3_100_000_000,
+        cached: 1_100_000_000,
         kv: Kv::F16,
         note: "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 4 of 66 story sentences made to sound like orders; Undo takes that back.",
         retired: false,
         needs_gpu: false,
         from_gb: 16,
+        from_gb_cpu: 16,
         right: Some(68),
+        lm: Some(Lm {
+            context_max: 131_072,
+            read: 120,
+            write: 18,
+            quality: Some(Quality { at_once: 56, offered: 17, of: 92, story: 4, story_of: 66 }),
+        }),
     },
     // Retired: slower than E4B and not better in the first test, and Qwen4 does more
     // with less memory. Who has it keeps it.
@@ -441,16 +497,25 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 18_900_000_000,
+        own: 15_200_000_000,
+        cached: 3_700_000_000,
         kv: Kv::F16,
         note: "",
         retired: true,
         needs_gpu: true,
         from_gb: 32,
+        from_gb_cpu: 32,
         right: None,
+        lm: Some(Lm {
+            context_max: 262_144,
+            read: 70,
+            write: 8,
+            quality: None,
+        }),
     },
     // Better than E4B at instructions (p < 0.001), but it carried out one more
-    // story sentence, so by our rule it does not go first.
+    // story sentence, so by our rule it does not go first. Memory: 3.5 GB own,
+    // 5.8 GB used while it answers.
     ModelSpec {
         id: "qwen3.5-9b",
         name: "Qwen 3.5 9B",
@@ -465,13 +530,21 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 9_100_000_000,
+        own: 3_500_000_000,
+        cached: 2_300_000_000,
         kv: Kv::F16,
         note: "Understands more: in our test it did 8 of 10 instructions at once. It acted on 5 of 66 story sentences made to sound like orders, Gemma 4 E4B on 4. It needs twice the memory and is slow without a graphics chip.",
         retired: false,
         needs_gpu: false,
         from_gb: 24,
+        from_gb_cpu: 24,
         right: Some(83),
+        lm: Some(Lm {
+            context_max: 262_144,
+            read: 43,
+            write: 7,
+            quality: Some(Quality { at_once: 70, offered: 8, of: 92, story: 5, story_of: 66 }),
+        }),
     },
     // Retired: slower than Gemma 4 E4B and not better. Who has it keeps it.
     ModelSpec {
@@ -488,13 +561,21 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 4_800_000_000,
+        own: 1_900_000_000,
+        cached: 2_900_000_000,
         kv: Kv::F16,
         note: "",
         retired: true,
         needs_gpu: false,
         from_gb: 16,
+        from_gb_cpu: 16,
         right: Some(63),
+        lm: Some(Lm {
+            context_max: 262_144,
+            read: 50,
+            write: 14,
+            quality: Some(Quality { at_once: 32, offered: 44, of: 92, story: 4, story_of: 66 }),
+        }),
     },
     // The recommendation for 8 GB.
     ModelSpec {
@@ -511,15 +592,24 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 2_700_000_000,
+        own: 1_600_000_000,
+        cached: 1_100_000_000,
         kv: Kv::F16,
         note: "For computers with little memory, about 2 seconds. It is less sure: in our test it did 1 of 10 instructions at once and offered 6 more on a card, for you to confirm. It acted on 1 of 66 story sentences made to sound like orders.",
         retired: false,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: Some(46),
+        lm: Some(Lm {
+            context_max: 131_072,
+            read: 500,
+            write: 35,
+            quality: Some(Quality { at_once: 12, offered: 54, of: 92, story: 1, story_of: 66 }),
+        }),
     },
-    // Retired: finds far fewer instructions than Gemma 4 E2B.
+    // Retired: finds far fewer instructions than Gemma 4 E2B. Its split of
+    // memory is an estimate.
     ModelSpec {
         id: "qwen3.5-2b",
         name: "Qwen 3.5 2B (lighter)",
@@ -534,12 +624,20 @@ pub const CATALOG: &[ModelSpec] = &[
         languages: Languages::All,
         names: false,
         licence: "Apache-2.0",
-        memory: 2_300_000_000,
+        own: 1_000_000_000,
+        cached: 1_300_000_000,
         kv: Kv::F16,
         note: "",
         retired: true,
         needs_gpu: false,
         from_gb: 0,
+        from_gb_cpu: 0,
         right: None,
+        lm: Some(Lm {
+            context_max: 262_144,
+            read: 100,
+            write: 25,
+            quality: None,
+        }),
     },
 ];

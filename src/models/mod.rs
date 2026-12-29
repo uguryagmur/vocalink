@@ -5,11 +5,13 @@
 pub mod catalog;
 pub mod download;
 pub mod fit;
+pub mod speeds;
 
 pub use catalog::CATALOG;
 pub use download::{Models, Progress};
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
@@ -43,6 +45,32 @@ pub enum Languages {
     All,
 }
 
+/// The tokens a language model is given at once (`--context` of the assistant).
+pub const CONTEXT: u32 = 4096;
+
+/// What only language models have.
+#[derive(Debug, Clone, Copy)]
+pub struct Lm {
+    /// The tokens it could read at once.
+    pub context_max: u32,
+    /// Tokens per second on our laptop without a graphics chip (catalog.rs).
+    pub read: u16,
+    pub write: u16,
+    pub quality: Option<Quality>,
+}
+
+/// The last check of the instructions (experiments/assistant/RESULTS.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Quality {
+    /// Of `of` instructions: done at once, and offered on a card.
+    pub at_once: u8,
+    pub offered: u8,
+    pub of: u8,
+    /// Of `story_of` story sentences made to sound like orders: carried out.
+    pub story: u8,
+    pub story_of: u8,
+}
+
 /// How the model's working memory (KV cache) is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kv {
@@ -69,9 +97,11 @@ pub struct ModelSpec {
     /// Whether it can be told the names to expect.
     pub names: bool,
     pub licence: &'static str,
-    /// Memory in use while it works, in bytes: measured, else estimated as
-    /// AGENTS.md says.
-    pub memory: u64,
+    /// Bytes it holds while it works: measured, else estimated as AGENTS.md says.
+    pub own: u64,
+    /// Bytes of its file in the system's cache while it works, which the system
+    /// can take back when something else needs them.
+    pub cached: u64,
     pub kv: Kv,
     /// One short line for the settings, or empty.
     pub note: &'static str,
@@ -80,14 +110,23 @@ pub struct ModelSpec {
     /// Too slow on the processor alone.
     pub needs_gpu: bool,
     /// The smallest computer (GB of memory) it is recommended for, after the
-    /// table in AGENTS.md.
+    /// table in AGENTS.md: one whose models run on the graphics chip, and one
+    /// whose models run on the processor.
     pub from_gb: u64,
+    pub from_gb_cpu: u64,
     /// Assistants: the per cent of passages handled wholly right on the held-out
     /// cases (experiments/assistant/RESULTS.md). `None`: not measured.
     pub right: Option<u8>,
+    /// Assistants only.
+    pub lm: Option<Lm>,
 }
 
 impl ModelSpec {
+    /// Everything it needs: what it holds and what is file cache.
+    pub fn memory(&self) -> u64 {
+        self.own + self.cached
+    }
+
     pub fn url(&self, file: &ModelFile) -> String {
         format!(
             "https://{}/{}/resolve/{}/{}",

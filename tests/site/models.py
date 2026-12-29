@@ -20,7 +20,8 @@ def source(path):
 def build(binary=ROOT / "target" / "release" / "vocalink"):
     listed = json.loads(subprocess.run([binary, "models"], check=True, capture_output=True, text=True).stdout)
     # The program's own order: the assistant that is recommended is the first that fits.
-    keep = ("id", "name", "purpose", "memory", "languages", "note", "needs_gpu", "from_gb")
+    keep = ("id", "name", "purpose", "own", "cached", "languages", "note", "needs_gpu",
+            "from_gb", "from_gb_cpu")
     models = [{**{k: m[k] for k in keep}, "bytes": sum(f["bytes"] for f in m["files"])}
               for m in listed if not m["retired"]]
     names = re.findall(r'code: "(\w+)",\s*name: "([^"]+)",\s*native: "([^"]+)"', source("languages.rs"))

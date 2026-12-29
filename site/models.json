@@ -126,7 +126,8 @@
    "id": "cohere-transcribe-2.0",
    "name": "Cohere Transcribe 2",
    "purpose": "speech",
-   "memory": 2800000000,
+   "own": 2800000000,
+   "cached": 0,
    "languages": {
     "ar": 9.19,
     "de": 3.31,
@@ -146,13 +147,15 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 2352361856
   },
   {
    "id": "cohere-transcribe-2.0-nano",
    "name": "Cohere Transcribe 2 nano (light)",
    "purpose": "speech",
-   "memory": 800000000,
+   "own": 800000000,
+   "cached": 0,
    "languages": {
     "de": 4.4,
     "el": 8.07,
@@ -170,13 +173,15 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 527797280
   },
   {
    "id": "gigaam-multilingual-v2",
    "name": "GigaAM multilingual 2",
    "purpose": "speech",
-   "memory": 1000000000,
+   "own": 1000000000,
+   "cached": 0,
    "languages": {
     "de": 3.87,
     "en": 4.52,
@@ -192,13 +197,15 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 827548800
   },
   {
    "id": "parakeet-ultra",
    "name": "Parakeet ultra",
    "purpose": "speech",
-   "memory": 1300000000,
+   "own": 1300000000,
+   "cached": 0,
    "languages": {
     "de": 4.58,
     "en": 4.26,
@@ -214,13 +221,15 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 740363168
   },
   {
    "id": "canary-1b-v2",
    "name": "Canary 1B v2",
    "purpose": "speech",
-   "memory": 2100000000,
+   "own": 2100000000,
+   "cached": 0,
    "languages": {
     "cs": 8.56,
     "de": 4.46,
@@ -239,13 +248,15 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 1144290016
   },
   {
    "id": "whisper-large-v3-turbo",
    "name": "Whisper large v3 turbo",
    "purpose": "speech",
-   "memory": 1100000000,
+   "own": 1100000000,
+   "cached": 0,
    "languages": {
     "de": 4.54,
     "en": 4.38,
@@ -270,13 +281,15 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 886381728
   },
   {
    "id": "whisper-large-v3",
    "name": "Whisper large v3",
    "purpose": "speech",
-   "memory": 1700000000,
+   "own": 1700000000,
+   "cached": 0,
    "languages": {
     "de": 4.13,
     "en": 4.03,
@@ -302,13 +315,15 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 1161143008
   },
   {
    "id": "qwen3-asr-1.7b",
    "name": "Qwen3-ASR 1.7B",
    "purpose": "speech",
-   "memory": 2800000000,
+   "own": 2800000000,
+   "cached": 0,
    "languages": {
     "de": 4.25,
     "en": 3.23,
@@ -329,50 +344,59 @@
    "note": "",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 2185030624
   },
   {
    "id": "qwen4-35b-a3b",
    "name": "Qwen4 35B (mixture of experts)",
    "purpose": "assistant",
-   "memory": 16400000000,
+   "own": 1100000000,
+   "cached": 13600000000,
    "languages": null,
    "note": "The best in our test: it did 8 of 10 instructions at once and offered most others on a card. It acted on 2 of 66 story sentences made to sound like orders. About 2 seconds, also without a graphics chip. Not tried on a Mac yet.",
    "needs_gpu": false,
    "from_gb": 48,
+   "from_gb_cpu": 28,
    "bytes": 26612994336
   },
   {
    "id": "gemma-4-e4b",
    "name": "Gemma 4 E4B",
    "purpose": "assistant",
-   "memory": 4200000000,
+   "own": 3100000000,
+   "cached": 1100000000,
    "languages": null,
    "note": "Quick, also without a graphics chip: about 3 seconds. In our test it did 6 of 10 instructions at once and offered 2 more on a card. It never acted on ordinary dictation, but on 4 of 66 story sentences made to sound like orders; Undo takes that back.",
    "needs_gpu": false,
    "from_gb": 16,
+   "from_gb_cpu": 16,
    "bytes": 4215695776
   },
   {
    "id": "qwen3.5-9b",
    "name": "Qwen 3.5 9B",
    "purpose": "assistant",
-   "memory": 9100000000,
+   "own": 3500000000,
+   "cached": 2300000000,
    "languages": null,
    "note": "Understands more: in our test it did 8 of 10 instructions at once. It acted on 5 of 66 story sentences made to sound like orders, Gemma 4 E4B on 4. It needs twice the memory and is slow without a graphics chip.",
    "needs_gpu": false,
    "from_gb": 24,
+   "from_gb_cpu": 24,
    "bytes": 5680522464
   },
   {
    "id": "gemma-4-e2b",
    "name": "Gemma 4 E2B (light)",
    "purpose": "assistant",
-   "memory": 2700000000,
+   "own": 1600000000,
+   "cached": 1100000000,
    "languages": null,
    "note": "For computers with little memory, about 2 seconds. It is less sure: in our test it did 1 of 10 instructions at once and offered 6 more on a card, for you to confirm. It acted on 1 of 66 story sentences made to sound like orders.",
    "needs_gpu": false,
    "from_gb": 0,
+   "from_gb_cpu": 0,
    "bytes": 2620370976
   }
  ]

@@ -1,7 +1,7 @@
 //! Which models suit a computer and a language.
 
 use super::{ModelSpec, Purpose, CATALOG};
-use crate::hardware::Hardware;
+use crate::hardware::{Hardware, GB};
 use serde::Serialize;
 
 /// Speech models whose error rates differ by less than this count as equal:
@@ -17,19 +17,67 @@ const LIGHT: u64 = 1_500_000_000;
 #[serde(rename_all = "snake_case")]
 pub enum Fit {
     Good,
-    /// Only without the recommended partner.
+    /// Only without the recommended partner, or with little room left for the
+    /// system's file cache.
     Tight,
     TooBig,
 }
 
 pub fn fit(model: &ModelSpec, hardware: &Hardware, partner: Option<&ModelSpec>) -> Fit {
-    if model.memory > hardware.budget || (model.needs_gpu && hardware.gpu.is_empty()) {
+    let (own, all) = (model.own, model.memory());
+    let alone = share(hardware, own, all);
+    if alone == Fit::TooBig || (model.needs_gpu && hardware.gpu.is_empty()) {
+        return Fit::TooBig;
+    }
+    match partner {
+        None => alone,
+        Some(p) => match share(hardware, own + p.own, all + p.memory()) {
+            Fit::Good => Fit::Good,
+            _ => Fit::Tight,
+        },
+    }
+}
+
+/// How models that hold `own` bytes and need `all` with their file pages fit. A
+/// graphics chip needs all of it in its share. The processor can do with less:
+/// what is held in half of the memory, and the file pages, which the system can
+/// take back, in up to three quarters with it, or a little more, tightly.
+fn share(hardware: &Hardware, own: u64, all: u64) -> Fit {
+    let fits = |yes| if yes { Fit::Good } else { Fit::TooBig };
+    if !hardware.gpu.is_empty() {
+        return fits(all <= hardware.budget);
+    }
+    if own > hardware.budget || all > hardware.memory / 100 * 85 {
         Fit::TooBig
-    } else if model.memory + partner.map_or(0, |p| p.memory) > hardware.budget {
+    } else if all > hardware.memory / 4 * 3 {
         Fit::Tight
     } else {
         Fit::Good
     }
+}
+
+/// Why a model that does not fit beside `partner` is not offered, in one line.
+pub fn reason(model: &ModelSpec, hardware: &Hardware, partner: Option<&ModelSpec>) -> String {
+    if model.needs_gpu && hardware.gpu.is_empty() {
+        return "needs a graphics chip".into();
+    }
+    let own = model.own + partner.map_or(0, |p| p.own);
+    let all = model.memory() + partner.map_or(0, ModelSpec::memory);
+    // The smallest memory with room for both.
+    let needed = match hardware.gpu.is_empty() {
+        true => (own * 2).max(all.div_ceil(3) * 4),
+        false if all.div_ceil(2) * 3 <= 36 * GB => all.div_ceil(2) * 3,
+        false => all.div_ceil(3) * 4,
+    };
+    let has = hardware.size_gb();
+    let with = match (partner, model.purpose) {
+        (None, _) => "",
+        (_, Purpose::Speech) => " with the assistant",
+        (_, Purpose::Assistant) => " with the speech model",
+    };
+    // What the system keeps back must not make it "needs 16, has 16".
+    let needed = needed.div_ceil(GB).max(has + 1);
+    format!("needs about {needed} GB of memory{with}; this computer has {has}")
 }
 
 /// The models worth showing: still offered, knowing the language and fitting in
@@ -54,7 +102,7 @@ fn ranked(mut models: Vec<&'static ModelSpec>, lang: &str) -> Vec<&'static Model
         let next = (0..models.len())
             // The margin keeps 4.33 - 4.03 from counting as under 0.3.
             .filter(|&i| rate(models[i]) - best < SAME - 0.001)
-            .min_by_key(|&i| models[i].memory)
+            .min_by_key(|&i| models[i].memory())
             .unwrap_or(0);
         ranked.push(models.remove(next));
     }
@@ -69,21 +117,28 @@ pub fn recommended(
 ) -> (Option<&'static ModelSpec>, Option<&'static ModelSpec>) {
     let size = hardware.size_gb();
     let speech = suitable(Purpose::Speech, lang, hardware);
-    let light = speech.iter().find(|m| m.memory <= LIGHT);
+    let light = speech.iter().find(|m| m.memory() <= LIGHT);
     let speech = match light {
         Some(light) if size < ROOMY_GB => Some(*light),
         _ => speech.first().copied(),
     };
     let assistant = suitable(Purpose::Assistant, lang, hardware)
         .into_iter()
-        .find(|m| m.from_gb <= size && fit(m, hardware, speech) == Fit::Good);
+        .find(|m| {
+            let from = if hardware.gpu.is_empty() {
+                m.from_gb_cpu
+            } else {
+                m.from_gb
+            };
+            from <= size && fit(m, hardware, speech) == Fit::Good
+        });
     (speech, assistant)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{hardware::GB, languages::LANGUAGES};
+    use crate::languages::LANGUAGES;
 
     fn mac(gb: u64) -> Hardware {
         Hardware::new(gb * GB, "Apple".into(), 8, Some(4), "Apple".into())
@@ -136,7 +191,7 @@ mod tests {
             (8, [NANO, TURBO, GIGA, QWEN_ASR], "gemma-4-e2b"),
             (16, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
             (24, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
-            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "gemma-4-e4b"),
+            (32, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
             (48, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
             (64, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
             (128, [COHERE, WHISPER, GIGA, QWEN_ASR], "qwen4-35b-a3b"),
@@ -155,13 +210,44 @@ mod tests {
             }
         }
         let offered = |gb| suitable(Purpose::Assistant, "en", &linux(gb));
-        let big = |gb| offered(gb).into_iter().filter(|m| m.from_gb > 24);
-        // Qwen4 was measured on a processor: about 2 seconds.
-        assert!(big(128).map(|m| m.id).eq(["qwen4-35b-a3b"]));
-        // On 32 GB there is room for it, but not for the best speech model too.
-        let (four, cohere) = (big(32).next().unwrap(), super::super::spec(COHERE).ok());
-        assert_eq!(fit(four, &linux(32), cohere), Fit::Tight);
-        assert_eq!(big(24).count(), 0);
+        let has = |gb, id| offered(gb).iter().any(|m| m.id == id);
+        // Qwen4 was measured on a processor: about 2 seconds. It holds little,
+        // so a 24 GB computer may choose it too.
+        assert!(has(24, "qwen4-35b-a3b") && !has(16, "qwen4-35b-a3b"));
+        assert!(!has(128, "gemma-4-26b-a4b"));
+    }
+
+    /// The owner's computer: sold with 32 GB, 4 of them for the graphics chip.
+    #[test]
+    fn a_computer_that_holds_little_of_a_big_model_may_run_it() {
+        let cpu = |bytes| Hardware::new(bytes, "x86".into(), 8, None, String::new());
+        for owner in [
+            cpu(29_028_519_936).with_reserved(4 * GB),
+            cpu(29_028_519_936),
+        ] {
+            for lang in ["en", "tr", "ru", "hi"] {
+                assert_eq!(pair(lang, &owner).1, "qwen4-35b-a3b", "{lang}");
+            }
+        }
+        let four = super::super::spec("qwen4-35b-a3b").unwrap();
+        let cohere = super::super::spec(COHERE).ok();
+        // Both held: 3.9 GB; with the file pages 17.5 GB: at most 3/4 is good, 85 % tight.
+        let sized = |all: u64| cpu(all);
+        assert_eq!(fit(four, &sized(23_400_000_000), cohere), Fit::Good);
+        assert_eq!(fit(four, &sized(20_600_000_000), cohere), Fit::Tight);
+        assert_eq!(fit(four, &sized(18_000_000_000), None), Fit::Tight);
+        assert_eq!(fit(four, &sized(17_000_000_000), None), Fit::TooBig);
+        // A Mac needs all of it in the graphics chip's share: a choice, not the first.
+        assert_eq!(fit(four, &mac(32), cohere), Fit::Good);
+        assert_eq!(pair("en", &mac(32)).1, "gemma-4-e4b");
+        assert_eq!(
+            reason(four, &linux(16), cohere),
+            "needs about 22 GB of memory with the speech model; this computer has 16"
+        );
+        assert_eq!(
+            reason(four, &mac(16), None),
+            "needs about 21 GB of memory; this computer has 16"
+        );
     }
 
     #[test]
@@ -208,7 +294,8 @@ mod tests {
         let spec = |id| super::super::spec(id).unwrap();
         let (cohere, nine) = (spec(COHERE), spec("qwen3.5-9b"));
         assert_eq!(fit(nine, &mac(24), Some(cohere)), Fit::Good);
-        assert_eq!(fit(nine, &mac(16), Some(cohere)), Fit::Tight);
+        assert_eq!(fit(nine, &mac(16), Some(cohere)), Fit::Good);
+        assert_eq!(fit(nine, &mac(12), Some(cohere)), Fit::Tight);
         assert_eq!(fit(nine, &mac(8), Some(cohere)), Fit::TooBig);
         let big = spec("gemma-4-26b-a4b");
         assert_eq!(fit(big, &linux(128), None), Fit::TooBig);

@@ -511,7 +511,8 @@ fn list_models() -> Result<()> {
                 .map(|f| serde_json::json!({ "path": f.path, "name": f.name(), "bytes": f.bytes, "sha256": f.sha256 }))
                 .collect();
             serde_json::json!({
-                "id": m.id, "name": m.name, "repo": m.repo, "files": files, "memory": m.memory,
+                "id": m.id, "name": m.name, "repo": m.repo, "files": files, "memory": m.memory(),
+                "own": m.own, "cached": m.cached, "from_gb_cpu": m.from_gb_cpu,
                 "languages": rates(m), "needs_gpu": m.needs_gpu, "from_gb": m.from_gb,
                 "retired": m.retired, "note": m.note,
                 "purpose": if m.purpose == models::Purpose::Speech { "speech" } else { "assistant" },
@@ -607,6 +608,7 @@ fn serve(mut a: Args) -> Result<()> {
     store::write_atomic(&a.data.join(PORT), a.port.to_string().as_bytes())?;
     let token = web::secret()?;
     let store = store::Store::open(&a.data)?;
+    models::speeds::open(&a.data);
     // For a second start, which opens the browser at this running program. The
     // folder can only be read by the user.
     store::write_atomic(&a.data.join(SESSION), token.as_bytes())?;
