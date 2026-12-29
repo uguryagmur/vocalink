@@ -178,6 +178,9 @@ pub(super) struct Para {
     pub(super) top: usize,
     /// Start of the table cell it is in, which must not end up empty.
     pub(super) cell: Option<usize>,
+    /// Start of the nearest cell or content control around it: its text does
+    /// not leave that.
+    pub(super) frame: Option<usize>,
     pub(super) props: Props,
     pub(super) atoms: Vec<Atom>,
     pub(super) block: Block,
@@ -440,7 +443,13 @@ impl Reader<'_> {
         }
     }
 
-    pub(super) fn paragraphs(&mut self, node: Node, top: usize, cell: Option<usize>) {
+    pub(super) fn paragraphs(
+        &mut self,
+        node: Node,
+        top: usize,
+        cell: Option<usize>,
+        frame: Option<usize>,
+    ) {
         self.too_much |= self.paras.len() >= MOST_PARAGRAPHS;
         if self.too_much {
             return;
@@ -520,6 +529,7 @@ impl Reader<'_> {
                     xml: node.range(),
                     top,
                     cell,
+                    frame,
                     props: props_of(props, self.xml),
                     atoms,
                     block: Block {
@@ -545,8 +555,13 @@ impl Reader<'_> {
                 } else {
                     cell
                 };
+                let frame = if matches!(name, "tc" | "sdtContent") {
+                    Some(node.range().start)
+                } else {
+                    frame
+                };
                 for c in node.children().filter(Node::is_element) {
-                    self.paragraphs(c, top, cell);
+                    self.paragraphs(c, top, cell, frame);
                 }
             }
         }
@@ -652,7 +667,7 @@ pub(super) fn parse(
             xml: node.range(),
             paragraph: node.has_tag_name((W, "p")),
         });
-        reader.paragraphs(node, tops.len() - 1, None);
+        reader.paragraphs(node, tops.len() - 1, None, None);
     }
     anyhow::ensure!(
         !reader.too_much,

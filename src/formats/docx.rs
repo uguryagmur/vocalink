@@ -34,6 +34,7 @@ use std::{
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
+mod cells;
 mod comparing;
 mod parts;
 mod props;
@@ -41,9 +42,12 @@ mod props;
 mod random;
 mod reading;
 #[cfg(test)]
+mod tables;
+#[cfg(test)]
 mod tests;
 mod writing;
 
+use cells::*;
 use comparing::*;
 use parts::*;
 use props::*;
