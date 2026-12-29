@@ -287,6 +287,22 @@ impl Store {
         }
     }
 
+    /// Whether something was said about the file this document came from when it
+    /// was opened: comments, footnotes and the like stay behind in it.
+    fn original_holds_more(&self, doc: &Doc) -> bool {
+        let Some(original) = doc.original.as_deref().filter(|id| check_id(id).is_ok()) else {
+            return false;
+        };
+        let dir = self.root.join("originals");
+        formats::FORMATS.iter().any(|format| {
+            format.extensions.iter().any(|ending| {
+                read_file(&dir.join(format!("{original}.{ending}")))
+                    .and_then(|bytes| (format.open)(&bytes, ""))
+                    .is_ok_and(|opened| !opened.notes.is_empty())
+            })
+        })
+    }
+
     /// A file does not say its language: it is taken for the app's.
     fn in_app_language(&self, mut doc: Doc) -> Doc {
         let lang = Settings::open(&self.root).get().language;
@@ -430,12 +446,19 @@ impl Store {
         }
         anyhow::ensure!(path.to_str().is_some(), "please choose another file name");
         let base = self.base(&doc, format)?;
+        let left = base.is_none() && self.original_holds_more(&doc);
         let own = matches!(&doc.home, Home::File(f)
             if real_path(&path).is_ok_and(|p| p == f.path));
-        let saved = match own {
+        let mut saved = match own {
             true => over_file(format, &doc, base.as_deref())?,
             false => new_copy(format, &doc, base.as_deref())?,
         };
+        if left {
+            saved.notes.push(
+                "The file this document came from holds more than the page shows. This copy has only what the page shows; the original file is unchanged."
+                    .into(),
+            );
+        }
         if path.exists() {
             let name = path.to_string_lossy();
             let (there, ending) = (read_file(&path)?, ending(format, &name));

@@ -244,6 +244,8 @@ fn a_missing_model_is_refused_after_the_recording_is_kept() {
 #[test]
 fn the_worker_ends_when_its_input_closes() {
     let dir = Temp::new();
+    // A worker can write nothing: the server puts the detector there before.
+    vocalink::speech::stt::place_detector(&dir.0).unwrap();
     let mut worker = Command::new(BIN)
         .args(["stt-worker", "--models"])
         .arg(&dir.0)
@@ -771,8 +773,13 @@ fn the_worker_starts_on_demand_recovers_and_leaves_with_the_server() {
 #[cfg(unix)]
 #[test]
 fn a_real_passage_goes_through_the_worker() {
-    let id = "nemotron-3.5";
-    let real = Path::new(REAL_MODELS).join(file_of(id));
+    let models = std::env::var_os("VOCALINK_MODELS")
+        .map_or_else(|| REAL_MODELS.into(), std::path::PathBuf::from);
+    let id = ["nemotron-3.5", "cohere-transcribe-2.0", "whisper-small"]
+        .into_iter()
+        .find(|id| models.join(file_of(id)).is_file())
+        .unwrap_or("nemotron-3.5");
+    let real = std::fs::canonicalize(models.join(file_of(id))).unwrap_or_default();
     let Some(audio) = speech(
         "Yesterday afternoon my sister walked to the market to buy some fresh bread and apples.",
     ) else {

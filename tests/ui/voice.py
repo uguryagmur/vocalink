@@ -854,7 +854,7 @@ def test_right_to_left_by_voice(open_page):
 
 def test_assistant_in_use(open_page):
     p = open_page()
-    used = """async () => (await import('/js/voice/assistant.js')).assistantInUse(app)"""
+    used = """async () => (await import('/js/core/engines.js')).assistantInUse(app)"""
     p.js("""() => { app.engines.assistant = [{id: 'first', downloaded: true}, {id: 'best', downloaded: true}];
         app.engines.recommended.assistant = 'best' }""")
     equal("two downloaded, none chosen: the recommended one", [p.js(used), p.js("app.assistant.model")], ["best", "best"])
@@ -1220,7 +1220,7 @@ def test_order_and_switching(open_page):
     p.js("window.job = app.dictation.finished(); 0")
     p.fake.answer(p.fake.held.pop(0), 500)
     equal("a passage that cannot be written is told", p.js("job"), False)
-    check("with where it is", any("audio folder" in m for m in p.messages()), p.messages())
+    check("with where it is", any("Recordings not written down" in m for m in p.messages()), p.messages())
     p.close()
 
 

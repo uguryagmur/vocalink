@@ -1,6 +1,9 @@
 //! Lists every file in `ui/`, so that the program carries its own page and a
 //! new file needs no entry anywhere.
 
+// A build that cannot go on stops here.
+#![allow(clippy::unwrap_used)]
+
 use std::{fmt::Write as _, fs, path::Path};
 
 fn walk(dir: &Path, out: &mut Vec<String>) {

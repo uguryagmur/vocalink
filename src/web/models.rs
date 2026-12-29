@@ -14,11 +14,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
-
-/// A measurement takes about ten seconds; a slow disk may need most of a minute
-/// more for what the model reads first.
-const MEASURE: Duration = Duration::from_secs(180);
+use std::sync::Arc;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -216,14 +212,9 @@ async fn measure(
     }
     let path = app.models.path(spec);
     let lang = language(&app, q.lang);
-    let (read, write) = tokio::task::spawn_blocking(move || {
-        app.assistant
-            .ask(&path, &json!({ "op": "measure" }), MEASURE, |reply| {
-                Some((reply["read"].as_f64()?, reply["write"].as_f64()?))
-            })
-    })
-    .await??;
+    let found = tokio::task::spawn_blocking(move || app.assistant.measure(&path)).await??;
+    let (read, write) = (found["read"].as_f64(), found["write"].as_f64());
     speeds::note(spec.id, read, write);
-    let words = |tokens| speeds::in_words(tokens, lang);
+    let words = |tokens: Option<f64>| tokens.map(|n| speeds::in_words(n, lang));
     Ok(Json(json!({ "read": words(read), "write": words(write) })))
 }

@@ -88,6 +88,7 @@ if "$python" -c 'import playwright' 2>/dev/null; then
         side "joined tests $part" "$python" tests/ui/joined.py "$part"
     done
     side "diagram tests" "$python" tests/ui/diagram.py
+    side "session tests" "$python" tests/ui/session.py
     side "website" "$python" tests/site/run.py
     side "end to end" heavy "$python" tests/e2e/run.py
 else

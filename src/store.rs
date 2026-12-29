@@ -7,7 +7,7 @@
 //! written to it, which the next save builds on.
 
 use crate::doc::Doc;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap},

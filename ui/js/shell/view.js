@@ -85,11 +85,5 @@ export function createView(app) {
     apply,
     set,
     toggle: (key) => set(key, app.prefs.get(key) === "1" ? "0" : "1"),
-    cycleTheme() {
-      const at = THEMES.findIndex(([id]) => id === (app.prefs.get("theme") || "auto"));
-      const [id, label] = THEMES[(at + 1) % THEMES.length];
-      set("theme", id);
-      app.message("Theme: " + label);
-    },
   };
 }

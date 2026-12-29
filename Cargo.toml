@@ -2,6 +2,7 @@
 name = "vocalink"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.89"
 publish = false
 license = "GPL-3.0-or-later"
 description = "Write by talking, listen to what you wrote"
@@ -10,6 +11,14 @@ repository = "https://github.com/uguryagmur/vocalink"
 [workspace]
 members = ["llm"]
 default-members = [".", "llm"]
+
+[workspace.lints.clippy]
+# A panic loses words: an error is told. Tests may (clippy.toml).
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[lints]
+workspace = true
 
 [dependencies]
 anyhow = "1"

@@ -135,11 +135,8 @@ impl Store {
             }
         }
         remove(&versions)?;
-        // RECORDINGS: becomes `crate::recordings::forget(id)`.
-        {
-            let _audio = lock(&self.audio);
-            remove(&self.root.join("audio").join(id))?;
-        }
+        // Nobody dictates into a document in the trash.
+        remove(&self.root.join("audio").join(id))?;
         remove(&self.root.join("docs").join(format!("{id}.tmp")))?;
         remove(&trashed)?;
         sync_folder(&trashed);

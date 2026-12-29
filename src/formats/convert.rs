@@ -217,12 +217,13 @@ fn convert(bytes: &[u8], from: &str, to: &str) -> Result<Vec<u8>> {
 
     let mut command;
     if cfg!(target_os = "macos") {
-        command = worker::offline_command(TEXTUTIL);
+        command = worker::offline_command_in(TEXTUTIL, &scratch.0);
         command
             .args(["-convert", to, "-format", from, "-noload", "-output"])
             .arg(&output);
     } else {
-        command = worker::offline_command(soffice().context("LibreOffice is missing")?);
+        let office = soffice().context("LibreOffice is missing")?;
+        command = worker::offline_command_in(office, &scratch.0);
         let profile = file_url(&scratch.0.join("profile"));
         command
             .arg(format!("-env:UserInstallation={profile}"))

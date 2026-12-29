@@ -129,6 +129,8 @@ fn the_only_outside_addresses_are_reviewed_ones() {
     // An example in a question, and what is put before an address without it.
     reviewed.push("ui/js/actions/format.js: https://example.com,".into());
     reviewed.push("ui/js/editor/format.js: https://".into());
+    reviewed
+        .push("ui/js/shell/settings.js: https://github.com/uguryagmur/vocalink/releases".into());
     reviewed.extend(services.map(|url| format!("src/web/settings.rs: {url}")));
     downloads.sort();
     reviewed.sort();

@@ -1,9 +1,9 @@
 // A small picture of a page: the first lines of a document in their own style.
 
 import { h } from "../core/dom.js";
+import { WORDS } from "../editor/sentences.js";
 
 const LINES = 9;
-const WORDS = /[\p{L}\p{N}]+(['’][\p{L}]+)*/gu;
 
 const text = (block) => block.runs.map((r) => r.text).join("");
 export const countWords = (blocks) => blocks.reduce((n, b) => n + (text(b).match(WORDS)?.length || 0), 0);

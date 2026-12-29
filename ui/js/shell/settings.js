@@ -3,6 +3,7 @@
 import { openLink } from "../actions.js";
 import { dialog } from "../core/dialogs.js";
 import { h, size } from "../core/dom.js";
+import { assistantInUse } from "../core/engines.js";
 import { THEMES } from "./view.js";
 import { FONTS, SIZES } from "./toolbar.js";
 import * as models from "./models.js";
@@ -80,7 +81,7 @@ export function createSettings(app) {
     const { engines } = app;
     if (!engines?.recommended.assistant || !engines.helper.available || !app.settings?.setup_done) return;
     const best = engines.recommended.assistant;
-    const used = chosen("assistant", engines.assistant, best);
+    const used = assistantInUse(app);
     // "off" and "cloud" are not in the list.
     const [mine, other] = [used, best].map((id) => engines.assistant.find((m) => m.id === id));
     if (!mine || mine === other || app.prefs.get("suggested") === best) return;
@@ -120,7 +121,7 @@ export function createSettings(app) {
       });
       const speech = chosen("model." + lang, engines.speech, engines.recommended.speech);
       const engine = app.prefs.get("engine") || "local";
-      const assistant = chosen("assistant", engines.assistant, engines.recommended.assistant);
+      const assistant = assistantInUse(app);
       const assistants = engines.assistant;
       return [
         row("Language you speak", language, app.docs.current ? "For this document, and new ones." : null),

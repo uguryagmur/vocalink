@@ -254,8 +254,8 @@ export function createDocs(app) {
 
   function notes(list, id, about) {
     if (!list?.length) return;
-    if (id) say(id, list.join(" "), { sticky: true }, about);
-    else app.message(list.join(" "), { sticky: true });
+    if (id) say(id, list.join("\n"), { sticky: true }, about);
+    else app.message(list.join("\n"), { sticky: true });
   }
 
   // Each document's notes leave and come back with it.

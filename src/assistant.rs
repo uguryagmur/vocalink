@@ -4,7 +4,7 @@
 
 use crate::{
     fault::Fault,
-    models::{Kv, CATALOG},
+    models::{speeds, Kv, CATALOG},
     speech::commands::Doubt,
     worker::{Helper, Line},
 };
@@ -286,7 +286,9 @@ impl Assistant {
             }
         }
         self.shared.wake.notify_all();
-        result.recv().context("the assistant stopped")?
+        let reply = result.recv().context("the assistant stopped")??;
+        speeds::answered(model, &reply["speed"]);
+        Ok(reply)
     }
 
     /// Lets this model go, ending what it is doing.
@@ -508,6 +510,7 @@ fn wants_q8(model: &Path) -> bool {
 }
 
 #[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)] // clippy does not see that these are tests
 mod tests {
     use super::*;
 

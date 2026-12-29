@@ -80,7 +80,7 @@ impl Models {
     }
 
     pub fn progress(&self, m: &ModelSpec) -> Option<Progress> {
-        let downloads = self.downloads.lock().unwrap();
+        let downloads = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
         downloads.get(m.id).map(|d| d.progress.clone())
     }
 
@@ -93,7 +93,7 @@ impl Models {
     fn start(&self, m: &'static ModelSpec, permit: Permit) {
         let cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut p = self.downloads.lock().unwrap();
+            let mut p = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
             let running = |d: &Download| matches!(d.progress, Progress::Running(_));
             if p.get(m.id).is_some_and(running) || self.downloaded(m) {
                 return;
@@ -121,7 +121,7 @@ impl Models {
         };
         std::thread::spawn(move || {
             let result = m.files.iter().try_for_each(|file| job.fetch(file));
-            let mut p = downloads.lock().unwrap();
+            let mut p = downloads.lock().unwrap_or_else(|e| e.into_inner());
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
@@ -139,7 +139,7 @@ impl Models {
 
     /// Cancels a running download and removes the model and its `.part`.
     pub fn delete(&self, m: &'static ModelSpec) -> Result<()> {
-        let mut downloads = self.downloads.lock().unwrap();
+        let mut downloads = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(d) = downloads.remove(m.id) {
             d.cancel.store(true, Ordering::Relaxed);
         }
@@ -172,7 +172,7 @@ struct Job {
 impl Job {
     /// The lock, unless the download has been cancelled.
     fn live(&self) -> Result<MutexGuard<'_, HashMap<&'static str, Download>>> {
-        let guard = self.downloads.lock().unwrap();
+        let guard = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
         if self.cancel.load(Ordering::Relaxed) {
             bail!("cancelled");
         }

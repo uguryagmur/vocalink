@@ -681,6 +681,7 @@ fn serve(mut a: Args) -> Result<()> {
         let serving = axum::serve(listener, router)
             .with_graceful_shutdown(async move {
                 asked_to_stop(&quit.quit, close).await;
+                quit.assistant.quit();
                 let _ = stopping.send(());
             })
             .into_future();

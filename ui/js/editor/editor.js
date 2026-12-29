@@ -42,6 +42,9 @@ export class Editor {
     this.#view = new EditorView(mount, {
       state: EditorState.create({ schema }),
       dispatchTransaction: (tr) => this.#dispatch(tr),
+      // The cursor stays clear of the microphone and its cards.
+      scrollMargin: { top: 8, bottom: 150, left: 8, right: 8 },
+      scrollThreshold: { top: 0, bottom: 130, left: 0, right: 0 },
       editable: () => this.#current !== null,
       attributes: () => ({
         class: "vi-page vi-" + ({ rich: "rich", markdown: "md", text: "text" }[this.#session?.mode] || "none"),

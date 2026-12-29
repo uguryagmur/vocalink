@@ -5,6 +5,7 @@
 use super::{ModelSpec, CONTEXT};
 use crate::{hardware::Hardware, store::write_atomic};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
@@ -38,12 +39,25 @@ pub fn open(data: &Path) {
     *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(data.join("speeds.json"));
 }
 
+/// After an answer of the model in this file, which may tell its speed.
+pub fn answered(model: &Path, speed: &Value) {
+    let spec = super::CATALOG.iter().find(|m| {
+        model
+            .file_name()
+            .is_some_and(|name| name == m.files[0].name())
+    });
+    let (read, write) = (speed["read"].as_f64(), speed["write"].as_f64());
+    if let (Some(spec), true) = (spec, read.or(write).is_some()) {
+        note(spec.id, read, write);
+    }
+}
+
 /// After an answer or a measurement, in tokens per second. A speed that says
 /// nothing is left out, and a file that cannot be written only costs a guess.
-pub fn note(id: &str, read: f64, write: f64) {
+pub fn note(id: &str, read: Option<f64>, write: Option<f64>) {
     let file = FILE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(file) = file.as_deref() {
-        if let Err(e) = keep(file, id, Measured { read, write }) {
+        if let Err(e) = keep(file, id, read, write) {
             eprintln!("keeping the speed of {id}: {e:#}");
         }
     }
@@ -54,13 +68,21 @@ fn all(file: &Path) -> BTreeMap<String, Measured> {
     serde_json::from_slice(&text).unwrap_or_default()
 }
 
-fn keep(file: &Path, id: &str, speed: Measured) -> anyhow::Result<()> {
-    let sound = |n: f64| n.is_finite() && n > 0.0;
-    if !sound(speed.read) || !sound(speed.write) {
+fn keep(file: &Path, id: &str, read: Option<f64>, write: Option<f64>) -> anyhow::Result<()> {
+    let mut all = all(file);
+    let old = all.get(id).copied();
+    let sound = |n: &f64| n.is_finite() && *n > 0.0;
+    let read = read.filter(sound).or(old.map(|o| o.read));
+    let write = write.filter(sound).or(old.map(|o| o.write));
+    let (Some(read), Some(write)) = (read, write) else {
+        return Ok(());
+    };
+    // Every answer tells its speed; the disk only hears of a real change.
+    let near = |a: f64, b: f64| (a - b).abs() < 0.05 * b;
+    if old.is_some_and(|o| near(read, o.read) && near(write, o.write)) {
         return Ok(());
     }
-    let mut all = all(file);
-    all.insert(id.to_string(), speed);
+    all.insert(id.to_string(), Measured { read, write });
     write_atomic(file, &serde_json::to_vec_pretty(&all)?)
 }
 
@@ -126,17 +148,13 @@ mod tests {
             (guess.read, guess.write, guess.measured),
             (Some(40.0), Some(6.0), false)
         );
-        let measured = Measured {
-            read: 150.0,
-            write: 30.0,
-        };
-        keep(&file, model.id, measured).unwrap();
+        // Half of it is not enough; after that, each half can change alone.
+        keep(&file, model.id, Some(100.0), None).unwrap();
+        assert!(!file.exists());
+        keep(&file, model.id, Some(100.0), Some(30.0)).unwrap();
+        keep(&file, model.id, Some(150.0), None).unwrap();
         // Nonsense does not replace it.
-        let nonsense = Measured {
-            read: 0.0,
-            write: f64::NAN,
-        };
-        keep(&file, model.id, nonsense).unwrap();
+        keep(&file, model.id, Some(0.0), Some(f64::NAN)).unwrap();
         let found = speed(model, &four, "en", all(&file).remove(model.id));
         assert_eq!(
             (found.read, found.write, found.measured),

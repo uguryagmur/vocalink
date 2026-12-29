@@ -29,6 +29,7 @@ impl Fault {
         match self.code {
             OFFLINE => 403,
             CONFLICT | CHANGED_ON_DISK => 409,
+            "internal" => 500,
             _ => 400,
         }
     }

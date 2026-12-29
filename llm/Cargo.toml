@@ -2,8 +2,12 @@
 name = "vocalink-assistant"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.89"
 publish = false
 license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
 
 [dependencies]
 anyhow = "1"
@@ -29,6 +33,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Isolation",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_ErrorReporting",
     "Win32_System_JobObjects",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

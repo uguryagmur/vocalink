@@ -192,6 +192,15 @@ fn arguments(args: &[String]) -> Result<(&str, bool, u32)> {
 }
 
 fn main() -> Result<()> {
+    // A crash report must not hold the texts. Elsewhere the app hands this on.
+    #[cfg(windows)]
+    // SAFETY: takes a number only.
+    unsafe {
+        use windows_sys::Win32::System::ErrorReporting::{
+            WerSetFlags, WER_FAULT_REPORTING_FLAG_NOHEAP,
+        };
+        WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP);
+    }
     // First of all: nothing is loaded while this process could still reach out.
     let cut = sandbox::cut_network();
     let args: Vec<String> = std::env::args().skip(1).collect();

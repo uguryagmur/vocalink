@@ -127,8 +127,10 @@ class Fake:
         self.new_text = []
         self.hold, self.held = set(), []
         self.cancelled = []
+        self.stored = 0
 
     def attach(self, context):
+        context.route("**/api/docs/*/recordings", self.store)
         context.route("**/api/transcribe?*", self.transcribe)
         context.route("**/api/assistant", self.decide)
         context.route("**/api/assistant/write", self.write)
@@ -136,9 +138,13 @@ class Fake:
         context.route("**/api/speak", self.speak)
         context.route("**/api/assistant/jobs/*", self.cancel)
 
+    def store(self, route):
+        self.audio = route.request.post_data_buffer
+        self.stored += 1
+        route.fulfill(json={"n": self.stored, "stored": True})
+
     def transcribe(self, route):
         self.queries.append({k: v[0] for k, v in parse_qs(urlparse(route.request.url).query, keep_blank_values=True).items()})
-        self.audio = route.request.post_data_buffer
         if "transcribe" in self.hold:
             return self.held.append(route)
         self.answer(route, self.replies.pop(0) if self.replies else "")

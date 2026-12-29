@@ -3,6 +3,7 @@
 
 import { byId, reopen, stateOf, tools } from "../actions.js";
 import { working } from "../actions/base.js";
+import { assistantInUse } from "../core/engines.js";
 import * as intent from "./intent.js";
 import { learnNames } from "./names.js";
 import { throughNetwork } from "./network.js";
@@ -16,18 +17,6 @@ const sentence = (s) => (/[.!?…]$/.test(s) ? s : s + ".");
 const would = (calls) => calls.map(({ tool, args = {} }) => byId(tool)?.would?.(args) || byId(tool)?.title || tool).join(", then ");
 // After these, what follows belongs to the document they show.
 const MOVES = ["new_document", "open_document", "switch_document"];
-
-// The assistant that answers: "cloud", "off", or the id of a downloaded model
-// ("" when there is none). Settings show it and questions go to it.
-export function assistantInUse(app) {
-  const wanted = app.prefs.get("assistant");
-  if (wanted === "off" || wanted === "cloud") return wanted;
-  // The program lists the best first.
-  const ready = (app.engines?.assistant || []).filter((m) => m.downloaded);
-  const found = ready.find((m) => m.id === wanted) || ready.find((m) => m.id === app.engines?.recommended?.assistant) ||
-    ready.find((m) => m.fit !== "too_big");
-  return found?.id || "";
-}
 
 export function createAssistant(app) {
   // What "scratch that" takes back, whether the hint was given, and the

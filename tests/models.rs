@@ -161,6 +161,8 @@ fn a_measurement_is_kept_and_deleting_unloads_first() {
     let port = listener.local_addr().unwrap().port();
     let app = Arc::new(web::App {
         store: vocalink::store::Store::open(&dir.0).unwrap(),
+        recordings: vocalink::recordings::Recordings::new(&dir.0),
+        window: false,
         models: store,
         stt: vocalink::worker::Stt::start(dir.0.join("models")),
         assistant: Assistant::new(Some("/bin/sh".into())),
@@ -176,8 +178,7 @@ fn a_measurement_is_kept_and_deleting_unloads_first() {
     runtime.spawn(async move { axum::serve(listener, web::router(app)).await });
     let ask = |method, path: &str| {
         let host = format!("Host: localhost:{port}");
-        let cookie = format!("Cookie: vocalink-{port}=secret");
-        let headers = [host.as_str(), cookie.as_str(), "x-vocalink: 1"];
+        let headers = [host.as_str(), "x-vocalink: secret"];
         let reply = send(port, method, path, &headers, b"");
         (reply.status, reply.json())
     };
