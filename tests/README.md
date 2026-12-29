@@ -31,6 +31,11 @@ Both are part of `./test.sh`. The workflows get their models with
 | `mac/check-page.sh` | on a Mac, by `mac.yml`: the page in the app's window has loaded and opens a file |
 | `tests/api.rs`, `files.rs`, `models.rs`, `cloud.rs` | the HTTP API of the real program; files on disk with a fake dialog; what other computers are offered; cloud services played by a local server |
 | `tests/assistant.rs` | the assistant's routes, and the real model when it is there |
+| `tests/server.rs`, `trash.rs`, `fuzz.rs` | sign-in, recordings and quitting; versions and delete for good; random edits and damaged files |
+| `tests/editing.rs` | AI Editing with a fake model: a kill, no answer, hard texts, no files left |
+| `tests/ui/editing.py` | suggestions in the page against a stand-in server |
+| `tests/ui/voice/reach.py` | every action and setting can be reached by the assistant, the network never |
+| `tests/ui/session.py` | the page signs in with the secret and keeps it over a reload |
 | `tests/ui/run.py` | the page in a browser with the real server; models and voice are faked |
 | `tests/ui/editor.py` | the editor alone; `editor.py speed` measures it and runs alone |
 | `tests/ui/voice.py` | every action by voice, dictation, reading, with the real editor and faked models. `--write-tools` rewrites `experiments/assistant/tools.json` from `ui/js/actions/` |
