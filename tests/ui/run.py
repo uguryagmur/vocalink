@@ -320,9 +320,16 @@ class Page:
 
     def open_outside(self, path):
         """As a file opened from the Finder: a second start hands it over."""
-        subprocess.run([BINARY, "--data", server_dir / "data", "--models", server_dir / "models", "--port", str(server_port), "--no-open", path],
-                       capture_output=True, timeout=20, check=True)
-        self.wait(f"app.docs.current?.home.path?.endsWith('{path.name}')", timeout=12)
+        there = f"app.docs.current?.home.path?.endsWith('{path.name}')"
+        for last in (False, True):
+            subprocess.run([BINARY, "--data", server_dir / "data", "--models", server_dir / "models", "--port", str(server_port), "--no-open", path],
+                           capture_output=True, timeout=20, check=True)
+            try:
+                return self.wait(there, timeout=12)
+            except TimeoutError:
+                # The page of the test before, still closing, may have fetched it.
+                if last:
+                    raise
 
     def shot(self, name):
         SCREENS.mkdir(exist_ok=True)
@@ -1665,6 +1672,19 @@ def test_settings_others(open_page):
     p.click("#network-switch")
     p.wait("!app.settings.network")
     equal("a key not saved yet survives other changes", [p.input_value("#assistant-key"), p.input_value("#assistant-kind")], ["sk-test-secret", "anthropic"])
+    # Closed while saving, which then fails: the key is not in the field next time.
+    saving = held(p, "**/api/settings")
+    p.click(".service >> nth=1 >> text=Save")
+    until(p, lambda: saving, "the key is being saved")
+    p.key("Escape")
+    saving.pop().fulfill(status=500, json={"error": "no"})
+    p.context.unroute("**/api/settings")
+    p.pg.wait_for_timeout(200)
+    p.js("app.show('settings/network')")
+    equal("a key is not kept when Settings closed", p.input_value("#assistant-key"), "")
+    p.errors.clear()
+    p.select_option("#assistant-service", "anthropic")
+    p.fill("#assistant-key", "sk-test-secret")
     p.click(".service >> nth=1 >> text=Save")
     p.wait("app.settings.cloud.assistant.has_key")
     p.wait("document.querySelector('#assistant-key').value === ''")

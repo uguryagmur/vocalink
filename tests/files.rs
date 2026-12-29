@@ -529,6 +529,8 @@ fn a_second_start_hands_its_files_over() {
     let notes = pending["notes"].to_string();
     assert!(!notes.contains("kept in the versions"), "{notes}");
     assert!(notes.contains("none.txt: "), "{notes}");
+    // Not in the words of the system.
+    assert!(!notes.contains("os error"), "{notes}");
 }
 
 #[test]

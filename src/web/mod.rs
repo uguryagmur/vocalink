@@ -155,7 +155,7 @@ impl IntoResponse for Error {
 }
 /// `stored`: the recording this was about is safe, and the page may say so.
 fn refusal(error: anyhow::Error, stored: bool) -> Response {
-    let error = files::plain(error);
+    let error = crate::fault::plain(error);
     let fault = error.downcast_ref::<Fault>();
     let status = fault
         .and_then(|f| StatusCode::from_u16(f.status()).ok())

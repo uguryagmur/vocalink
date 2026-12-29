@@ -42,6 +42,7 @@ E4B in Turkish was tried again on `tune.txt`: 2 of 7. It works there, but sees n
 | Proofreading, E4B (older code) | 3,900 | 0 | 2 = 0.5 |
 | Non-fiction, E4B (tune.txt) | 4,002 | 0 | |
 | Letters and e-mail, E4B (tune.txt) | 4,002 | 0 | |
+| Plain language, E4B (tune.txt) | 2,769 | 1 = 0.4 per 1,000 (a semicolon for a comma) | |
 | Article, E4B (tune.txt, older code) | 2,160 | 0 | |
 | Fiction, Qwen4 35B (tune.txt, older code) | 712 | 0 | |
 
@@ -53,6 +54,14 @@ E4B in Turkish was tried again on `tune.txt`: 2 of 7. It works there, but sees n
 | Article, E4B | 4 | 3 | 1 ("What will happen is nobody is in a position to say") |
 | Non-fiction, E4B | 3 | 3 | 0 |
 | Letters and e-mail, E4B | 2 | 2 | 0 |
+| Plain language, Qwen4 35B | 10 | 8 | 1, and 1 needless |
+| Non-fiction, Qwen4 35B | 12 | 10 | 2 |
+| Letters and e-mail, Qwen4 35B | 8 | 7 | 1 |
+
+Qwen4's worse ones: "Where utilisation of the funds for a purpose other than repairs takes place" became
+"If the money is used for a purpose other than repairs takes place" (two rulesets: only half of the
+sentence was changed, and the second look let it pass), "Your aunt cheats" became "cheated", and "applicants
+submit prior to 31 March" lost what they submit. Needless: "before the Friday" in a letter.
 
 The margin of the second look for style was chosen on 25 changes, 16 of them from clumsy.txt, so this
 table is where it was tuned, not a check of it. Fiction with E4B was not measured.

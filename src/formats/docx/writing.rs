@@ -2,6 +2,8 @@
 
 use super::*;
 
+const FIELD_STAYED: &str = "An automatic field stayed although its text was removed. Word may bring the text back; delete the field there.";
+
 const BOUND_NOTE: &str = "A box in this file was filled from data kept elsewhere in it. That link was removed so that your text stays.";
 
 /// What makes a content control show other words than those in it.
@@ -314,6 +316,11 @@ impl Builder<'_> {
                     "A footnote or picture stayed although the text around it was removed.",
                 );
             }
+            // A table of contents ends in a paragraph of its own: that its end is
+            // not seen here says nothing.
+            if alone && holds(&["instrText"]) {
+                self.notes.insert(FIELD_STAYED);
+            }
             for &m in at_mark {
                 let Piece::Opaque { xml, .. } = &mark_atoms[m].piece else {
                     continue;
@@ -343,9 +350,7 @@ impl Builder<'_> {
                     None => alone,
                 };
                 if removed {
-                    self.notes.insert(
-                        "An automatic field stayed although its text was removed. Word may bring the text back; delete the field there.",
-                    );
+                    self.notes.insert(FIELD_STAYED);
                 }
             }
         }

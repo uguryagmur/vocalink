@@ -276,7 +276,8 @@ export function createSettings(app) {
           try {
             await app.changeSettings({ cloud: { [which]: part } });
           } catch (e) {
-            unsaved.set(which, form);
+            // Closed meanwhile: a key is not kept beyond that.
+            if (open) unsaved.set(which, form);
             throw e;
           }
           app.message("Saved.", { kind: "done" });

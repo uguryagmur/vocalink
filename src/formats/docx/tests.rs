@@ -34,9 +34,12 @@ fn crafted_files_are_refused_before_they_exhaust_anything() {
         // Quotes and comments hide nothing from the count.
         ("<w:x a='/>'>".repeat(300), "nested too deeply"),
         (styled, "too large or unusual"),
-        // One letter more than is read: some 800 MB to save it.
+        // One letter more than is read.
         (
-            format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", "a".repeat(3_000_001)),
+            format!(
+                "<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+                "a".repeat(MOST_ATOMS + 1)
+            ),
             "too large or unusual",
         ),
         (marks, "too large or unusual"),
@@ -1283,6 +1286,32 @@ fn a_filled_in_box_is_no_longer_bound_or_a_placeholder() {
         xml.contains("showingPlcHdr") && xml.contains("dataBinding"),
         "{xml}"
     );
+}
+
+#[test]
+fn a_table_of_contents_whose_entries_are_deleted_is_told() {
+    let part = |kind: &str| format!(r#"<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>"#);
+    let line = |inside: &str| format!("<w:p>{inside}</w:p>");
+    let text = |t: &str| format!("<w:r><w:t>{t}</w:t></w:r>");
+    let begin = part("begin") + "<w:r><w:instrText>TOC</w:instrText></w:r>" + &part("separate");
+    // As Word writes it: the end stands in a paragraph of its own.
+    let body = [
+        line(&text("Before")),
+        line(&(begin + &text("Part one 1"))),
+        line(&text("Part two 5")),
+        line(&part("end")),
+        line(&text("After")),
+    ]
+    .concat();
+    for entries in [1..3, 1..2] {
+        let (_, notes) = changed(&body, |doc| {
+            doc.blocks.drain(entries);
+        });
+        assert!(
+            notes.iter().any(|n| n.contains("automatic field")),
+            "{notes:?}"
+        );
+    }
 }
 
 #[test]

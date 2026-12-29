@@ -3,7 +3,7 @@
 use super::{check_id, lock, now_ms, sync_folder, write_atomic, Store, FILE_GONE, FILE_LIMIT};
 use crate::{
     doc::{Block, Doc, FileHome, Home},
-    fault::{Fault, CHANGED_ON_DISK, NO_FILE},
+    fault::{plain, Fault, CHANGED_ON_DISK, NO_FILE},
     formats::{self, Format, Saved},
     settings::Settings,
 };
@@ -568,7 +568,7 @@ impl Store {
                 Err(e) => {
                     eprintln!("cannot open {}: {e:#}", path.display());
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    pending.notes.push(format!("{name}: {e:#}"));
+                    pending.notes.push(format!("{name}: {:#}", plain(e)));
                 }
             }
         }

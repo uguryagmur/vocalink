@@ -151,8 +151,8 @@ extensions for confidential work.
 | Go back | Earlier versions (one every 10 minutes of writing and before much is deleted, at once or bit by bit; older ones are thinned out) |
 
 Closing a tab with unsaved changes asks, and so does quitting. On a Mac, logging out or quitting
-from the Dock does not wait, so the last second of typing, or what you are dictating just then, can
-be missing.
+from the Dock waits two seconds at most, so the last words you typed or dictated can still be
+missing.
 
 ### Instructions
 

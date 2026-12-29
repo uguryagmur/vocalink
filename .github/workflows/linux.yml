@@ -74,9 +74,9 @@ jobs:
         run: |
           export VOCALINK_BROWSER=webkit
           one() {
-            "$RUNNER_TEMP/py/bin/python" "tests/ui/$1.py" "${@:2}" >"webkit-${1////-}$2.log" 2>&1 && return
+            "$RUNNER_TEMP/py/bin/python" "tests/ui/$1.py" "${@:2}" >"webkit-${*//\//-}.log" 2>&1 && return
             echo "::error::$* failed in WebKit"
-            grep -E '^FAIL|Error' "webkit-${1////-}$2.log" | head -n 20
+            grep -E '^FAIL|Error' "webkit-${*//\//-}.log" | head -n 20
             return 1
           }
           (one editor && one session) & a=$!

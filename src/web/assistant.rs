@@ -1,14 +1,11 @@
 //! Instructions given by voice, carried out by the language model on this
 //! computer or, when the user chose it, by a cloud service.
 
-use super::{
-    files::{blocking, plain},
-    App, Reply, Shared,
-};
+use super::{files::blocking, App, Reply, Shared};
 use crate::{
     assistant::{Rewrite, CANCELLED, TOO_LONG},
     cloud,
-    fault::{Fault, OFFLINE},
+    fault::{plain, Fault, OFFLINE},
     models, prompts,
 };
 use anyhow::{bail, ensure, Context, Result};

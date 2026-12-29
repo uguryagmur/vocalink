@@ -1,7 +1,7 @@
 //! The one-time download of a model.
 
 use super::{spec, ModelFile, ModelSpec};
-use crate::{hardware, net::Permit};
+use crate::{fault::plain, hardware, net::Permit};
 use anyhow::{bail, Context, Result};
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -130,7 +130,7 @@ impl Models {
                     p.remove(m.id);
                 }
                 Err(e) => {
-                    let progress = Progress::Failed(explain(m, &job.dir, &e));
+                    let progress = Progress::Failed(explain(m, &job.dir, e));
                     p.insert(m.id, Download { progress, cancel });
                 }
             }
@@ -288,7 +288,7 @@ fn room(m: &ModelSpec, dir: &Path, free: Free) -> Result<()> {
 }
 
 /// What to say about a download that failed.
-fn explain(m: &ModelSpec, dir: &Path, e: &anyhow::Error) -> String {
+fn explain(m: &ModelSpec, dir: &Path, e: anyhow::Error) -> String {
     let full = e.chain().any(|cause| {
         cause.downcast_ref::<std::io::Error>().is_some_and(|e| {
             use std::io::ErrorKind::{QuotaExceeded, StorageFull};
@@ -296,7 +296,7 @@ fn explain(m: &ModelSpec, dir: &Path, e: &anyhow::Error) -> String {
         })
     });
     if !full {
-        return format!("{e:#}");
+        return format!("{:#}", plain(e));
     }
     format!(
         "The disk filled up while {} was downloading. It needs {} more of free disk space \
@@ -501,12 +501,12 @@ mod tests {
         let dir = Path::new("not-there");
         let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
         assert_eq!(
-            explain(&TINY, dir, &full.into()),
+            explain(&TINY, dir, full.into()),
             "The disk filled up while Tiny was downloading. It needs 2.0 GB more of free disk \
              space (2 GB of it stay free for your texts). Delete something, or choose a smaller model."
         );
         let other = anyhow::anyhow!("download incomplete");
-        assert_eq!(explain(&TINY, dir, &other), "download incomplete");
+        assert_eq!(explain(&TINY, dir, other), "download incomplete");
         assert_eq!(size(26_600_000_000), "26.6 GB");
     }
 

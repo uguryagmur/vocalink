@@ -50,7 +50,7 @@ Each release takes its notes from its section here.
 - A document damaged on the disk while it is open is saved as a copy.
 - A full disk no longer leaves half an export.
 - Exporting says when something is left out, as saving does.
-- Text deleted bit by bit is kept in an earlier version too.
+- Deleting much text bit by bit makes an earlier version too.
 - Word: a changed box in a table keeps your words; a cross-reference whose words
   you deleted is mentioned.
 - A muted microphone and faults inside the page are said.
