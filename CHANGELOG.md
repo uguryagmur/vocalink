@@ -2,7 +2,14 @@
 
 Each release takes its notes from its section here.
 
-## Next
+## 0.4.0
+
+You can stop to think while you dictate, review suggestions in the text itself, and
+have a whole book edited. Your texts and settings stay as they are: install this
+version over the old one. The website is now <https://vocalink.uguryagmur.com>.
+
+If you use VocalInk in a web browser, save your text and close its tab before you
+update.
 
 **New**
 
@@ -18,7 +25,8 @@ Each release takes its notes from its section here.
   your old text, and choose which of them is read aloud.
 - “Publishing house”, a way to edit whole books, with Qwen4 35B only: it reads the
   text first and keeps notes, edits, proofreads, goes over what changed, and asks
-  you where the text contradicts itself.
+  you where the text contradicts itself. It is slow (about 10 minutes for 1,000
+  words without a graphics chip) and misses mistakes: in our small test, half.
 - Two rulesets: “Fiction, last edit before print” and “Legal text”.
 - Find has “Whole words”; the outline shows the words of each chapter; the status bar
   counts the words you selected; a text opens where you stopped writing.
