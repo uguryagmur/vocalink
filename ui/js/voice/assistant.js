@@ -69,14 +69,15 @@ export function createAssistant(app) {
   // Returns why nothing was written, or "". `how`: see `insertDictated`.
   function write(words, how) {
     const { over } = how || {};
-    const replaced = over && app.editor.seam(over)?.old;
+    const replaced = over ? app.editor.replaced(over).trim() : "";
     const why = app.editor.insertDictated(words, how);
     if (!why) wrote(app.editor.current, words);
     // Seen at once when a few words go; more could be a slip.
-    const gone = replaced ? replaced.trim().split(/\s+/).length : 0;
-    if (!why && gone > MUCH) {
+    const gone = replaced ? replaced.split(/\s+/).length : 0;
+    // Chinese and Japanese have no spaces to count.
+    if (!why && (gone > MUCH || replaced.length > MUCH * 6)) {
       const { doc } = stateOf(app);
-      app.message(`${gone.toLocaleString("en")} selected words were replaced.`, { kind: "info", actions: [{ label: "Undo", run: () => {
+      app.message(gone > MUCH ? `${gone.toLocaleString("en")} selected words were replaced.` : "The selected text was replaced.", { kind: "info", actions: [{ label: "Undo", run: () => {
         if (!sameAs(app, doc)) return warn("The page was changed since, so use Undo to go back step by step");
         app.editor.undoDictated();
       } }] });
@@ -100,7 +101,8 @@ export function createAssistant(app) {
     if (closed) await reopen(app, docId);
     const shown = app.docs.current?.id;
     if (docId !== shown) app.editor.show(docId);
-    const why = write(how.text, docId === shown ? how : undefined);
+    // Another one was shown meanwhile: then nobody knows what stands there.
+    const why = docId === shown && !closed ? write(how.text, how) : write(words);
     if (docId !== shown && shown) app.editor.show(shown);
     // Through the app, which everything that follows the shown document hears.
     if (closed && before && before !== docId) await app.docs.show(before);

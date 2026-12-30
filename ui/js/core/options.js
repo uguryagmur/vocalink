@@ -29,6 +29,7 @@ export const LARGER = ["1", "1.25", "1.5", "1.75", "2"].map(percent);
 export const ZOOMS = ["0.5", "0.7", "0.85", "1", "1.15", "1.3", "1.5", "2", "2.5", "3"].map(percent);
 // With the one set in the status bar, which goes in smaller steps.
 export const zoomsWith = (own) => (ZOOMS.some(([z]) => +z === +own) ? ZOOMS : [...ZOOMS, percent(own)].sort((a, b) => a[0] - b[0]));
+export const READS = [["old", "Old words"], ["new", "New words"]];
 const SWITCH = [["on", "On"], ["off", "Off"]];
 const plain = (list) => list.map((v) => [String(v), String(v)]);
 // With the one in use, which a file can bring along.
@@ -114,6 +115,8 @@ export const options = [
     get: (app) => app.prefs.get("voice." + app.lang) || "", set: (app, value) => pref(app, "voice." + app.lang, value || null) },
   choice("rate", "Speed of the voice", "voice", ["rate"], "rate", "1", plain(["0.6", "0.7", "0.8", "0.9", "1", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]),
     { steps: ["slower", "faster"], about: "how fast text is read aloud" }),
+  choice("read_changes", "Read suggestions aloud", "voice", ["read_changes"], "read_changes", "old", READS,
+    { about: "whether reading aloud says the old words or the suggested new ones" }),
 
   // ---------------------------------------------------------------- network and cloud
   { id: "network", title: "Allow the internet", section: "network", fields: ["network-switch"], effect: "outside", ai: never },

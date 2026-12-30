@@ -1029,6 +1029,7 @@ def test_reading_and_finding(open_page):
     equal("find and reading side by side", p.js("[document.querySelectorAll('.vi-hl-find').length > 2, document.querySelectorAll('.vi-hl-reading').length > 0]"), [True, True])
     p.js("editor.highlight('find', []); editor.highlight('reading', [])")
     equal("cleared", p.js("document.querySelectorAll('[class*=vi-hl]').length"), 0)
+    equal("whole words", p.js("[editor.find('her').length, editor.find('her', {whole: true}).length, editor.find('here', {whole: true}).length]"), [3, 0, 3])
     equal("matching case", p.js("[editor.find('here').length, editor.find('Here', {matchCase: true}).length, editor.find('\"').length]"), [3, 0, 0])
 
     p.open("# Head\n\n```\ncode here\n```\nSome **bold** text. A [link](x.html).\n\n| a | b |\n|---|---|\n| c | **d** |", "markdown")
@@ -1511,7 +1512,7 @@ def share(p):
 # The find bar of the program on the bare page, so that its own work is timed.
 FIND = """async () => {
   document.body.insertAdjacentHTML('beforeend', '<div id="findbar" hidden><input id="find-text"><input id="replace-text">' +
-    '<input id="find-case" type="checkbox"><span id="find-count"></span>' +
+    '<input id="find-case" type="checkbox"><input id="find-whole" type="checkbox"><span id="find-count"></span>' +
     ['find-next', 'find-prev', 'replace-one', 'replace-all', 'find-close'].map((id) => `<button id="${id}"></button>`).join('') + '</div>');
   const { createFind } = await import('/js/shell/find.js');
   const heard = {};

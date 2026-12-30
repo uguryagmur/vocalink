@@ -1,15 +1,48 @@
-/* Suggested changes: in the text, in the panel, and their dialogs. Old words are
-   struck through, new ones underlined, so that colour is never the only sign. */
+/* Suggested changes: in the text, in the panel, and their dialogs. As in Word both
+   are red: old words are struck through, new ones underlined, and a line in the
+   margin says where something would change. */
 
-:root { --old: #a8271d; --new: #1c6b35; }
-:root[data-theme=dark] { --old: #ff9a8f; --new: #8fd6a0; }
-:root[data-theme=sepia] { --old: #9a2a14; --new: #3d5c12; }
+:root { --old: #b3261e; --new: #b3261e; --ask: #6b4a00; }
+:root[data-theme=dark] { --old: #ff9a8f; --new: #ff9a8f; --ask: #f0c36a; }
+:root[data-theme=sepia] { --old: #9a2a14; --new: #9a2a14; --ask: #6b4a00; }
 
 .vi-page del.vi-del { color: var(--old); text-decoration: line-through; text-decoration-thickness: 1.5px; }
 .vi-page ins.vi-ins { margin-inline: 1px; color: var(--new); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 2px; unicode-bidi: isolate; white-space: pre-wrap; cursor: pointer; user-select: none; }
 /* Old and new apart, so that they are not read as one word. */
 .vi-page del.vi-del + ins.vi-ins { margin-inline-start: .25em; }
 .vi-page del.vi-current, .vi-page ins.vi-current { background: var(--soft); outline: 2px solid var(--accent); border-radius: 2px; }
+.vi-page .vi-question { text-decoration: underline wavy var(--ask); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.vi-page .vi-question.vi-current { background: var(--soft); outline: 2px solid var(--accent); border-radius: 2px; }
+.vi-page .vi-has-change { position: relative; }
+.vi-page .vi-has-change::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: -16px; border-inline-start: 2px solid var(--old); }
+/* As the text would be, and as it is; the line in the margin stays. */
+#mount[data-suggestions=new] del.vi-del, #mount[data-suggestions=old] ins.vi-ins { display: none; }
+#mount[data-suggestions=new] ins.vi-ins, #mount[data-suggestions=old] del.vi-del { color: inherit; text-decoration: none; }
+
+/* The bar above the page while there are suggestions. */
+#reviewbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 12px; background: var(--bar); border-bottom: 1px solid var(--line); font-size: 13px; }
+#reviewbar[hidden], #reviewbar [hidden] { display: none; }
+#reviewbar .steps { display: flex; align-items: center; gap: 4px; }
+#reviewbar .count { min-width: 5ch; font-variant-numeric: tabular-nums; }
+#reviewbar .icon { width: 16px; height: 16px; vertical-align: middle; }
+#reviewbar .work { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#reviewbar .gap { flex: 1; }
+.segments { display: inline-flex; border: 1px solid var(--field-edge); border-radius: var(--radius); overflow: hidden; }
+.segments button { min-height: 26px; padding: 2px 10px; border: 0; border-radius: 0; background: none; }
+.segments button + button { border-inline-start: 1px solid var(--field-edge); }
+.segments button[aria-pressed=true] { background: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.segments button:focus-visible { outline-offset: -2px; }
+
+/* The small window at the chosen change. */
+#change-card { position: fixed; z-index: 4; max-width: min(360px, calc(94vw / var(--size, 1))); padding: 10px 40px 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); box-shadow: var(--shadow); font-size: 13.5px; }
+#change-card[hidden] { display: none; }
+#change-card p { margin: 0 0 8px; overflow-wrap: anywhere; }
+#change-card .shut { position: absolute; top: 6px; inset-inline-end: 6px; padding: 4px; }
+#change-card .icon { width: 16px; height: 16px; }
+.editor-notes { max-height: 50vh; overflow: auto; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask.editing .choice:has(input:disabled) { opacity: .75; }
+.ask.editing .needs .link { padding: 0; }
+
 /* Markdown shows the source of what a change is about. */
 .vi-md p.vi-has-change .md-hide { display: inline; }
 .vi-md p.vi-has-change::before { content: none !important; }
@@ -67,13 +100,16 @@ body.suggesting.no-sidebar { grid-template-columns: 0 minmax(0, 1fr) 320px; }
 
 @media (forced-colors: active) {
   .vi-page del.vi-current, .vi-page ins.vi-current { outline-color: Highlight; }
+  .segments button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -2px; }
   #changes li.on { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 @media print {
   /* Paper shows the author's text. */
-  .vi-page ins.vi-ins, #changes { display: none !important; }
-  .vi-page del.vi-del { color: inherit; text-decoration: none; }
+  .vi-page ins.vi-ins, #changes, #reviewbar, #change-card { display: none !important; }
+  .vi-page .vi-has-change::after { content: none; }
+  .vi-page .vi-question { text-decoration: none; }
+  .vi-page del.vi-del { display: inline !important; color: inherit; text-decoration: none; }
   .vi-page del.vi-current { background: none; outline: none; }
   body.suggesting { grid-template-areas: none; }
 }

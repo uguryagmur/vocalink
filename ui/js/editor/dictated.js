@@ -36,7 +36,8 @@ function newParagraph(tr, mode) {
 
 // What stands where dictated words will go: `over` a range that they replace, or
 // after the selection. `stopped`: the words dictated last end there with a full
-// stop that only the speech model put. `around`: some of the text before.
+// stop that only the speech model put. `fresh`: what goes there continues
+// nothing. `around`: some of the text before.
 export function seam(session, state, over) {
   const { doc, selection } = state;
   const $from = doc.resolve(over ? over.from : selection.to), $to = doc.resolve(over ? over.to : selection.to);
@@ -46,6 +47,8 @@ export function seam(session, state, over) {
   const text = before($from);
   return {
     before: text, after: after($to), old: over ? doc.textBetween(over.from, over.to, " ", " ") : "",
+    // A line of its own begins, or a title goes on.
+    fresh: /\n\s*$/.test(text) || /^(title|h\d)$/.test($from.parent.attrs.style) || (session.mode === "markdown" && /^#{1,6} /.test(text)),
     stopped: Boolean(last?.stop && last.after.eq(doc) && last.end === text.trimEnd()),
     around: doc.textBetween(Math.max(0, $from.pos - 4000), $from.pos, "\n", " "),
   };

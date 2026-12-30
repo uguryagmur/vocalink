@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run  # noqa: E402
-from run import address, can_run, check, equal, failed, launch, reset_prefs, start_server  # noqa: E402
+from run import wav_bytes, address, can_run, check, equal, failed, launch, reset_prefs, start_server  # noqa: E402
 
 IDS = "edit_with_ai next_change previous_change accept_change reject_change accept_all_changes reject_all_changes stop_editing rulesets"
 
@@ -21,7 +21,7 @@ IDS = "edit_with_ai next_change previous_change accept_change reject_change acce
 RULES = [("proofreading", "Proofreading", "Spelling, grammar and punctuation.", "mistakes"),
          ("article", "Article", "Clear and to the point.", "light")]
 STRATEGIES = [("quick", "Quick", "One look: for a last check."), ("careful", "Careful", "Every change is looked at twice."),
-              ("thorough", "Thorough", "Reads everything first.")]
+              ("thorough", "Thorough", "Reads everything first."), ("house", "Publishing house", "For a whole book.")]
 
 
 class Server:
@@ -35,6 +35,8 @@ class Server:
         # What the next job will find.
         self.next = []
         self.state = "done"
+        # Whether the one model of "house" is there.
+        self.large = False
         self.began, self.tells = 1000, True
 
     def job(self, doc, changes=None, state=None):
@@ -62,7 +64,8 @@ class Server:
         body = request.post_data_json if request.post_data else None
         if path == "/api/editing":
             return route.fulfill(json={
-                "strategies": [{"id": i, "name": n, "about": a} for i, n, a in STRATEGIES], "rulesets": self.rules,
+                "strategies": [{"id": i, "name": n, "about": a, "needs": {"id": "large", "name": "Large 35B", "downloaded": self.large} if i == "house" else None}
+                               for i, n, a in STRATEGIES], "rulesets": self.rules,
                 "jobs": [{"doc": d, "title": "Waiting text", "state": j["state"], "open": sum(c["state"] == "open" for c in j["changes"])}
                          for d, j in self.jobs.items()]})
         if path.startswith("/api/rulesets"):
@@ -84,7 +87,7 @@ class Server:
             return route.fulfill(json=rule)
         doc, _, what = path.removeprefix("/api/docs/").partition("/editing")
         if what == "/estimate":
-            return route.fulfill(json={"words": 40 if "from" in body else 8200, "seconds": {"quick": 100, "careful": 360, "thorough": 7200}[body["strategy"]],
+            return route.fulfill(json={"words": 40 if "from" in body else 8200, "seconds": {"quick": 100, "careful": 360, "thorough": 7200, "house": 30000}[body["strategy"]],
                                        "measured": body["strategy"] != "thorough"})
         if what == "/decide":
             if doc not in self.jobs:
@@ -95,6 +98,8 @@ class Server:
             for d in body["changes"]:
                 self.jobs[doc]["changes"][d["id"] - 1]["state"] = d["state"]
             return route.fulfill(json={})
+        if what == "/notes":
+            return route.fulfill(json={"title": "Test", "markdown": "# Notes for this text\n\n- British spelling\n\n## People and things\n\n- Ann: has green eyes\n"})
         if what in ("/pause", "/resume"):
             self.jobs[doc]["state"] = "paused" if what == "/pause" else "running"
             return route.fulfill(json={})
@@ -437,6 +442,136 @@ def test_two_jobs(open_page):
         p.close()
 
 
+def test_publishing_house(open_page):
+    """Only with its model; asks, reads more than once, and shows its notes."""
+    p = open_page()
+    p.new_doc(TEXT)
+    p.js("void app.run('edit_with_ai')")
+    p.wait_for_selector("dialog.editing[open]")
+    house = "dialog input[value=house]"
+    check("without its model it cannot be chosen", p.is_disabled(house) and "Works only with Large 35B" in p.dialog(), p.dialog())
+    p.shot("house-missing")
+    p.key("Escape")
+    p.server.large = True
+    question = {**change(TEXT, "the door", "the door"), "kind": "question", "why": "The door was blue before. Which is right?"}
+    p.server.next = [*CHANGES, question]
+    p.js("void app.run('edit_with_ai')")
+    p.wait_for_selector("dialog.editing[open]")
+    p.locator(house).check()
+    p.button("Suggest changes")
+    p.wait("app.editing.open === 4")
+    equal("asked for with its own model", [p.server.started[-1][k] for k in ("strategy", "model")], ["house", "large"])
+    equal("a question changes nothing", [p.shown(), p.js("document.querySelector('.vi-question').textContent")],
+          [{"old": ["colour", "very ", "answerd"], "new": ["color", "answered"]}, "the door"])
+    p.click(".vi-question")
+    p.wait("!document.querySelector('#change-card').hidden")
+    card = p.inner_text("#change-card")
+    check("the question is asked at its place", "The door was blue before." in card and "Accept" not in card and "Done" in card, card)
+    p.shot("question")
+    p.js("app.run('accept_all_changes')")
+    p.wait("app.editing.open === 1")
+    equal("accepting all answers no question", p.js("app.editor.blocks()[0].runs.map(r => r.text).join('')"), AFTER)
+    p.click(".vi-question")
+    p.js("app.run('accept_change')")
+    equal("nor does accepting it", p.js("app.editing.open"), 1)
+    check("which is said", "choose Done" in p.toasts(), p.toasts())
+    p.locator("#change-card").get_by_role("button", name="Done").click()
+    p.wait("app.editing.open === 0")
+    p.close()
+
+
+def test_review_bar(open_page):
+    """As tracked changes: views, the window at a change, and what is read."""
+    p = run.real_voice(open_page)
+    doc = p.suggest(CHANGES)
+    p.count(3)
+    check("the bar is there", p.is_visible("#reviewbar"))
+    seen = "() => document.querySelector('.vi-page p').innerText"
+    p.locator("#reviewbar").get_by_role("button", name="New", exact=True).first.click()
+    equal("New: as it would be", p.js(seen), AFTER)
+    p.locator("#reviewbar").get_by_role("button", name="Old", exact=True).first.click()
+    equal("Old: as it is", p.js(seen), TEXT)
+    equal("the text itself is the same in every view", p.js("app.editor.blocks()[0].runs.map(r => r.text).join('')"), TEXT)
+    # Nothing is deleted that is not seen.
+    p.js("app.editor.select({from: 1, to: 6})")
+    p.js("app.editor.focus()")
+    p.key("Backspace")
+    equal("deleting shows all changes first", [p.js("document.querySelector('#mount').dataset.suggestions"), p.js("app.editor.blocks()[0].runs.map(r => r.text).join('')")], ["marked", TEXT])
+    check("a line in the margin", p.js("getComputedStyle(document.querySelector('.vi-has-change'), '::after').borderInlineStartWidth") == "2px")
+    p.click("del.vi-del >> nth=0")
+    p.wait("!document.querySelector('#change-card').hidden")
+    check("the window says what and why", "the text uses American spelling" in p.inner_text("#change-card"), p.inner_text("#change-card"))
+    p.shot("card")
+    equal("which one of how many", p.inner_text("#reviewbar .count"), "1 of 3")
+
+    spoken, silence = [], wav_bytes(0.02)
+    p.context.route("**/api/speak", lambda r: (spoken.append(r.request.post_data_json["text"]), r.fulfill(body=silence, content_type="audio/wav")))
+    p.locator("#change-card").get_by_role("button", name="Hear the sentence with the change").click()
+    p.wait("app.reading.on === false")
+    equal("this change alone", spoken, [TEXT.replace("colour", "color")])
+    spoken.clear()
+    p.js("app.reading.start('chapter')")
+    p.wait("!app.reading.on")
+    equal("reading says the old words at first", spoken, [TEXT])
+    spoken.clear()
+    p.locator("#reviewbar").get_by_role("group", name="Read aloud").get_by_role("button", name="New").click()
+    p.js("app.reading.start('chapter')")
+    p.wait("!app.reading.on")
+    equal("and the new ones when chosen", spoken, [AFTER])
+
+    # Markdown is read without its signs, and two sentences keep the space between them.
+    p.close()
+    p = run.real_voice(open_page)
+    p.context.route("**/api/speak", lambda r: (spoken.append(r.request.post_data_json["text"]), r.fulfill(body=silence, content_type="audio/wav")))
+    two = "She **saw** teh sea. It were grey."
+    doc = p.suggest([change(two, "teh", "the"), change(two, "were", "was"), change(two, "grey", "blue")], blocks=[two], mode="markdown")
+    p.count(3)
+    p.js("app.prefs.set('read_changes', 'new')")
+    spoken.clear()
+    p.js("app.reading.start('chapter')")
+    p.wait("!app.reading.on")
+    equal("Markdown with the new words", spoken, ["She saw the sea.", "It was blue."])
+    p.key("F8")
+    p.wait("!document.querySelector('#change-card').hidden")
+
+    p.locator("#change-card").get_by_role("button", name="Close").click()
+    check("closed it stays closed", not p.is_visible("#change-card"))
+    p.locator("#reviewbar").get_by_role("button", name="Next suggestion").click()
+    p.wait("!document.querySelector('#change-card').hidden")
+    p.locator("#change-card").get_by_role("button", name="Accept").click()
+    check("one is accepted", sorted(p.server.states(doc)) == ["accepted", "open", "open"] or p.wait("app.editing.open === 2") is None)
+    equal("the next one is shown", p.inner_text("#reviewbar .count"), "2 of 2")
+    p.locator("#reviewbar").get_by_role("button", name="List of suggestions").click()
+    p.wait("document.querySelector('#changes').hidden")
+    check("the list goes, the bar stays", p.is_visible("#reviewbar"))
+    p.key("F8")
+    check("also at the next one", not p.is_visible("#changes"))
+    p.locator("#reviewbar").get_by_role("button", name="List of suggestions").click()
+    p.wait("!document.querySelector('#changes').hidden")
+    p.js("void app.run('stop_editing')")
+    p.wait_for_selector("dialog[open]")
+    p.button("Stop and remove")
+    p.wait("document.querySelector('#reviewbar').hidden")
+    check("nothing of it is left", not p.is_visible("#change-card") and p.js("!document.querySelector('#mount').dataset.suggestions"))
+    p.close()
+
+
+def test_notes_shown(open_page):
+    p = open_page()
+    p.server.large = True
+    p.server.facts, facts = (lambda doc, after=0: {**facts(doc, after), "strategy": "house", "round": "again", "again": 2}), p.server.facts
+    p.suggest(CHANGES, state="running")
+    p.wait("document.querySelector('.changes-status').textContent.includes('Going over what changed')")
+    p.locator("#reviewbar").get_by_role("button", name="Notes of the editor").click()
+    p.wait_for_selector("dialog[open]")
+    check("the notes", "Ann: has green eyes" in p.dialog(), p.dialog())
+    p.shot("notes")
+    p.button("Keep as a document")
+    p.wait("app.docs.current.title === 'Notes on Test'")
+    equal("kept as a document", p.js("app.editor.blocks().length"), 7)
+    p.close()
+
+
 def test_heard_while_hidden(open_page):
     p = open_page()
     p.suggest(CHANGES)
@@ -680,6 +815,7 @@ def test_screens(open_page):
     p.set_viewport_size({"width": 360, "height": 740})
     p.wait_for_timeout(300)
     check("360 px: nothing runs out of the window", p.js(wide))
+    check("360 px: the list is enough, no window over the page", not p.is_visible("#change-card"))
     check("360 px: the page stays usable", p.js("document.querySelector('#scroll').offsetHeight > 150"))
     p.shot("360")
     check("360 px: the button stays", p.is_visible("#formatbar [data-action=edit_with_ai]"))
@@ -749,7 +885,8 @@ def real(p, tmp, mode):
         blocks[2] = {"style": "p", "list": {"kind": "bullet", "level": 0}, "runs": [{"text": "It was teh second¹."}]}
         lines[2] = "It was teh second¹."
     fixed = [t.replace("teh", "the") for t in lines]
-    left = lambda: len(list((tmp / "data" / "editing").glob("*")))
+    # What was decided is kept on purpose (settled.json); of the job itself nothing.
+    left = lambda: len({f.parent for name in ("progress.json", "memory.md", "prompt.md") for f in (tmp / "data" / "editing").glob("*/" + name)})
     status = lambda word: p.wait(f"document.querySelector('.changes-status')?.textContent.includes({json.dumps(word)})", 30)
     pressed = lambda want: p.wait(f"document.querySelector('#formatbar [data-action=edit_with_ai]').getAttribute('aria-pressed') === '{want}'")
     changes = lambda n: p.wait(f"app.editing.open === {n} && document.querySelectorAll('#changes li').length === {n}", 30)

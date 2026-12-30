@@ -5,6 +5,7 @@
 import { dialog } from "../core/dialogs.js";
 import { $, h } from "../core/dom.js";
 import { assistantInUse } from "../core/engines.js";
+import { createReview } from "./review.js";
 import { rulesetSection } from "./rulesets.js";
 
 const EVERY = 1000;
@@ -15,7 +16,9 @@ const MOVING = ["waiting", "running"];
 const KINDS = {
   spelling: "Spelling", grammar: "Grammar", punctuation: "Punctuation", wording: "Wording",
   clarity: "Clarity", repetition: "Repetition", consistency: "Consistency", style: "Style",
+  question: "Question for you",
 };
+const isQuestion = (c) => c.kind === "question";
 const n = (number) => number.toLocaleString("en");
 const many = (number, word) => `${n(number)} ${word}${number === 1 ? "" : "s"}`;
 
@@ -27,15 +30,28 @@ export function about(seconds) {
 }
 
 const quote = (s) => `“${s.replace(/[\n\f]+/g, " ")}”`;
-export const sentence = (c) => `${c.new ? `Replace ${quote(c.old)} with ${quote(c.new)}` : `Remove ${quote(c.old)}`}`;
-const spoken = (c) => `${sentence(c)}${c.why ? `, because ${c.why}` : ""}`;
+export const sentence = (c) => isQuestion(c) ? `Question about ${quote(c.old)}` : `${c.new ? `Replace ${quote(c.old)} with ${quote(c.new)}` : `Remove ${quote(c.old)}`}`;
+const spoken = (c) => `${sentence(c)}${!c.why ? "" : isQuestion(c) ? `: ${c.why}` : `, because ${c.why}`}`;
 
 export function createEditing(app) {
   // For each document with suggestions: what the server said, the changes by id,
   // and what it was told of each.
   const jobs = new Map();
-  let timer = null, hidden = false, asking = false, telling = Promise.resolve();
+  let timer = null, asking = false, telling = Promise.resolve();
   let filter = "", framed = 0, unsure = 0;
+
+  // Whether the list beside the page is wanted; the bar above it always comes.
+  const listed = () => app.prefs.get("suggestion_list") !== "0";
+  const setList = (on) => {
+    app.prefs.set("suggestion_list", on ? null : "0");
+    // Its choice of kinds is not seen any more.
+    if (!on) filter = "";
+    draw();
+  };
+  const review = createReview(app, {
+    go: (by) => go(by), accept: (id) => decideOne("accepted", id), reject: (id) => decideOne("rejected", id),
+    list: () => setList(!listed()), notes: () => showNotes(), again: () => steer("resume"), say: (text) => say(text), label: (c) => KINDS[c.kind] || c.kind,
+  });
 
   const docId = () => app.docs.current?.id;
   const job = () => jobs.get(docId());
@@ -231,30 +247,52 @@ export function createEditing(app) {
   }
 
   function choose(id) {
+    review.again();
     app.editor.showChange(id);
     mark();
+    draw();
+  }
+
+  // What the editor noted: names, spelling, what happens, who is who.
+  async function showNotes() {
+    const { title, markdown } = await app.api(`/api/docs/${docId()}/editing/notes`);
+    const keep = await dialog({ title: "Notes on your text", className: "ask sheet" }, (el, close) => el.append(
+      h("h2", {}, "Notes on your text"),
+      h("p", { class: "muted" }, "What the editor keeps in mind while it reads. It can be wrong. The notes are deleted when the suggestions are closed."),
+      h("pre", { class: "editor-notes", dir: "auto", tabindex: "0" }, markdown),
+      h("div", { class: "buttons" }, h("button", { type: "button", onclick: () => close(true) }, "Keep as a document"),
+        h("button", { type: "button", class: "primary", autofocus: true, onclick: () => close() }, "Close"))));
+    // The questions go with them, to be answered in peace.
+    const asked = app.editor.openChanges().filter((c) => isQuestion(c.change)).map((c) => `- “${c.change.old}”: ${c.change.why}`);
+    const text = markdown.trimEnd() + (asked.length ? `\n\n## Questions\n\n${asked.join("\n")}` : "");
+    if (keep) await app.docs.create({ title: `Notes on ${title}`, mode: "markdown", blocks: text.split("\n").map((text) => ({ style: "p", runs: text ? [{ text }] : [] })) });
   }
 
   function go(by) {
     const found = step(by);
     if (!found) throw new Error("There are no suggestions to look at.");
-    hidden = false;
-    draw();
     choose(found.id);
     say(spoken(found.change));
   }
 
   // Accepts or rejects one and goes on to the next.
   function decideOne(how, id = app.editor.currentChange) {
+    // Chosen in the text, whatever kind the list shows.
+    if (filter && !open().some((c) => c.id === id) && app.editor.openChanges().some((c) => c.id === id)) filter = "";
     let list = open();
     let at = list.findIndex((c) => c.id === id);
     if (at < 0) {
       const found = step(1);
       if (!found) throw new Error("There are no suggestions to look at.");
       // What is not chosen yet is shown first: nothing is decided unseen.
-      hidden = false;
       choose(found.id);
       return say(spoken(found.change));
+    }
+    // There is nothing to accept, and it may not have been read yet.
+    if (how === "accepted" && isQuestion(list[at].change)) {
+      const text = "This is a question about your text. Change the text if you want to, then choose Done.";
+      app.message(text, { kind: "info" });
+      return say(text);
     }
     const inPanel = panel.contains(document.activeElement);
     app.editor.decideChanges([id], how);
@@ -267,7 +305,7 @@ export function createEditing(app) {
   }
 
   function decideAll(how, kind = filter) {
-    const ids = app.editor.openChanges().filter((c) => !kind || c.change.kind === kind).map((c) => c.id);
+    const ids = app.editor.openChanges().filter((c) => (kind ? c.change.kind === kind : !isQuestion(c.change))).map((c) => c.id);
     const inPanel = panel.contains(document.activeElement);
     const count = app.editor.decideChanges(ids, how);
     if (!count) throw new Error("There are no suggestions to decide on.");
@@ -292,7 +330,7 @@ export function createEditing(app) {
   const list = h("ol", { "aria-label": "Suggested changes" });
   const live = h("p", { class: "sr-only", role: "status" });
   panel.append(
-    h("header", {}, title, h("button", { class: "link", onclick: () => ((hidden = true), draw(), app.editor.focus()) }, "Hide")),
+    h("header", {}, title, h("button", { class: "link", onclick: () => (setList(false), app.editor.focus()) }, "Hide")),
     status, bar, controls, notes, h("div", { class: "changes-bulk" }, kinds, all), list);
   // Heard also while the panel is hidden.
   document.body.append(live);
@@ -313,11 +351,11 @@ export function createEditing(app) {
     const change = c.change;
     li = h("li", { "data-id": c.id },
       h("button", { type: "button", class: "what", tabindex: "-1", "aria-label": `${spoken(change)}. ${KINDS[change.kind] || change.kind}`, onclick: () => choose(c.id) },
-        h("span", { class: "words", dir: "auto" }, h("del", {}, change.old), " ", change.new ? h("ins", {}, change.new) : h("em", {}, "removed")),
+        h("span", { class: "words", dir: "auto" }, ...(isQuestion(change) ? [h("q", {}, change.old)] : [h("del", {}, change.old), " ", change.new ? h("ins", {}, change.new) : h("em", {}, "removed")])),
         h("small", { dir: "auto" }, h("b", {}, KINDS[change.kind] || change.kind), change.why ? ` · ${change.why}` : "")),
       h("div", { class: "changes-row" },
-        button("Accept", () => decideOne("accepted", c.id), { tabindex: "-1", "aria-label": `Accept: ${sentence(change)}` }),
-        button("Reject", () => decideOne("rejected", c.id), { tabindex: "-1", "aria-label": `Reject: ${sentence(change)}` })));
+        !isQuestion(change) && button("Accept", () => decideOne("accepted", c.id), { tabindex: "-1", "aria-label": `Accept: ${sentence(change)}` }),
+        button(isQuestion(change) ? "Done" : "Reject", () => decideOne("rejected", c.id), { tabindex: "-1", "aria-label": `${isQuestion(change) ? "Done" : "Reject"}: ${sentence(change)}` })));
     li.addEventListener("focusin", () => app.editor.currentChange !== c.id && choose(c.id));
     items.set(c.id, li);
     return li;
@@ -374,7 +412,9 @@ export function createEditing(app) {
       if (count) return `Finished. ${many(count, "suggestion")} to decide on.`;
       return entry.changes.size ? "Finished. No suggestions left." : "Nothing to change was found.";
     }
-    const at = `${n(done)} of ${many(words, "word")}`;
+    // A book is read more than once.
+    const round = entry.strategy !== "house" ? "" : entry.round === "story" ? "Reading all of it first: " : entry.round === "again" ? (entry.again > 1 ? "Going over what changed: " : "Proofreading: ") : "Editing: ";
+    const at = `${round}${n(done)} of ${many(words, "word")}`;
     if (state === "paused") return `Paused at ${at}.`;
     return entry.seconds_left == null ? `${at}.` : `${at}, ${about(entry.seconds_left)} left.`;
   }
@@ -385,11 +425,18 @@ export function createEditing(app) {
     // The button in the format bar is pressed while there is a job.
     app.emit("editing");
     const entry = job();
-    const shown = Boolean(entry) && !hidden;
+    const shown = Boolean(entry) && listed();
     panel.hidden = !shown;
     document.body.classList.toggle("suggesting", shown);
+    const every = entry ? app.editor.openChanges() : [];
+    review.draw(entry ? {
+      every, current: app.editor.currentChange, listed: shown, failed: entry.state === "failed" && !shown, noted: ["thorough", "house"].includes(entry.strategy) && entry.state !== "waiting",
+      // The list says it in full.
+      working: shown ? "" : progress(entry, every.length),
+      // In a small window the list already says it, and there is no room for both.
+      card: !shown || panel.offsetWidth < document.body.offsetWidth * 0.8,
+    } : null);
     if (!shown) return;
-    const every = app.editor.openChanges();
     const counts = new Map();
     for (const c of every) counts.set(c.change.kind, (counts.get(c.change.kind) || 0) + 1);
     if (filter && !counts.has(filter)) filter = "";
@@ -413,6 +460,7 @@ export function createEditing(app) {
     }
 
     all.parentElement.hidden = !every.length;
+    const wantedNow = filter ? found : found.filter((c) => !isQuestion(c.change));
     const key = JSON.stringify([...counts]) + every.length;
     if (kinds.dataset.is !== key) {
       kinds.dataset.is = key;
@@ -420,11 +468,14 @@ export function createEditing(app) {
         ...[...counts].map(([kind, count]) => h("option", { value: kind }, `${KINDS[kind] || kind} (${n(count)})`)));
     }
     kinds.value = filter;
-    if (all.dataset.is !== String(found.length)) {
-      all.dataset.is = String(found.length);
+    all.hidden = !wantedNow.length;
+    if (all.dataset.is !== filter + wantedNow.length) {
+      all.dataset.is = filter + wantedNow.length;
       if (!all.firstChild) all.append(button("", () => void decideAll("accepted")), button("", () => void decideAll("rejected")));
-      all.children[0].textContent = `Accept all ${n(found.length)}`;
-      all.children[1].textContent = `Reject all ${n(found.length)}`;
+      all.children[0].textContent = `Accept all ${n(wantedNow.length)}`;
+      all.children[1].textContent = `Reject all ${n(wantedNow.length)}`;
+      all.children[0].hidden = filter === "question";
+      if (filter === "question") all.children[1].textContent = `Done with all ${n(wantedNow.length)}`;
     }
 
     // Only what differs is taken out or put in.
@@ -461,7 +512,7 @@ export function createEditing(app) {
     if (entry) {
       // Nothing left of the last time: it makes room for the next.
       if (entry.state !== "done" || app.editor.openChanges().length) {
-        hidden = false;
+        setList(true);
         return render();
       }
       await stop(doc.id, true);
@@ -481,7 +532,6 @@ export function createEditing(app) {
     const data = await app.api("/api/editing");
     // Started elsewhere, or forgotten by the page.
     if (data.jobs.some((j) => j.doc === doc.id)) {
-      hidden = false;
       return ask(doc.id).then(follow);
     }
     const range = app.editor.blockRange();
@@ -489,7 +539,10 @@ export function createEditing(app) {
     const wanted = (list, value, fallback) => (list.find((x) => x.id === value || x.name.toLowerCase() === String(value || "").toLowerCase())
       || list.find((x) => x.id === fallback) || list[0])?.id;
     const rules = wanted(data.rulesets, args.ruleset, app.prefs.get("ruleset"));
-    const strategy = wanted(data.strategies, args.strategy, app.prefs.get("strategy") || "careful");
+    // One that needs a model which is not here cannot be chosen.
+    const usable = data.strategies.filter((s) => !s.needs || s.needs.downloaded);
+    const strategy = wanted(usable, args.strategy, app.prefs.get("strategy") || "careful");
+    const modelFor = (id) => data.strategies.find((s) => s.id === id)?.needs?.id || model();
     let scope = scopes.some(([id]) => id === args.target) ? args.target : range.empty ? "document" : "selection";
     const span = () => (scope === "selection" ? { from: range.from, to: range.to } : scope === "here" ? { from: range.from } : {});
 
@@ -506,8 +559,8 @@ export function createEditing(app) {
       async function estimate() {
         const mine = ++round;
         for (const time of times.values()) time.textContent = "";
-        for (const s of data.strategies) {
-          const answer = await app.api(`/api/docs/${doc.id}/editing/estimate`, { method: "POST", json: { strategy: s.id, model: model(), ...span() } });
+        for (const s of usable) {
+          const answer = await app.api(`/api/docs/${doc.id}/editing/estimate`, { method: "POST", json: { strategy: s.id, model: modelFor(s.id), ...span() } });
           if (mine !== round || !el.isConnected) return;
           if (answer.seconds == null) continue;
           const time = about(answer.seconds);
@@ -515,7 +568,9 @@ export function createEditing(app) {
         }
       }
       const radio = (name, value, checked, label, ...more) => h("label", { class: "choice" },
-        h("input", { type: "radio", name, value, checked }), h("span", {}, label, ...more));
+        h("input", { type: "radio", name, value, checked, disabled: name === "strategy" && !usable.some((s) => s.id === value) }), h("span", {}, label, ...more));
+      const missing = (s) => !usable.includes(s) && h("small", { class: "needs" }, `Works only with ${s.needs.name}, which is not on this computer. `,
+        h("button", { type: "button", class: "link", onclick: () => (close(), app.show("settings/models")) }, "Get it in Settings"));
       const wish = h("input", { type: "text", id: "editing-wish", maxlength: "500", placeholder: "For example: keep my short sentences" });
       el.append(h("form", {
         onsubmit: (e) => {
@@ -535,7 +590,7 @@ export function createEditing(app) {
         h("label", { for: "editing-ruleset" }, "Rules"), select, note,
         h("button", { type: "button", class: "link", onclick: () => (close(), app.show("settings/editing")) }, "Change the rules…"),
         h("fieldset", {}, h("legend", {}, "How thoroughly"),
-          data.strategies.map((s) => radio("strategy", s.id, s.id === strategy, s.name, h("small", {}, s.about), times.get(s.id)))),
+          data.strategies.map((s) => radio("strategy", s.id, s.id === strategy, s.name, h("small", {}, s.about), times.get(s.id), missing(s)))),
         h("fieldset", {}, h("legend", {}, "Which text"), scopes.map(([id, label]) => radio("scope", id, id === scope, label))),
         h("label", { for: "editing-wish" }, "Anything special this time? (optional)"), wish,
         h("div", { class: "buttons" }, h("button", { type: "button", onclick: () => close() }, "Cancel"),
@@ -547,8 +602,7 @@ export function createEditing(app) {
     if (!(await app.docs.flush(doc.id))) return;
     app.editor.clearChanges(doc.id);
     const { wish, ...rest } = chosen;
-    await app.api(`/api/docs/${doc.id}/editing`, { method: "POST", json: { ...rest, ...(wish ? { wish } : {}), model: model(), ...span() } });
-    hidden = false;
+    await app.api(`/api/docs/${doc.id}/editing`, { method: "POST", json: { ...rest, ...(wish ? { wish } : {}), model: modelFor(rest.strategy), ...span() } });
     filter = "";
     await ask(doc.id);
     follow();
@@ -556,6 +610,7 @@ export function createEditing(app) {
 
   // ---------------------------------------------------------------- events
 
+  addEventListener("resize", () => jobs.has(docId()) && draw());
   app.on("document", () => {
     const id = docId();
     items.clear();
@@ -573,7 +628,6 @@ export function createEditing(app) {
     if (id === docId()) draw();
   });
   app.on("pick", (id) => {
-    hidden = false;
     render();
     choose(id);
   });
@@ -588,7 +642,6 @@ export function createEditing(app) {
     settings: () => [rulesetSection(app, {
       show: async (id) => {
         remember(id, true);
-        hidden = false;
         await app.docs.open(id);
         await ask(id);
         follow();

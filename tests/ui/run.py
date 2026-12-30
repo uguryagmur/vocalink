@@ -491,12 +491,23 @@ def test_typing_and_saving(open_page):
     p.wait("document.querySelector('#count').textContent === '7 words'")
     p.wait("document.querySelector('#saved').textContent === 'Draft'")
     check("a draft says so", True)
+    p.key("Shift+Control+ArrowLeft")
+    p.key("Shift+Control+ArrowLeft")
+    p.wait("document.querySelector('#count').textContent.endsWith(' of 7 words')")
+    check("the words selected are counted", True)
+    p.key("Control+Home")
+    p.key("ArrowDown")
+    p.wait("document.querySelector('#count').textContent === '7 words'")
+    where = p.js("app.editor.place()")
+    p.wait(f"Object.values(JSON.parse(app.prefs.get('places') || '{{}}')).some((at) => String(at) === '{where[0]},{where[1]}')")
     p.reload()
+    equal("opened again where the cursor was", [where[0], p.js("app.editor.place()")], [1, where])
     equal("text and tab survive a restart", [p.tabs(), p.texts()], [["Untitled"], ["Chapter One", "It was dark. Very dark."]])
     equal("styles survive", [p.blocks()[0]["style"], p.blocks()[1]["runs"][-1].get("b")], ["h1", True])
 
     p.js("app.sidebar.show('outline')")
     p.wait("document.querySelector('#outline').textContent.includes('Chapter One')")
+    equal("the words of a chapter", p.inner_text("#outline small").split(), ["7", "words"])
     p.click("#outline button")
     equal("a click in the outline goes there", p.js("app.editor.textAround(20).after[0]"), "C")
 
@@ -785,7 +796,10 @@ def test_a_page_without_login_says_what_to_do(open_page):
 
 def test_started_again(open_page):
     """An old tab holds unsaved words while VocalInk ends and is started again."""
-    browser = open_page().context.browser
+    first = open_page()
+    browser = first.context.browser
+    # Left open, it would take the files that later tests open from outside.
+    first.close()
     tmp = Path(tempfile.mkdtemp(prefix="vocalink-again-"))
     server, port = start_server(tmp)
     key = lambda: (tmp / "data" / "session").read_text()
@@ -1032,6 +1046,11 @@ def test_find(open_page):
     p.check("#find-case")
     equal("match case", p.inner_text("#find-count"), "1 of 2")
     p.uncheck("#find-case")
+    p.fill("#find-text", "ca")
+    p.check("#find-whole")
+    equal("whole words", p.inner_text("#find-count"), "Not found")
+    p.uncheck("#find-whole")
+    p.fill("#find-text", "cat")
     p.fill("#replace-text", "dog")
     p.click("#replace-one")
     equal("replace one", [p.texts(), p.inner_text("#find-count")], [["The dog saw a Cat.", "No cat here."], "1 of 2"])

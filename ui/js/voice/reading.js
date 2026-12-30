@@ -47,9 +47,12 @@ export function createReading(app) {
   async function run(mine) {
     const speak = sounds(app.lang);
     const fetched = new Map();
+    // As the text stands, or with the suggestions of the AI.
+    const which = () => (app.prefs.get("read_changes") === "new" ? "suggested" : "text");
+    let reads = which();
     const sound = (i) => {
       if (!fetched.has(i)) {
-        const made = speak(mine.list[i].text);
+        const made = speak(mine.list[i][reads]);
         made.catch(() => {});
         fetched.set(i, made);
       }
@@ -59,6 +62,10 @@ export function createReading(app) {
       while (mine.i < mine.to) {
         const i = mine.i;
         mine.moved = false;
+        if (reads !== which()) {
+          reads = which();
+          fetched.clear();
+        }
         // Sound is large: only the current and the next two are kept.
         for (const at of fetched.keys()) if (at < i || at > i + 2) fetched.delete(at);
         const buffer = await sound(i);
@@ -150,6 +157,16 @@ export function createReading(app) {
     emit();
   }
 
+  // Old or new chosen while it reads: the sentence begins anew.
+  let voice = app.prefs.get("read_changes");
+  app.on("settings", () => {
+    const now = app.prefs.get("read_changes");
+    if (now === voice) return;
+    voice = now;
+    if (!session?.list.length) return;
+    session.moved = true;
+    session.source?.stop();
+  });
   app.on("document", () => session && session.doc !== app.docs.current?.id && stop(false));
 
   return {

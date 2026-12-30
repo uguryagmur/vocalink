@@ -4,7 +4,7 @@ import { openLink } from "../actions.js";
 import { dialog } from "../core/dialogs.js";
 import { h, size } from "../core/dom.js";
 import { assistantInUse } from "../core/engines.js";
-import { LARGER, PAPERS, RECORDINGS, THEMES, fontsWith, sizesWith, zoomsWith } from "../core/options.js";
+import { LARGER, PAPERS, READS, RECORDINGS, THEMES, fontsWith, sizesWith, zoomsWith } from "../core/options.js";
 import * as models from "./models.js";
 
 const SECTIONS = [["models", "Language & models"], ["voice", "Voice"], ["editing", "AI Editing"], ["network", "Network & cloud"], ["look", "Look"], ["document", "Document"], ["shortcuts", "Shortcuts"]];
@@ -249,6 +249,7 @@ export function createSettings(app) {
         row("Voice", voice),
         row("Speed", h("span", { class: "range" }, h("input", { id: "rate", type: "range", min: "0.6", max: "1.6", step: "0.1", value: rate,
           oninput: (e) => (shown.textContent = (+e.target.value).toFixed(1) + "×"), onchange: (e) => pref("rate", e.target.value) }), shown)),
+        row("Where the AI suggests a change, read", select("read_changes", READS, app.prefs.get("read_changes") || "old", (v) => pref("read_changes", v))),
       ];
     },
 

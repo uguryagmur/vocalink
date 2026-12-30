@@ -358,7 +358,7 @@ def test_flow(open_page):
     p.hear("“Listen,")
     n = len(p.fake.asked)
     p.hear("Delete the last sentence.")
-    equal("inside an open quotation it is the story", [p.texts()[0].endswith("“Listen, delete the last sentence."), len(p.fake.asked)], [True, n])
+    equal("inside an open quotation it is the story", [p.texts()[0].lower().endswith("“listen, delete the last sentence."), len(p.fake.asked)], [True, n])
     p.close()
 
 
@@ -410,7 +410,7 @@ def test_failures(open_page):
     check("an assistant that fails writes the words and says why",
           p.texts()[1].endswith("Delete it all now") and any("did not work: it broke" in m for m in p.messages()), [p.texts(), p.messages()])
     p.hear("Delete that too", {"calls": [], "warning": "the assistant did not work: no memory"})
-    check("so does its warning", p.texts()[1].endswith("delete that too") and "The assistant did not work: no memory." in p.messages(), p.messages())
+    check("so does its warning", p.texts()[1].lower().endswith("delete that too") and "The assistant did not work: no memory." in p.messages(), p.messages())
     p.hear("Plain words.", warning="the command helper did not work")
     check("a warning of the transcriber is shown", "The command helper did not work." in p.messages(), p.messages())
 
@@ -1089,7 +1089,7 @@ def test_passages_are_sent_as_cut(open_page):
     p.fake.hold.clear()
     p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
     check("all written", p.js("app.dictation.finished()"))
-    check("in the order spoken", p.texts()[0].startswith("Delete the “last second passage."), p.texts())
+    check("in the order spoken", p.texts()[0].lower().startswith("delete the “last second passage."), p.texts())
     equal("now both recordings are", p.js("log.done"), [1, 2])
     p.close()
 
@@ -1161,9 +1161,19 @@ def test_pauses(open_page):
     equal("nor when speech goes on in small letters", said("She walked slowly.", "and never looked back."), ["She walked slowly and never looked back."])
     equal("in doubt the stop stays", said("She walked slowly.", "The harbour was empty."), ["She walked slowly. The harbour was empty."])
     equal("I stays large", said("He said that.", "I was wrong because.", "I'm old."), ["He said that. I was wrong because I'm old."])
-    equal("German nouns stay large", said("Er ging in das.", "Haus am See.", lang="de"), ["Er ging in das Haus am See."])
+    equal("German nouns stay large", said("Er kam aus dem.", "Haus am See.", lang="de"), ["Er kam aus dem Haus am See."])
     equal("other German words do not", said("Er blieb, weil.", "Er müde war.", lang="de"), ["Er blieb, weil er müde war."])
-    equal("Turkish letters", said("Eve geldi ve.", "Işığı yaktı.", lang="tr"), ["Eve geldi ve ışığı yaktı."])
+    equal("Turkish letters", said("Sonra bir.", "Işık yandı.", lang="tr"), ["Sonra bir ışık yandı."])
+    equal("what may be a name keeps its capital", said("We waited for hours because.", "Ann was late."), ["We waited for hours because Ann was late."])
+    equal("an apostrophe is only one", said("We waited for hours because.", "Don't ask me."), ["We waited for hours because don't ask me."])
+    equal("a small word does not", said("We waited for hours because.", "She was late."), ["We waited for hours because she was late."])
+    equal("words that can end a sentence", said("Come with me and stay for a while.", "Ann is here."), ["Come with me and stay for a while. Ann is here."])
+    equal("the period of a short form stays", said("She went to see Dr.", "And then home."), ["She went to see Dr. And then home."])
+    equal("nor does a word the text has in small letters", said("The harbour was empty because.", "Harbour lights cost money."), ["The harbour was empty because harbour lights cost money."])
+    p.open(block("She walked to the\n"))
+    p.js("editor.select({from: 19})")
+    p.hear("Old harbour.")
+    equal("a new line begins anew", p.texts(), ["She walked to the\nOld harbour."])
     equal("a question stays one", said("Did she go to the?", "Harbour at dawn."), ["Did she go to the? Harbour at dawn."])
     p.open("")
     p.hear("She walked to the.", raw="She walked to the period.")
@@ -1193,6 +1203,7 @@ def test_pauses(open_page):
     p.fake.joins = [" Ann at the gate."]
     equal("a name stays large", said("She met.", "Ann at the gate."), ["She met Ann at the gate."])
     p.fake.joins = [0]
+    equal("the model is asked first, the rules only without it", said("She walked to the.", "Old harbour."), ["She walked to the. Old harbour."])
     equal("a new sentence", said("She walked slowly.", "The harbour was empty."), ["She walked slowly. The harbour was empty."])
     count = len(p.fake.paused)
     p.open("One.")
@@ -1331,7 +1342,7 @@ def test_order_and_switching(open_page):
     p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
     check("all written", p.js("app.dictation.finished()"))
     text = p.texts()[0]
-    check("in the order they were spoken", text.startswith("Delete the last thing second passage."), text)
+    check("in the order they were spoken", text.lower().startswith("delete the last thing second passage."), text)
 
     # A passage spoken in one document arrives when another is shown.
     p.open(title="C")

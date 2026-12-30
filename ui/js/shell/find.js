@@ -4,7 +4,7 @@ import { $ } from "../core/dom.js";
 import { around } from "../editor/highlights.js";
 
 export function createFind(app) {
-  const bar = $("#findbar"), query = $("#find-text"), replacement = $("#replace-text"), cased = $("#find-case");
+  const bar = $("#findbar"), query = $("#find-text"), replacement = $("#replace-text"), cased = $("#find-case"), whole = $("#find-whole");
   let found = [], at = -1;
   // A search that waits for a pause in typing: in a novel it takes a while.
   let waiting = null, timer = 0;
@@ -35,7 +35,7 @@ export function createFind(app) {
   function search(near, scroll = true) {
     clearTimeout(timer);
     waiting = null;
-    found = query.value && app.docs.current ? app.editor.find(query.value, { matchCase: cased.checked }) : [];
+    found = query.value && app.docs.current ? app.editor.find(query.value, { matchCase: cased.checked, whole: whole.checked }) : [];
     at = found.findIndex((r) => r.from >= near);
     if (at < 0 && found.length) at = 0;
     paint(scroll);
@@ -73,7 +73,7 @@ export function createFind(app) {
   }
 
   query.oninput = () => soon(() => search(0));
-  cased.onchange = () => search(0);
+  cased.onchange = whole.onchange = () => search(0);
   $("#find-next").onclick = () => step(1);
   $("#find-prev").onclick = () => step(-1);
   $("#replace-one").onclick = () => replace(false);

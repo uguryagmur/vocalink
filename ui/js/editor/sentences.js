@@ -134,6 +134,9 @@ function goesOn(before, after, lang) {
   return abbreviations(lang).has(word) || (/^\p{Lu}$/u.test(word) && !(lang === "en" && word === "I"));
 }
 
+// Whether the period at the end of a text belongs to its last word.
+export const abbreviated = (text, lang) => /\p{L}\.\p{L}\.$/u.test(text.trim()) || goesOn(text, " X", lang);
+
 const segmenters = new Map();
 function segmenter(lang, granularity) {
   const key = lang + granularity;
@@ -221,6 +224,12 @@ export function toRead(state, mode, lang, scope, placed) {
   return { list: every, from: start, to: scope === "sentence" ? start + 1 : every.length };
 }
 
+// The sentences that touch a place.
+export const everySentence = (doc, mode, lang, from, to) => units(doc, mode)
+  .filter((u) => u.from <= to && u.to >= from)
+  .flatMap((u) => sentencesOf(u, lang).map(([a, b]) => range(u, a, b)))
+  .filter((r) => r.from <= to && r.to >= from);
+
 // The same letters, whatever the case, quotes or dashes.
 export function plain(text, matchCase = false, lang = "en") {
   const folded = text.replace(/[“”„«»]/g, '"').replace(/[‘’‚‹›]/g, "'").replace(/[–—]/g, "-").replace(/[\u00a0\n\f]/g, " ");
@@ -233,13 +242,18 @@ export function plain(text, matchCase = false, lang = "en") {
   });
 }
 
-export function search(doc, mode, query, matchCase, lang) {
+// Whether a letter or number goes on at `at`: then the word is not whole.
+const inWord = (text, at) => /[\p{L}\p{N}\p{M}]$/u.test(text.slice(Math.max(0, at - 2), at)) && /^[\p{L}\p{N}\p{M}]/u.test(text.slice(at, at + 2));
+
+// `whole`: "art" is not found in "party".
+export function search(doc, mode, query, matchCase, lang, whole = false) {
   const needle = plain(query, matchCase, lang);
   const found = [];
   if (!needle) return found;
   for (const u of units(doc, mode)) {
     const hay = plain(u.text, matchCase, lang);
     for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) {
+      if (whole && (inWord(hay, at) || inWord(hay, at + needle.length))) continue;
       found.push(range(u, at, at + needle.length));
     }
   }

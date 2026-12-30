@@ -23,6 +23,7 @@ import { createTabs } from "./shell/tabs.js";
 import { createToolbar } from "./shell/toolbar.js";
 import { showVersions } from "./shell/versions.js";
 import { createView } from "./shell/view.js";
+import { createPlaces } from "./shell/place.js";
 import { createZoom } from "./shell/zoom.js";
 
 const listeners = new Map();
@@ -124,6 +125,7 @@ app.find = createFind(app);
 app.sidebar = createSidebar(app);
 createStatus(app);
 createZoom(app);
+createPlaces(app);
 createMic(app);
 createEmpty(app);
 createSelectionBar(app);

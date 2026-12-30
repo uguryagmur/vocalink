@@ -23,7 +23,7 @@ add("edit_with_ai", "Suggest changes…", "Proofread or edit: suggest changes on
     void app.editing.start({ ...args, target }).catch(app.report);
   // No revert: it only opens a dialog, so an Undo would have nothing to take back.
   }, {
-    parameters: async (app, cloud) => object({ ruleset: cloud ? text : oneOf(...await names(app)), strategy: oneOf("quick", "careful", "thorough"), target: TARGET }),
+    parameters: async (app, cloud) => object({ ruleset: cloud ? text : oneOf(...await names(app)), strategy: oneOf("quick", "careful", "thorough", "house"), target: TARGET }),
   });
 add("next_change", "Next suggestion", "Go to the next suggested change.", (app) => app.editing.next(),
   { keys: ["F8"], mac: ["mod+alt+BracketRight"], when: waiting });

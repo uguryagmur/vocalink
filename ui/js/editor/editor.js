@@ -9,12 +9,12 @@ import { schema } from "./schema.js";
 import { cleanPasted, tidyHtml, clipboardSerializer, clipboardText, textSlice, toBlocks, toDoc } from "./convert.js";
 import { markdownKey, markdownPlugin } from "./markdown.js";
 import { keys } from "./keys.js";
-import { changeStates, changes, changesKey, decide, decided, openChanges } from "./changes.js";
+import { changeStates, changes, changesKey, decide, decided, openChanges, openHunks, withHunks } from "./changes.js";
 import { highlighting, highlights, litIn } from "./highlights.js";
 import * as format from "./format.js";
 import * as dictated from "./dictated.js";
 import * as targets from "./targets.js";
-import { WORDS, search, toRead, units } from "./sentences.js";
+import { WORDS, everySentence, search, toRead, units } from "./sentences.js";
 
 // Portrait page sizes in inches, the same as the Word export uses.
 const PAGES = { a4: [8.27, 11.69], letter: [8.5, 11], a5: [5.83, 8.27], b5: [6.93, 9.84], "6x9": [6, 9] };
@@ -335,6 +335,22 @@ export class Editor {
     this.#reveal(from);
   }
 
+  // Where the cursor is: the number of the paragraph and the place in it.
+  place() {
+    const { $head } = this.#view.state.selection;
+    return [$head.index(0), $head.parentOffset];
+  }
+
+  goTo([block, offset]) {
+    const { doc } = this.#view.state;
+    const node = doc.maybeChild(block);
+    // The text became shorter elsewhere.
+    if (!node) return;
+    let from = 0;
+    for (let i = 0; i < block; i++) from += doc.child(i).nodeSize;
+    this.select({ from: from + 1 + Math.min(offset, node.content.size) });
+  }
+
   #reveal(pos) {
     const { node } = this.#view.domAtPos(pos);
     (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).scrollIntoView({ block: "nearest" });
@@ -374,6 +390,18 @@ export class Editor {
     return this.#session ? openChanges(this.#view.state) : [];
   }
 
+  // The sentences around a suggestion, as they are and as they would be.
+  changeTexts(id) {
+    const found = this.openChanges().find((c) => c.id === id);
+    if (!found) return { old: "", new: "" };
+    const { doc } = this.#view.state;
+    const { mode, lang } = this.#session;
+    const sentences = everySentence(doc, mode, lang, found.from, found.to);
+    const from = sentences[0]?.from ?? found.from, to = sentences.at(-1)?.to ?? found.to;
+    const read = (a, b) => shownWords(doc, mode, a, b);
+    return { old: shownText(doc, mode, from, to), new: tidy(withHunks(openHunks(this.#view.state, id), from, to, read), mode) };
+  }
+
   get currentChange() {
     return this.#session ? changesKey.getState(this.#view.state).current : null;
   }
@@ -381,7 +409,8 @@ export class Editor {
   // Marks one as the chosen one and brings it into view.
   showChange(id) {
     this.#suggest(this.#current, { current: id });
-    this.#view.dom.querySelector(`[data-change="${id}"]`)?.scrollIntoView({ block: "nearest" });
+    // Old or new words may be hidden.
+    [...this.#view.dom.querySelectorAll(`[data-change="${id}"]`)].find((el) => el.getClientRects().length)?.scrollIntoView({ block: "nearest" });
   }
 
   // how: "accepted" or "rejected". All of them are one Undo step.
@@ -577,6 +606,11 @@ export class Editor {
     return this.#session ? dictated.seam(this.#session, this.#view.state, this.#still(over) ? over : null) : null;
   }
 
+  // The text that dictated words would replace.
+  replaced(over) {
+    return this.#still(over) ? this.#view.state.doc.textBetween(over.from, over.to, "\n", " ") : "";
+  }
+
   undoDictated() {
     const why = dictated.undoDictated(this.#session, this.#view);
     if (!why) this.#reveal(this.#view.state.selection.head);
@@ -622,6 +656,11 @@ export class Editor {
         const { doc } = session.state || view.state;
         return shownText(doc, mode, this.from, this.to);
       },
+      // With the suggestions that wait to be decided.
+      get suggested() {
+        const now = session.state || view.state;
+        return tidy(withHunks(openHunks(now), this.from, this.to, (a, b) => shownWords(now.doc, mode, a, b)), mode);
+      },
     }));
     return { ...found, list: session.reading };
   }
@@ -637,8 +676,8 @@ export class Editor {
     if (set[scroll]?.length) this.#reveal(set[scroll][0].from);
   }
 
-  find(query, { matchCase = false } = {}) {
-    return search(this.#view.state.doc, this.#session.mode, query, matchCase, this.#session.lang);
+  find(query, { matchCase = false, whole = false } = {}) {
+    return search(this.#view.state.doc, this.#session.mode, query, matchCase, this.#session.lang, whole);
   }
 
   // ---------------------------------------------------------------- about the text
@@ -660,13 +699,42 @@ export class Editor {
     return found;
   }
 
+  // The words of the selection; 0 without one.
+  selectedWords() {
+    const { from, to, empty } = this.#view.state.selection;
+    if (!this.#session || empty) return 0;
+    const text = this.#view.state.doc.textBetween(from, to, "\n", " ");
+    return text.match(WORDS)?.length || 0;
+  }
+
+  // The headings with the words up to the next one of the same level or above.
+  chapters() {
+    const found = this.outline().map((o) => ({ ...o, words: 0 }));
+    if (!found.length) return found;
+    let at = 0;
+    const inside = [];
+    for (const u of units(this.#view.state.doc, this.#session.mode)) {
+      while (at < found.length && u.pieces[0]?.pos >= found[at].from) {
+        while (inside.length && inside.at(-1).level >= found[at].level) inside.pop();
+        inside.push(found[at++]);
+      }
+      const words = this.#words(u);
+      for (const o of inside) o.words += words;
+    }
+    return found;
+  }
+
+  #words(u) {
+    let counted = counts.get(u);
+    if (counted === undefined) counts.set(u, (counted = u.text.match(WORDS)?.length || 0));
+    return counted;
+  }
+
   stats() {
     const out = { words: 0, characters: 0, paragraphs: 0 };
     if (!this.#session) return out;
     for (const u of units(this.#view.state.doc, this.#session.mode)) {
-      let counted = counts.get(u);
-      if (counted === undefined) counts.set(u, (counted = u.text.match(WORDS)?.length || 0));
-      out.words += counted;
+      out.words += this.#words(u);
       out.characters += u.text.length;
       out.paragraphs++;
     }
@@ -676,8 +744,12 @@ export class Editor {
 
 const counts = new WeakMap();
 
-function shownText(doc, mode, from, to) {
-  if (mode !== "markdown") return doc.textBetween(from, to, " ", " ").trim();
+const tidy = (text, mode) => (mode === "markdown" ? text.replace(/\s+/g, " ") : text).trim();
+const shownText = (doc, mode, from, to) => tidy(shownWords(doc, mode, from, to), mode);
+
+// With the spaces at both ends, so that parts can be put together again.
+function shownWords(doc, mode, from, to) {
+  if (mode !== "markdown") return doc.textBetween(from, to, " ", " ");
   let text = "";
   for (const u of units(doc, mode)) {
     if (u.to <= from || u.from >= to) continue;
@@ -689,5 +761,5 @@ function shownText(doc, mode, from, to) {
       text += u.text.slice(at, at + b - a);
     }
   }
-  return text.replace(/\s+/g, " ").trim();
+  return text;
 }

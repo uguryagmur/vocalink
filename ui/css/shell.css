@@ -73,7 +73,9 @@ button.item small { color: var(--muted); }
 #sidebar li.damaged small { color: var(--error); }
 #sidebar li.damaged .item { display: flex; }
 #sidebar span.item { flex: 1; flex-direction: column; min-width: 0; padding: 5px 8px; }
-#outline button.item { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#outline button.item { flex-direction: row; align-items: baseline; gap: 8px; }
+#outline .text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#outline small { font-variant-numeric: tabular-nums; }
 #outline button.h2 { padding-left: 22px; }
 #outline button.h3 { padding-left: 36px; }
 #sidebar .trash { opacity: 0; color: var(--muted); }

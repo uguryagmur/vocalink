@@ -45,7 +45,7 @@ export function createSidebar(app) {
   }
 
   function renderOutline() {
-    const headings = app.editor.outline();
+    const headings = app.editor.chapters();
     $("#outline").replaceChildren(...headings.map((o) => h("li", {},
       h("button", {
         class: "item h" + o.level, dir: "auto",
@@ -54,7 +54,7 @@ export function createSidebar(app) {
           app.editor.focus();
           document.getSelection().anchorNode?.parentElement?.scrollIntoView({ block: "start" });
         },
-      }, o.text || "(empty heading)"))));
+      }, h("span", { class: "text" }, o.text || "(empty heading)"), h("small", { dir: "ltr", title: `${o.words.toLocaleString()} words` }, " ", o.words.toLocaleString(), h("span", { class: "sr-only" }, " words"))))));
     $("#outline-empty").hidden = headings.length > 0;
   }
 

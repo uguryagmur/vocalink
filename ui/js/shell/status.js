@@ -7,14 +7,29 @@ export function createStatus(app) {
   const progress = createProgress(app);
   let timer = null;
 
+  // Next to the words of the document those that are selected.
+  let words = 0, picked = 0;
+  function showCount() {
+    const all = `${words.toLocaleString()} word${words === 1 ? "" : "s"}`;
+    $("#count").textContent = picked ? `${picked.toLocaleString()} of ${all}` : all;
+  }
+  let picking = null;
+  const pick = () => (picking ||= setTimeout(() => {
+    picking = null;
+    const now = app.docs.current ? app.editor.selectedWords() : 0;
+    if (now === picked) return;
+    picked = now;
+    showCount();
+  }, 150));
+
   function render() {
     clearTimeout(timer);
     timer = null;
     const doc = app.docs.current;
     for (const el of document.querySelectorAll("#status .of-doc")) el.hidden = !doc;
     if (doc) {
-      const words = progress.count();
-      $("#count").textContent = `${words.toLocaleString()} word${words === 1 ? "" : "s"}`;
+      words = progress.count();
+      showCount();
       $("#minutes").textContent = readingTime(words);
       $("#saved").textContent = app.docs.failed() ? "NOT SAVED" : doc.pending ? "Saving…" : !doc.unsaved ? "Saved" : doc.home.kind === "file" ? "Not saved to the file" : "Draft";
       $("#saved").classList.toggle("bad", app.docs.failed());
@@ -46,6 +61,7 @@ export function createStatus(app) {
   $("#language").onclick = () => app.show("settings/models");
   $("#network").onclick = () => app.show("settings/network");
 
+  app.on("selection", pick);
   app.on("changed", soon);
   app.on("document", () => (progress.rebase(), render()));
   app.on("documents", soon);

@@ -8,6 +8,8 @@
 // somebody wrote (experiments/joins). Without one a few plain rules decide, and
 // in doubt the stop stays.
 
+import { abbreviated } from "../editor/sentences.js";
+
 // As measured: characters of the text before, and words of the new passage.
 const BEFORE = 160, WORDS = 6;
 // How much likelier another way has to be before the full stop goes.
@@ -19,30 +21,48 @@ const PATIENCE = 4000;
 const OTHERS = ["zh", "ja", "th", "hi", "bn", "yue"];
 const COMMA = { ar: "،", fa: "،", ur: "،" };
 
-// After these no sentence ends.
+// After these no sentence ends. Not "with" or "while": "Come with me", "for a while".
 const DANGLING = {
-  en: "the a an of to and or but nor with from into onto because although while if than as my your our their whose very every between during without under toward towards is are was were",
-  de: "der die das den dem des ein eine einen einem einer und oder aber denn weil dass ob wenn als mit von zu für im am zum zur beim mein meine sein seine ihr ihre sehr",
-  tr: "ve veya ama fakat çünkü bir ile en daha hem eğer",
-  fr: "le la les un une des du de et ou mais car avec pour dans sur que qui parce mon ma mes son sa ses très",
-  es: "el la los las un una unos unas de del al y o pero porque con para por que mi mis su sus muy en",
-  it: "il lo la i gli le un uno una di del della al alla e o ma perché con per che mio mia suo sua molto in",
-  pt: "o a os as um uma de do da dos das e ou mas porque com para por que meu minha seu sua muito em",
-  nl: "de het een en of maar want omdat dat als met van naar voor mijn zijn haar hun zeer",
-  pl: "i oraz lub ale bo ponieważ że z ze w we na do dla od przy bardzo mój moja jego jej",
-  ru: "и или но потому что с со в во на до для от при очень мой моя его её",
+  en: "the a an of to and or but nor into onto because although if than as my your our their whose every",
+  de: "der die den dem des und oder weil dass ob wenn als für im am zum zur beim mein",
+  tr: "ve veya ama fakat çünkü bir ile en hem eğer",
+  fr: "le la les des du de et ou mais car dans sur que qui parce mon ma mes son sa ses très",
+  es: "el la los las un de del al y o pero porque con para por que mi mis su sus muy en",
+  it: "il lo la i gli le un di del della al alla e o ma perché con per che in",
+  pt: "o a os as de do da dos das e ou mas porque com para por que em",
+  nl: "de een en of want omdat dat als mijn hun zeer",
+  pl: "i oraz lub ale bo ponieważ że z ze w we na do dla od przy mój",
+  ru: "и или но потому что с со в во на до для от при очень",
 };
-// Written small also in a language that writes nouns large.
-const SMALL_DE = new Set((DANGLING.de + " er es sie wir ich du man auch noch nur nicht dann da so wie was wer wo nach bei aus auf über unter vor hinter neben zwischen durch gegen ohne um bis seit").split(" "));
+// After these comes a thing, not a name: what follows is written small.
+const BEFORE_THINGS = {
+  en: "the a an my your our their whose every", tr: "bir", fr: "le la les des du mon ma mes son sa ses",
+  es: "el la los las un mi mis su sus", it: "il lo la i gli le un", pt: "o a os as", nl: "de een mijn",
+};
+// Never a name, nor a noun: without a model only these lose their capital.
+const SMALL = {
+  en: "he she it we they you his her its this that these those there here then who what where when while how why so only just even still again also perhaps maybe some any each both not no yes is are was were be been had has have did do does would could should can must at by for from in on after before until since through over under around about against away back down up out off with without between during very once almost don't didn't doesn't isn't wasn't can't couldn't won't wouldn't it's he's she's that's there's we're they're you're we've they've you've let's",
+  de: "das ein eine einen einem einer aber denn mit von zu sein seine ihr ihre meine sehr er es sie wir ich du man auch noch nur nicht dann da so wie was wer wo nach bei aus auf über unter vor hinter neben zwischen durch gegen ohne um bis seit ist war",
+  tr: "bu şu o ben sen biz siz onlar daha çok sonra önce gibi için kadar ne nasıl neden",
+  fr: "il elle on nous vous ils elles je tu ce cette ces un une avec pour sans puis alors quand où comme ne pas plus",
+  es: "él ella ellos ellas nosotros yo tú este esta ese esa una unos unas cuando donde como no más sin sobre entonces",
+  it: "lui lei noi voi loro io tu questo questa una uno quando dove come non più senza poi",
+  pt: "ele ela eles elas nós eu este esta um uma quando onde como não mais sem então",
+  nl: "het hij zij wij ze we ik je dit deze die toen waar wanneer hoe niet met van voor naar maar zonder dan",
+  pl: "on ona ono my wy oni ja ty to ten ta kiedy gdzie jak nie bardzo bez potem",
+  ru: "он она оно мы вы они я ты это этот эта когда где как не без потом",
+};
+const has = (table, lang, word) => Boolean(table[lang]?.split(" ").includes(word));
+const isSmall = (written, lang, word = written.replace(/’/g, "'")) => has(SMALL, lang, word) || has(DANGLING, lang, word) || has(BEFORE_THINGS, lang, word);
 
 const FIRST = /^[\p{L}\p{N}’'-]+/u;
 const STOP = /(?:\.{1,3}|…)$/;
 const letters = (s) => s.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 // Whether the stop at the end of `text` is the speech model's own: "period" said
-// aloud is there in `raw` as a word.
-export function ownStop(raw, text) {
-  if (!STOP.test(text.trim()) || !STOP.test(raw.trim())) return false;
+// aloud is there in `raw` as a word. "Mr." and "p.m." have theirs anyway.
+export function ownStop(raw, text, lang) {
+  if (abbreviated(text, lang) || !STOP.test(text.trim()) || !STOP.test(raw.trim())) return false;
   const last = (s) => letters(s.trim().split(/\s+/).at(-1));
   return Boolean(last(text)) && last(raw) === last(text);
 }
@@ -56,11 +76,14 @@ function fixedCase(word, lang) {
   return /\p{Lu}/u.test(word.slice(1));
 }
 
+// Words are letters, digits, apostrophes and hyphens: nothing to escape.
 // Whether `word` is large inside a sentence of `around`, or one of the names.
 function isName(word, { names = "", around = "" }) {
   if (names.split(/[,\s]+/).includes(word)) return true;
-  return new RegExp(`[\\p{Ll},;] ${word.replace(/[^\p{L}\p{N}]/gu, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(around);
+  return new RegExp(`[\\p{Ll},;] ${word}(?![\\p{L}\\p{N}])`, "u").test(around);
 }
+// Whether the text has it in small letters: then it is a word like others.
+const isWord = (word, around = "") => new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, "u").test(around);
 
 // What the page has where the words go, and the ways to write them there:
 // [{how, text, drop}], the way they were heard first. One way: nothing to ask.
@@ -69,7 +92,7 @@ export function ways(words, seam, lang, known = {}) {
   const asHeard = { how: "heard", text: words, drop: false };
   const first = words.match(FIRST)?.[0];
   const before = seam.before.trimEnd();
-  if (!first || OTHERS.includes(lang) || !/\p{L}/u.test(before)) return [asHeard];
+  if (seam.fresh || !first || OTHERS.includes(lang) || !/\p{L}/u.test(before)) return [asHeard];
   const cases = fixedCase(first, lang) || isName(first, known) ? [words] : [small(words, lang), words];
   if (seam.stopped) {
     const comma = COMMA[lang] || ",";
@@ -80,22 +103,25 @@ export function ways(words, seam, lang, known = {}) {
   return [asHeard, { how: "small", text: cases[0], drop: false }];
 }
 
-// Without a model: another way only on plain evidence.
+// Whether the speech model itself heard the sentence go on.
+const heardOn = (way) => /^\p{Ll}/u.test(way.text);
+const lastWord = (text, lang) => text.trimEnd().replace(STOP, "").match(/[\p{L}'’]+$/u)?.[0].toLocaleLowerCase(lang);
+
+// The words it takes the place of began small: so do these. No German noun does.
+const smallPlace = (seam, lang) => !seam.stopped && lang !== "de" && /^\p{Ll}/u.test(seam.old || "");
+
+// Without a model: another way only on plain evidence, and a capital that may be
+// a name's stays.
 export function byRule(list, seam, lang) {
   if (list.length < 2) return list[0];
-  const [heard, ...others] = list;
-  if (!seam.stopped) {
-    // German nouns are large: only what is surely none becomes small.
-    const word = others[0].text.match(FIRST)[0];
-    return lang === "de" && !SMALL_DE.has(word) ? heard : others[0];
-  }
-  const plain = others.find((w) => w.how === "none");
-  // The speech model itself heard the sentence go on.
-  if (/^\p{Ll}/u.test(heard.text)) return plain;
-  const last = seam.before.trimEnd().replace(STOP, "").match(/[\p{L}'’]+$/u)?.[0].toLocaleLowerCase(lang);
-  if (!last || !DANGLING[lang]?.split(" ").includes(last)) return heard;
-  const word = plain.text.match(FIRST)[0];
-  return lang === "de" && !SMALL_DE.has(word) && /^\p{Lu}/u.test(heard.text) ? others.findLast((w) => w.how === "none") : plain;
+  const heard = list[0], last = lastWord(seam.before, lang);
+  const first = small(heard.text, lang).match(FIRST)[0];
+  const less = heardOn(heard) || smallPlace(seam, lang) || has(BEFORE_THINGS, lang, last) || isSmall(first, lang)
+    || (lang !== "de" && isWord(first, seam.around));
+  if (!seam.stopped) return less ? list[1] : heard;
+  if (!heardOn(heard) && !has(DANGLING, lang, last)) return heard;
+  const plain = list.filter((w) => w.how === "none");
+  return less ? plain[0] : plain.at(-1);
 }
 
 // What the model is asked: the text before, and each way as it would go on.
@@ -154,7 +180,7 @@ export function createJoin(app) {
     // `drop`: the stop before them goes. `stop`: theirs is the speech model's own.
     async fit(words, passage, over) {
       const { raw = words, lang, docId } = passage;
-      const stop = ownStop(raw, words);
+      const stop = ownStop(raw, words, lang);
       const asHeard = { text: words, drop: false, stop };
       if (!on() || /^[\n\u2029]/.test(words)) return asHeard;
       const place = () => (app.docs.current?.id === docId ? app.editor.seam(over) : null);
@@ -169,7 +195,7 @@ export function createJoin(app) {
       const names = app.docs.current.settings?.names || "";
       const list = ways(text, seam, lang, { names, around: seam.around });
       let way = byRule(list, seam, lang);
-      if (list.length > 1 && way === list[0] && warm && slow < 2 && model()) {
+      if (list.length > 1 && !heardOn(list[0]) && !smallPlace(seam, lang) && warm && slow < 2 && model()) {
         try {
           const scores = await ask(question(list, seam));
           const now = place();

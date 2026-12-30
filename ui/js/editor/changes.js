@@ -157,6 +157,11 @@ function setOf(node, row, state) {
     const change = state.data.get(item.id);
     const current = item.id === state.current;
     const cls = current ? " vi-current" : "";
+    // A question changes nothing: its words are marked.
+    if (change.kind === "question") {
+      list.push(Decoration.inline(item.from, item.to, { class: "vi-question" + cls, "data-change": String(item.id) }));
+      continue;
+    }
     hunksOf(change, state.lang).forEach((hunk, n) => {
       const from = item.from + hunk.at, to = from + hunk.del.length;
       if (hunk.del) list.push(Decoration.inline(from, to, { nodeName: "del", class: "vi-del" + cls, "data-change": String(item.id) }));
@@ -305,6 +310,28 @@ export function openChanges(state) {
     pos += doc.child(i).nodeSize;
   }
   return out;
+}
+
+// The places where the words would be others: [{from, to, ins}], in order.
+export function openHunks(state, only) {
+  const { lang } = changesKey.getState(state);
+  return openChanges(state).filter((c) => only === undefined || c.id === only)
+    .flatMap(({ from, change }) => hunksOf(change, lang).map((hunk) => ({ from: from + hunk.at, to: from + hunk.at + hunk.del.length, ins: hunk.ins })));
+}
+
+// What stands between two places with these hunks in it. `read` gives the words
+// of the document between two places. Words that are put in where two sentences
+// meet belong to the one before.
+export function withHunks(hunks, from, to, read) {
+  let out = "", at = from;
+  for (const { from: a, to: b, ins } of hunks) {
+    if (b < from || a > to || (a === to && b > a) || (b === from && (b > a || a === from))) continue;
+    if (a > at) out += read(at, a);
+    // One that began in the sentence before was read with it.
+    if (a >= from) out += ins;
+    at = Math.max(at, Math.min(b, to));
+  }
+  return at < to ? out + read(at, to) : out;
 }
 
 // What was accepted and rejected, as text to compare; "" for nothing.
