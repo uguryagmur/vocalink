@@ -54,7 +54,11 @@ Once, by the owner. Each line: where to click, or the command (`R` stands for
 6. **A stranger's pull request runs nothing unasked:** Settings → Actions →
    General → "Require approval for all external contributors".
    `gh api -X PUT R/actions/permissions/fork-pr-contributor-approval -f approval_policy=all_external_contributors`
-7. **Website:** Settings → Pages → Source: GitHub Actions.
+7. **Website:** Settings → Pages → Source: GitHub Actions; Custom domain
+   `vocalink.uguryagmur.com`, then "Enforce HTTPS" as soon as the certificate is there.
+   The domain has a CNAME record to `uguryagmur.github.io`. A file `CNAME` in `site/`
+   would do nothing. The old address, `uguryagmur.github.io/vocalink/`, leads there.
+   `gh api -X PUT R/pages -f cname=vocalink.uguryagmur.com`, later with `-F https_enforced=true`
 
 ## Signing for Macs
 

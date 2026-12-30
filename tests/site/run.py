@@ -112,7 +112,7 @@ def files(browser, url):
     ids = set(page.eval_on_selector_all("[id]", "els => els.map(e => e.id)"))
     missing = []
     for link in links:
-        link = link.replace("https://uguryagmur.github.io/vocalink/", "")
+        link = link.replace("https://vocalink.uguryagmur.com/", "") or "./"
         if link.startswith("#"):
             if link[1:] not in ids:
                 missing.append(link)

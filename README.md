@@ -4,7 +4,7 @@ Talk to write, then have any sentence, paragraph or chapter read back to you. Fo
 and everybody else who thinks faster than they type. Free and open source; the writing and listening
 happen on your own computer.
 
-**Download: <https://uguryagmur.github.io/vocalink/>** (Mac with Apple Silicon,
+**Download: <https://vocalink.uguryagmur.com/>** (Mac with Apple Silicon,
 Windows 10 and 11, Linux x86_64)
 
 - **Speak and it writes**, in 24 languages, with the AI model that suits your
