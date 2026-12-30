@@ -51,7 +51,16 @@ struct Limits {
     write: Duration,
     /// Without a question for this long the model is let go.
     idle: Duration,
+    /// After so many answers the program is started anew in the next quiet moment.
+    /// It carries nothing from one question to the next (`llm/src/engine.rs`), and
+    /// this makes sure of it: no fault that only shows after hours can grow.
+    fresh: usize,
+    quiet: Duration,
 }
+
+/// Work without a quiet moment, such as editing a book, is interrupted for a new
+/// start after so many times `fresh`.
+const LATEST: usize = 4;
 
 const LIMITS: Limits = Limits {
     load: Duration::from_secs(300),
@@ -61,6 +70,8 @@ const LIMITS: Limits = Limits {
     // A long passage is written word by word.
     write: Duration::from_secs(600),
     idle: Duration::from_secs(15 * 60),
+    fresh: 500,
+    quiet: Duration::from_secs(60),
 };
 
 #[derive(Default)]
@@ -290,7 +301,7 @@ impl Assistant {
     /// killed, so the next question starts a fresh one.
     pub(crate) fn ask(&self, model: &Path, question: Value, job: &Job) -> Result<Value> {
         let op = question["op"].as_str().unwrap_or_default();
-        let urgent = matches!(op, "decide" | "judge" | "likely");
+        let urgent = is_urgent(&question);
         let long = matches!(op, "write" | "fill" | "edit");
         let (reply, result) = mpsc::channel();
         {
@@ -402,6 +413,12 @@ fn tell(shared: &Shared, ticket: &Arc<Ticket>, line: &Line) {
     }
 }
 
+/// Somebody who dictates is waiting for the answer.
+fn is_urgent(question: &Value) -> bool {
+    let op = question["op"].as_str().unwrap_or_default();
+    matches!(op, "decide" | "judge" | "likely")
+}
+
 /// The next thing to do; `None` when nothing came for as long as `idle`.
 fn next(shared: &Shared, idle: Option<Duration>) -> Option<Work> {
     let began = Instant::now();
@@ -433,9 +450,25 @@ type Loaded = (PathBuf, u32, Helper);
 /// The thread that owns the program.
 fn own(shared: &Shared, limits: Limits) {
     let mut loaded: Option<Loaded> = None;
+    // Answers of the program that runs now.
+    let mut answers = 0;
     loop {
-        let work = next(shared, loaded.is_some().then_some(limits.idle));
+        let old = answers >= limits.fresh && loaded.is_some();
+        let idle = if old { limits.quiet } else { limits.idle };
+        let work = next(shared, loaded.is_some().then_some(idle));
         match work {
+            None if old && !shared.queue().closed => {
+                answers = 0;
+                // Loaded again at once, so that nobody has to wait for it.
+                if let Some((model, _, helper)) = loaded.take() {
+                    // Its memory first: there is hardly room for two.
+                    drop(helper);
+                    match start(shared, &model, context::for_file(&model), limits.load) {
+                        Ok(now) => loaded = Some(now),
+                        Err(e) => eprintln!("assistant: {e:#}"),
+                    }
+                }
+            }
             None => {
                 loaded = None;
                 let mut queue = shared.queue();
@@ -464,6 +497,14 @@ fn own(shared: &Shared, limits: Limits) {
                     model: model.clone(),
                     line: None,
                 });
+                let urgent = is_urgent(&question);
+                if answers >= limits.fresh * LATEST && !urgent {
+                    loaded = None;
+                }
+                if loaded.is_none() {
+                    answers = 0;
+                }
+                answers += 1;
                 let timeout = if long { limits.write } else { limits.ask };
                 let load = limits.load;
                 let answer = answer(shared, &mut loaded, &model, &question, load, timeout, &job);
@@ -478,6 +519,22 @@ fn own(shared: &Shared, limits: Limits) {
             }
         }
     }
+}
+
+fn start(shared: &Shared, model: &Path, context: u32, load: Duration) -> Result<Loaded> {
+    let program = shared.program.as_ref().context("the program is missing")?;
+    let mut command = Command::new(program);
+    command.arg(model);
+    command.args(["--context", &context.to_string()]);
+    if let Some(data) = shared.data.get() {
+        command.env(sandbox::DATA, data);
+    }
+    if wants_q8(model) {
+        command.args(["--kv", "q8"]);
+    }
+    shared.starts.fetch_add(1, Ordering::SeqCst);
+    let helper = Helper::start(&mut command, load)?;
+    Ok((model.to_path_buf(), context, helper))
 }
 
 /// One question to the program, which is left in `loaded` when it can go on.
@@ -500,20 +557,7 @@ fn answer(
         .and_then(|(.., mut h)| h.alive().then_some(h));
     let mut helper = match current {
         Some(h) => h,
-        None => {
-            let program = shared.program.as_ref().context("the program is missing")?;
-            let mut command = Command::new(program);
-            command.arg(model);
-            command.args(["--context", &context.to_string()]);
-            if let Some(data) = shared.data.get() {
-                command.env(sandbox::DATA, data);
-            }
-            if wants_q8(model) {
-                command.args(["--kv", "q8"]);
-            }
-            shared.starts.fetch_add(1, Ordering::SeqCst);
-            Helper::start(&mut command, load)?
-        }
+        None => start(shared, model, context, load)?.2,
     };
     let mut bytes = serde_json::to_vec(question)?;
     bytes.push(b'\n');
@@ -579,6 +623,7 @@ mod tests {
             ask: Duration::from_millis(500),
             write: Duration::from_millis(500),
             idle: LIMITS.idle,
+            ..LIMITS
         };
         let assistant = Assistant::with(Some("/bin/sh".into()), limits);
         (assistant, script)
@@ -658,7 +703,9 @@ mod tests {
 
     /// A program whose `write` of "slow" only ends when it is cancelled, and
     /// which notes what it was asked.
-    const SLOW: &str = r#"echo '{"ready":true}'; asked="$(dirname "$0")/asked"
+    const SLOW: &str = r#"asked="$(dirname "$0")/asked"; pid="$(dirname "$0")/pid"
+        [ -e "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null && echo two >> "$asked"
+        echo $$ > "$pid"; echo '{"ready":true}'
         while read -r line; do
             echo "$line" >> "$asked"
             case $line in
@@ -770,6 +817,38 @@ mod tests {
             done.send(()).unwrap();
         });
         assert!(ended.recv_timeout(Duration::from_secs(5)).is_ok());
+        remove(&script);
+    }
+
+    #[test]
+    fn after_many_answers_the_program_is_started_anew() {
+        let (_, script) = fake("fresh", SLOW);
+        let limits = Limits {
+            fresh: 3,
+            quiet: Duration::from_millis(100),
+            ..LIMITS
+        };
+        let assistant = Assistant::with(Some("/bin/sh".into()), limits);
+        for _ in 0..3 {
+            assert!(assistant.judge(&script, &DOUBT).unwrap());
+        }
+        assert_eq!(assistant.starts(), 1);
+        std::thread::sleep(Duration::from_millis(500));
+        // Ready before anybody asks, and only once.
+        assert_eq!(assistant.starts(), 2);
+        assert!(assistant.judge(&script, &DOUBT).unwrap());
+        assert_eq!(assistant.starts(), 2);
+        // Somebody who dictates without a pause does not wait for it.
+        for _ in 0..3 * LATEST {
+            assert!(assistant.judge(&script, &DOUBT).unwrap());
+        }
+        assert_eq!(assistant.starts(), 2);
+        let job = assistant.job("editing");
+        let edit = || assistant.ask(&script, json!({ "op": "edit" }), &job);
+        let _ = edit();
+        assert_eq!(assistant.starts(), 3);
+        // Never two at once: each holds a model.
+        assert!(!asked(&script).contains(&"two".to_string()));
         remove(&script);
     }
 

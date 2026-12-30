@@ -339,6 +339,29 @@ struct Job {
     reply: tokio::sync::oneshot::Sender<Result<Value>>,
 }
 
+/// After so many passages the speech worker is started anew, when somebody comes
+/// back from a pause of this length. Every passage is written down on its own and
+/// nothing is carried over; this makes sure of it, however long the day.
+const FRESH: usize = 300;
+const PAUSE: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct Age {
+    passages: usize,
+    last: Option<Instant>,
+}
+
+impl Age {
+    /// Counts a passage; `true`: it should meet a new worker.
+    fn count(&mut self, now: Instant) -> bool {
+        let paused = self.last.is_some_and(|last| now - last >= PAUSE);
+        let old = self.passages >= FRESH && paused;
+        self.passages = if old { 1 } else { self.passages + 1 };
+        self.last = Some(now);
+        old
+    }
+}
+
 /// The server's side of the speech worker. It is started for the first job,
 /// keeps its model loaded and takes jobs in the order they arrive.
 pub struct Stt {
@@ -350,7 +373,12 @@ impl Stt {
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::spawn(move || {
             let mut worker = None;
+            let mut age = Age::default();
             for job in rx {
+                let passage = matches!(job.request, Request::Transcribe { .. });
+                if passage && age.count(Instant::now()) {
+                    worker = None;
+                }
                 let result = dispatch(&mut worker, &models, &job.request);
                 let _ = job.reply.send(result);
             }
@@ -555,6 +583,20 @@ mod tests {
             .unwrap()
             .status
             .success());
+    }
+
+    #[test]
+    fn the_speech_worker_is_renewed_after_a_long_day_and_in_a_pause() {
+        let mut age = Age::default();
+        let mut now = Instant::now();
+        for _ in 0..FRESH + 50 {
+            assert!(!age.count(now));
+            now += Duration::from_secs(5);
+        }
+        now += PAUSE;
+        assert!(age.count(now));
+        now += PAUSE;
+        assert!(!age.count(now));
     }
 
     #[test]
