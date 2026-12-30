@@ -140,6 +140,7 @@ extensions for confidential work.
 | Accept a rewrite | **Use it**, **Keep the old** or **Try again**, by click or voice |
 | Make your own command | Settings → Voice: “When I say … write …” |
 | Draw a diagram | Say “draw the characters”, or choose **Insert a diagram**: character map, story flow, timeline, mind map. From a Word or text document you get a new Markdown document |
+| Replace words | Select them and speak. |
 | Hear it | The loudspeaker button; ⌘1 to ⌘5 for sentence, paragraph, chapter, from here, selection |
 | Write down a recording | Drop the sound file on the window (at most 2 hours and 1 GB). If you stop it, the document marks what is missing |
 | Let it correct your text | **Suggest changes** (see [AI Editing](#ai-editing)) |

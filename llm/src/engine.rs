@@ -315,6 +315,15 @@ impl<'a> Engine<'a> {
             .fold(f32::NEG_INFINITY, f32::max)
     }
 
+    /// How probable `next` is after token `place` of the last batch, as a natural
+    /// logarithm.
+    pub fn probability(&self, place: usize, next: LlamaToken) -> f64 {
+        let logits = self.context.logits_ith(place as i32);
+        let top = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let sum: f64 = logits.iter().map(|s| f64::from(s - top).exp()).sum();
+        f64::from(logits[next.0 as usize] - top) - sum.ln()
+    }
+
     /// Writes on from `batch`, whose first free position is `at`, until the
     /// model ends its turn; `at` moves on. `None` when it did not within `most` tokens: half an
     /// answer is never used.

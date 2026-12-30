@@ -34,9 +34,28 @@ function newParagraph(tr, mode) {
   if (!first || !empty(index - 1)) splitParagraph(tr, mode);
 }
 
+// What stands where dictated words will go: `over` a range that they replace, or
+// after the selection. `stopped`: the words dictated last end there with a full
+// stop that only the speech model put. `around`: some of the text before.
+export function seam(session, state, over) {
+  const { doc, selection } = state;
+  const $from = doc.resolve(over ? over.from : selection.to), $to = doc.resolve(over ? over.to : selection.to);
+  if (!$from.parent.isTextblock || !$to.parent.isTextblock) return null;
+  // A cough in between ends no sentence.
+  const last = session.dictated.findLast((p) => !p.empty);
+  const text = before($from);
+  return {
+    before: text, after: after($to), old: over ? doc.textBetween(over.from, over.to, " ", " ") : "",
+    stopped: Boolean(last?.stop && last.after.eq(doc) && last.end === text.trimEnd()),
+    around: doc.textBetween(Math.max(0, $from.pos - 4000), $from.pos, "\n", " "),
+  };
+}
+
 // '\n' in the text is a line break and '\u2029' a new paragraph. Returns why
-// nothing was written, or "".
-export function insertDictated(session, state, text, commit) {
+// nothing was written, or "". `over`: the selection is replaced. `drop`: the full
+// stop of the passage before goes. `stop`: the one at the end of `text` is the
+// speech model's own.
+export function insertDictated(session, state, text, commit, { over = false, drop = false, stop = false } = {}) {
   text = text.replace(/^[ \t]+|[ \t]+$/g, "");
   if (!text) {
     wroteNothing(session);
@@ -44,9 +63,17 @@ export function insertDictated(session, state, text, commit) {
   }
   const last = session.dictated.findLast((p) => !p.empty);
   const tr = state.tr;
-  // Dictation never replaces a selection: it goes after it.
-  tr.setSelection(TextSelection.near(state.doc.resolve(state.selection.to), -1));
-  const marks = state.storedMarks;
+  let marks = state.storedMarks;
+  if (over && !state.selection.empty) {
+    // New words look like the first of those they replace.
+    const { $from, $to } = state.selection;
+    marks ||= $from.parent.isTextblock ? $from.marksAcross($to) : null;
+    tr.deleteSelection();
+    if (!tr.selection.empty || !tr.selection.$head.parent.isTextblock) tr.setSelection(TextSelection.near(tr.selection.$from));
+  } else {
+    // A selection made while the words were on their way is not replaced.
+    tr.setSelection(TextSelection.near(state.doc.resolve(state.selection.to), -1));
+  }
   let from = tr.selection.head;
   const parts = text.split(/(\n|\u2029)/);
   parts.forEach((part, i) => {
@@ -67,8 +94,11 @@ export function insertDictated(session, state, text, commit) {
       // A spoken mark replaces the one the speech model ended the last passage
       // with, rather than doubling it.
       const mark = part.match(MARKS)?.[0];
-      let [old = "", stops = "", closers = ""] = (mark && last?.after.eq(state.doc) && last.end === previous && previous.match(END_MARKS)) || [];
-      if (old) {
+      const goesOn = drop && !i;
+      let [old = "", stops = "", closers = ""] = ((mark || goesOn) && last?.after.eq(state.doc) && last.end === previous && previous.match(END_MARKS)) || [];
+      if (goesOn && old && !mark) {
+        if (closers || !/^(?:\.{1,3}|…)$/.test(stops) || /\p{L}\.\p{L}\.$/u.test(previous)) old = "";
+      } else if (old) {
         // "p.m." keeps its period, and "“Really?”" its question mark.
         const abbreviation = stops === "." && /\p{L}\.\p{L}\.$/u.test(previous);
         if ((closers && (/[?!]/.test(stops) || mark === ".")) || (abbreviation && mark === ".")) {
@@ -96,7 +126,7 @@ export function insertDictated(session, state, text, commit) {
   }
   const passage = {
     before: state.doc, after: tr.doc, selection: state.selection.getBookmark(),
-    end: before(tr.selection.$head).replace(/ +$/, ""), from, to: tr.selection.head,
+    end: before(tr.selection.$head).replace(/ +$/, ""), from, to: tr.selection.head, stop,
   };
   commit(tr);
   session.dictated = [...session.dictated.slice(-19), passage];

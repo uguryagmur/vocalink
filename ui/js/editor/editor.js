@@ -553,10 +553,28 @@ export class Editor {
 
   // ---------------------------------------------------------------- voice
 
-  insertDictated(text) {
-    const why = dictated.insertDictated(this.#session, this.#view.state, text, (tr) => this.#commit(tr));
+  // `over`: what `selected()` gave when the words were spoken. It is replaced if it
+  // is still what is selected. `drop`, `stop`: see dictated.js.
+  insertDictated(text, { over, ...how } = {}) {
+    const why = dictated.insertDictated(this.#session, this.#view.state, text, (tr) => this.#commit(tr), { ...how, over: this.#still(over) });
     if (!why) this.#reveal(this.#view.state.selection.head);
     return why;
+  }
+
+  // The selection of the shown document, kept on its words; null for none.
+  selected() {
+    const { from, to, empty } = this.#view.state.selection;
+    return this.#session && !empty ? this.follow({ from, to }) : null;
+  }
+
+  #still(over) {
+    const { from, to, empty } = this.#view.state.selection;
+    return Boolean(over && !empty && over.from === from && over.to === to);
+  }
+
+  // What stands where dictated words will go: {before, after, old, stopped, around}.
+  seam(over) {
+    return this.#session ? dictated.seam(this.#session, this.#view.state, this.#still(over) ? over : null) : null;
   }
 
   undoDictated() {

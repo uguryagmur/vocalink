@@ -2,6 +2,18 @@
 
 Each release takes its notes from its section here.
 
+## Next
+
+**New**
+
+- A pause no longer ends the sentence. When you go on speaking after thinking,
+  the full stop and the capital go if the sentence went on. An assistant model on
+  your computer decides; without one, only the plain cases are joined. You can
+  switch this off in Settings, “Voice”.
+- What you say replaces the text you had selected. One Undo brings it back.
+- Page zoom in the status bar: minus, a slider, plus. Ctrl with the mouse wheel
+  works too.
+
 ## 0.3.0
 
 VocalInk now suggests corrections you accept or reject, its assistant reaches the

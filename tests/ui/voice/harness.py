@@ -139,6 +139,7 @@ class Fake:
         self.new_text = []
         self.hold, self.held = set(), []
         self.cancelled = []
+        self.joins, self.paused = [], []  # which way each pause goes on, and what was asked
         self.stored = []  # the document of each passage
 
     def attach(self, context):
@@ -147,6 +148,7 @@ class Fake:
         context.route("**/api/assistant", self.decide)
         context.route("**/api/assistant/write", self.write)
         context.route("**/api/assistant/prepare", lambda r: (self.prepared.append(r.request.post_data_json), r.fulfill(json={})))
+        context.route("**/api/assistant/join", self.join)
         context.route("**/api/speak", self.speak)
         context.route("**/api/assistant/jobs/*", self.cancel)
 
@@ -185,6 +187,14 @@ class Fake:
         if isinstance(reply, dict):  # a refusal
             return route.fulfill(status=400, json=reply)
         route.fulfill(json={"text": reply})
+
+    def join(self, route):
+        asked = route.request.post_data_json
+        self.paused.append(asked)
+        if "join" in self.hold:
+            return self.held.append(route)
+        best = self.joins.pop(0) if self.joins else 0
+        route.fulfill(json={"scores": [0 if o == best or i == best else -9 for i, o in enumerate(asked["options"])]})
 
     def cancel(self, route):
         self.cancelled.append((route.request.method, route.request.url.rsplit("/", 1)[1]))

@@ -6,6 +6,7 @@ import { quoted, working } from "../actions/base.js";
 import { assistantInUse } from "../core/engines.js";
 import { optionOf } from "../core/options.js";
 import * as intent from "./intent.js";
+import { createJoin } from "./join.js";
 import { learnNames } from "./names.js";
 import { throughNetwork } from "./network.js";
 import { expand } from "./own.js";
@@ -18,6 +19,8 @@ const sentence = (s) => (/[.!?…]$/.test(s) ? s : s + ".");
 const would = (calls) => calls.map(({ tool, args = {} }) => tool === OTHER.name ? quoted(args.what || "") : byId(tool)?.would?.(args) || byId(tool)?.title || tool).join(", then ");
 // What a call acts on; a setting may belong to the document.
 const effectOf = ({ tool, args }) => ((tool === "set_option" && optionOf(args?.option)) || byId(tool))?.effect;
+// So many selected words are not replaced without a message.
+const MUCH = 20;
 // After these, what follows belongs to the document they show.
 const MOVES = ["new_document", "open_document", "switch_document"];
 
@@ -26,6 +29,7 @@ export function createAssistant(app) {
   // "Do it instead" that waits for the next passage.
   let last = null, hinted = false, offered = null;
   const wrote = learnNames(app);
+  const join = createJoin(app);
   const reviews = createReview(app, {
     again: (instruction, text, attempt) => working(app, (job) => api.write(instruction, text, { job, attempt })),
     used: ({ said }, before, after) => {
@@ -62,25 +66,41 @@ export function createAssistant(app) {
     return throughNetwork(app, "assistant", (host) => `What you say, the passage to be changed, the text around your cursor and the document's title are sent to ${host}.`, post);
   }
 
-  // Returns why nothing was written, or "".
-  function write(words) {
-    const why = app.editor.insertDictated(words);
+  // Returns why nothing was written, or "". `how`: see `insertDictated`.
+  function write(words, how) {
+    const { over } = how || {};
+    const replaced = over && app.editor.seam(over)?.old;
+    const why = app.editor.insertDictated(words, how);
     if (!why) wrote(app.editor.current, words);
+    // Seen at once when a few words go; more could be a slip.
+    const gone = replaced ? replaced.trim().split(/\s+/).length : 0;
+    if (!why && gone > MUCH) {
+      const { doc } = stateOf(app);
+      app.message(`${gone.toLocaleString("en")} selected words were replaced.`, { kind: "info", actions: [{ label: "Undo", run: () => {
+        if (!sameAs(app, doc)) return warn("The page was changed since, so use Undo to go back step by step");
+        app.editor.undoDictated();
+      } }] });
+    }
     // Silence and noise are not worth a message.
     if (why === "Nothing was written.") return "";
     warn(why);
     return why;
   }
 
+  const fitted = async (words, passage) => ({ over: passage.over, ...await join.fit(words, passage, passage.over) });
+
   // Passages of a document that is not shown any more still end up in it.
-  async function writeInto(docId, words) {
+  // `passage`: the words are fresh dictation, which may go on a sentence and
+  // replaces what was selected when it was spoken.
+  async function writeInto(docId, words, passage) {
+    const how = passage && docId === app.docs.current?.id ? await fitted(words, passage) : { text: words };
     const before = app.docs.current?.id;
     // Closed meanwhile: opened again rather than losing words.
     const closed = !app.docs.tabs.some((d) => d.id === docId);
     if (closed) await reopen(app, docId);
     const shown = app.docs.current?.id;
     if (docId !== shown) app.editor.show(docId);
-    const why = write(words);
+    const why = write(how.text, docId === shown ? how : undefined);
     if (docId !== shown && shown) app.editor.show(shown);
     // Through the app, which everything that follows the shown document hears.
     if (closed && before && before !== docId) await app.docs.show(before);
@@ -331,8 +351,11 @@ export function createAssistant(app) {
   // Writes one stretch of text. `job.log` gets what takes it back.
   async function writeStep(job, words) {
     if (app.docs.current?.id !== job.target) return writeInto(job.target, words);
+    // Only the first words of a passage meet what was said before it.
+    const how = job.log.length || job.done.length ? undefined : await fitted(words, job.passage);
+    if (app.docs.current?.id !== job.target) return writeInto(job.target, words);
     const { doc: before, from, to } = stateOf(app);
-    const why = write(words);
+    const why = write(how?.text ?? words, how);
     const after = stateOf(app).doc;
     if (!after.eq(before)) job.log.push({ on: "text", id: job.target, before, after, at: { from, to }, words, decided: app.editor.decided, run: () => void app.editor.undoDictated() });
     return why;
@@ -466,7 +489,7 @@ export function createAssistant(app) {
     const { text = "", raw = text, action, warning, docId, lang, instruction } = passage;
     warn(warning);
     // A cough or noise is not the next thing said: the offer stays.
-    if (!action && !/[\p{L}\p{N}\n\u2029]/u.test(text)) return writeInto(docId, text);
+    if (!action && !/[\p{L}\p{N}\n\u2029]/u.test(text)) return writeInto(docId, text, passage);
     const here = docId === app.docs.current?.id;
     const woken = intent.wake(raw);
     const words = (woken ?? raw).trim();
@@ -476,7 +499,7 @@ export function createAssistant(app) {
     offered = null;
     // Inside a quotation "yes, do it" belongs to the story.
     if (answered === "yes" && waiting?.docId === docId && !app.editor.quoteOpen() && !/["“”„«»]/.test(text)) {
-      if (await waiting.take() === false) await writeInto(docId, text);
+      if (await waiting.take() === false) await writeInto(docId, text, passage);
       return;
     }
     waiting?.card.close();
@@ -493,15 +516,15 @@ export function createAssistant(app) {
     const forced = instruction || woken !== null;
     // Spoken punctuation alone, and a quotation still open, are the story.
     const wordless = (s) => !/[\p{L}\p{N}]/u.test(s);
-    if (off() || wordless(words) || (!forced && (wordless(text) || (here && app.editor.quoteOpen())))) return writeInto(docId, text);
+    if (off() || wordless(words) || (!forced && (wordless(text) || (here && app.editor.quoteOpen())))) return writeInto(docId, text, passage);
     const { mode } = app.docs.tabs.find((d) => d.id === docId) || {};
     const own = expand(app.settings.phrases, lang, forced ? words : text, mode);
     if (own !== null) return here ? run(passage, words, [{ tool: "insert_text", args: { text: own } }]) : writeInto(docId, own);
     const plain = intent.fixed(lang, words, here ? that() : null);
-    if (!plain && !forced && !intent.worthAsking(lang, words)) return writeInto(docId, text);
+    if (!plain && !forced && !intent.worthAsking(lang, words)) return writeInto(docId, text, passage);
     if (!here) {
       // Never carried out on another document than the one it was said to.
-      if (!plain && !forced) return writeInto(docId, text);
+      if (!plain && !forced) return writeInto(docId, text, passage);
       return show(passage, words, "Not done, because you changed documents.");
     }
     if (plain) return run(passage, words, plain);
@@ -513,7 +536,7 @@ export function createAssistant(app) {
         hinted = true;
         app.message(HINT, { kind: "info", actions: [{ label: "Choose one", run: () => app.show("settings/models") }] });
       }
-      return writeInto(docId, text);
+      return writeInto(docId, text, passage);
     }
     let reply;
     app.emit("dictation", { state: "thinking" });
@@ -528,7 +551,7 @@ export function createAssistant(app) {
       // What was surely an instruction is only written when the user says so.
       if (forced) return show(passage, words, "Not done, because nothing was sent to the assistant.");
       app.message("Nothing was sent to the assistant, so this was written as dictation.");
-      return writeInto(docId, text);
+      return writeInto(docId, text, passage);
     }
     warn(reply.warning);
     // The user may have gone elsewhere while the model was thinking.
@@ -540,7 +563,7 @@ export function createAssistant(app) {
     let calls = reply.calls || [];
     if (parts?.every((p) => p.heard !== undefined)) calls = parts.flatMap((p) => p.calls || []);
     else if (parts && !forced) {
-      if (parts.every((p) => p.heard === undefined && !p.maybe?.length)) return writeInto(docId, text);
+      if (parts.every((p) => p.heard === undefined && !p.maybe?.length)) return writeInto(docId, text, passage);
       // Parts that cannot be found in the written text: written as said, and offered.
       const list = stepsOf(parts, words, text, lang) ||
         [{ text, heard: words, maybe: parts.flatMap((p) => p.calls || p.maybe || []) }];
@@ -558,7 +581,7 @@ export function createAssistant(app) {
     // An answer without parts does not say which words were the instruction: in
     // a longer passage all of them are written, and the instruction is offered.
     if (!parts && !forced && calls.length && !(intent.single(lang, words) && intent.single(lang, text))) {
-      if (!same) return writeInto(docId, text);
+      if (!same) return writeInto(docId, text, passage);
       return perform(job(passage, words, [{ text, maybe: calls, heard: words }]));
     }
     if (calls.length && stillHere) {
@@ -568,11 +591,12 @@ export function createAssistant(app) {
     if (calls.length || forced) {
       return show(passage, words, calls.length ? "Not done, because you changed documents." : "I did not understand that as an instruction.");
     }
-    await writeInto(docId, text);
+    await writeInto(docId, text, passage);
   }
 
   const api = {
     get model() { return model(); },
+    join,
     review: (next) => reviews.open(next),
     dropReview: (args) => reviews.close(args),
     // `job`: the name it can be cancelled by. `attempt`: 2 and up after "Try again".

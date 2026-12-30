@@ -4,7 +4,7 @@ import { openLink } from "../actions.js";
 import { dialog } from "../core/dialogs.js";
 import { h, size } from "../core/dom.js";
 import { assistantInUse } from "../core/engines.js";
-import { LARGER, PAPERS, RECORDINGS, THEMES, ZOOMS, fontsWith, sizesWith } from "../core/options.js";
+import { LARGER, PAPERS, RECORDINGS, THEMES, fontsWith, sizesWith, zoomsWith } from "../core/options.js";
 import * as models from "./models.js";
 
 const SECTIONS = [["models", "Language & models"], ["voice", "Voice"], ["editing", "AI Editing"], ["network", "Network & cloud"], ["look", "Look"], ["document", "Document"], ["shortcuts", "Shortcuts"]];
@@ -237,6 +237,7 @@ export function createSettings(app) {
       return [
         h("h3", {}, "While you dictate"),
         check("commands", "Spoken punctuation", app.prefs.get("commands") !== "0", (on) => pref("commands", on ? "1" : "0"), "“comma”, “new paragraph”, “scratch that” (English and Turkish)."),
+        check("join", "Go on with a sentence after a pause", app.prefs.get("join") !== "0", (on) => pref("join", on ? "1" : "0"), "Takes away the full stop and the capital that speech recognition puts wherever you stop to think. Works best with an assistant model on this computer."),
         check("instructions", "Instructions by voice", app.prefs.get("instructions") !== "0", (on) => pref("instructions", on ? "1" : "0"), "“delete the last sentence”, “make this a heading”."),
         check("review", "Show changes before using them", app.prefs.get("review") !== "0", (on) => pref("review", on ? "1" : "0"),
           "After “make this friendlier” you see old and new, and choose."),
@@ -311,7 +312,7 @@ export function createSettings(app) {
         row("Theme", select("theme", THEMES, app.prefs.get("theme") || "auto", (v) => app.view.set("theme", v))),
         row("Interface size", select("size", LARGER, app.prefs.get("size") || "1", (v) => app.view.set("size", v)),
           "Makes everything larger: buttons, menus and the page."),
-        row("Page zoom", select("zoom", ZOOMS, zoom, (v) => app.view.set("zoom", v))),
+        row("Page zoom", select("zoom", zoomsWith(zoom), zoom, (v) => app.view.set("zoom", v))),
         app.settings.window === false && check("spelling", "Check spelling", app.prefs.get("spelling") === "1", (on) => pref("spelling", on ? "1" : "0"),
           "Some browsers send what you write to their maker to check it."),
         check("selection-bar", "Bar at selected text", app.prefs.get("selbar") !== "0", (on) => pref("selbar", on ? "1" : "0"), "Bold, italic, read aloud and more, beside what you select. Alt+F10 goes to it."),

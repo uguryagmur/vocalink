@@ -18,6 +18,7 @@ mod decide;
 mod engine;
 mod fill;
 mod judge;
+mod likely;
 #[path = "../../src/prompts.rs"]
 mod prompts;
 #[path = "../../src/sandbox.rs"]
@@ -58,6 +59,7 @@ enum Request {
     Fill(fill::Question),
     Edit(choose::Edit),
     Choose(choose::Choice),
+    Likely(likely::Question),
     Count { text: String },
     Measure,
 }
@@ -155,6 +157,7 @@ fn serve(path: &str, q8: bool, context: u32) -> Result<()> {
                     Request::Choose(q) => {
                         json!({ "scores": choose::choose(&mut engine, &q)? })
                     }
+                    Request::Likely(q) => json!({ "scores": likely::answer(&mut engine, &q)? }),
                     Request::Count { text } => {
                         json!({ "tokens": engine.tokens(&text, false).len() })
                     }

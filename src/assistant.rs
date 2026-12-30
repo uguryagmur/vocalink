@@ -254,6 +254,22 @@ impl Assistant {
         read(&reply, reply["text"].as_str().map(str::to_string))
     }
 
+    /// How probable each way to go on after `before` is, as natural logarithms.
+    pub fn likely(
+        &self,
+        model: &Path,
+        before: &str,
+        options: &[String],
+        job: &Job,
+    ) -> Result<Vec<f64>> {
+        let question = json!({ "op": "likely", "before": before, "options": options });
+        let reply = self.ask(model, question, job)?;
+        let scores: Option<Vec<f64>> = reply["scores"]
+            .as_array()
+            .and_then(|all| all.iter().map(Value::as_f64).collect());
+        read(&reply, scores.filter(|s| s.len() == options.len()))
+    }
+
     /// How many of the model's tokens `text` is.
     pub fn count(&self, model: &Path, text: &str) -> Result<usize> {
         let question = json!({ "op": "count", "text": text });
@@ -274,7 +290,7 @@ impl Assistant {
     /// killed, so the next question starts a fresh one.
     pub(crate) fn ask(&self, model: &Path, question: Value, job: &Job) -> Result<Value> {
         let op = question["op"].as_str().unwrap_or_default();
-        let urgent = matches!(op, "decide" | "judge");
+        let urgent = matches!(op, "decide" | "judge" | "likely");
         let long = matches!(op, "write" | "fill" | "edit");
         let (reply, result) = mpsc::channel();
         {

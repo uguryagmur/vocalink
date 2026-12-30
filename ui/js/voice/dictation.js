@@ -74,9 +74,15 @@ export function createDictation(app) {
 
   function prepare() {
     const id = app.assistant.model;
+    const { join } = app.assistant;
+    join.ready(false);
+    if (!id || id === "cloud") return;
     const off = app.prefs.get("instructions") === "0";
-    // Only so that the first instruction does not have to wait.
-    if (id && id !== "cloud" && !off) app.api("/api/assistant/prepare", { method: "POST", json: { model: id, tools: tools(app) } }).catch(() => {});
+    if (off && !join.wanted) return;
+    // Only so that the first instruction and the first pause do not have to wait.
+    const loaded = off ? app.api("/api/assistant/join", { method: "POST", json: { model: id, before: "He left", options: [". Then", " then"] } })
+      : app.api("/api/assistant/prepare", { method: "POST", json: { model: id, tools: tools(app) } });
+    loaded.then(() => join.ready(true), () => {});
   }
 
   async function open() {
@@ -144,7 +150,11 @@ export function createDictation(app) {
       if (r.before.length > 8) r.before.shift();
       return;
     }
-    if (!r.chunk.length) r.chunk = r.before.splice(0);
+    if (!r.chunk.length) {
+      r.chunk = r.before.splice(0);
+      // What is selected when somebody begins to speak is what the words replace.
+      r.over = r.doc === app.editor.current ? app.editor.selected() : null;
+    }
     r.chunk.push(piece);
     r.length += ms;
     r.quiet = speaking ? 0 : r.quiet + ms;
@@ -168,11 +178,12 @@ export function createDictation(app) {
   function flush() {
     const r = recording;
     if (!r) return;
-    const { chunk } = r;
+    const { chunk, over } = r;
     r.chunk = [];
+    r.over = null;
     r.quiet = r.length = 0;
     const voiced = chunk.reduce((n, p) => n + (p.speaking ? p.ms : 0), 0);
-    if (voiced >= MIN_VOICE_MS) send(toWav(chunk.map((p) => p.samples), r.ctx.sampleRate), settled(r.doc, r.lang, instructing));
+    if (voiced >= MIN_VOICE_MS) send(toWav(chunk.map((p) => p.samples), r.ctx.sampleRate), { ...settled(r.doc, r.lang, instructing), over });
   }
 
   function stop() {

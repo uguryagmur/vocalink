@@ -281,6 +281,32 @@ fn writing_is_cancelled_by_the_name_of_its_job() {
 
 #[test]
 #[cfg(unix)]
+fn a_pause_is_only_looked_at_on_this_computer() {
+    let server = Server::start(&script(&[r#"{"scores":[-9.5,-2]}"#, r#"{"scores":[-1]}"#]));
+    let pause = |model: &str, options: &[&str]| {
+        let body = json!({ "model": model, "before": "She walked to the", "options": options, "job": "join1" });
+        server.post("/api/assistant/join", &body)
+    };
+    let two = [". Harbour", " harbour"];
+    let (status, reply) = pause(MODEL, &two);
+    assert_eq!((status, &reply["scores"]), (200, &json!([-9.5, -2.0])));
+    // An answer that does not fit is none.
+    assert_eq!(pause(MODEL, &two).0, 400);
+    let asked = server.asked();
+    assert!(asked.contains(r#""op":"likely""#), "{asked}");
+    let long = "x".repeat(20_000);
+    for (model, options) in [
+        ("cloud", &two[..]),
+        (MODEL, &two[..1]),
+        (MODEL, &[long.as_str(), "x"]),
+    ] {
+        assert_eq!(pause(model, options).0, 400, "{model}");
+    }
+    assert_eq!(server.asked(), asked);
+}
+
+#[test]
+#[cfg(unix)]
 fn the_cloud_is_not_asked_without_leave() {
     let server = Server::start("exit 0\n");
     let (status, reply) = server.heard("Save.", "cloud");
@@ -319,6 +345,23 @@ fn a_real_model_tells_an_instruction_from_the_story() {
     let story = decide("Remove the last three sentences, said the editor.");
     assert!(story[0]["calls"].is_null(), "{story}");
     let job = assistant.job("text");
+    let goes_on = |before: &str, options: [&str; 2]| {
+        let options = options.map(String::from);
+        assistant.likely(&model, before, &options, &job).unwrap()
+    };
+    let pause = || {
+        goes_on(
+            "She walked slowly to the",
+            [". Old harbour", " old harbour"],
+        )
+    };
+    let first_pause = pause();
+    assert!(first_pause[1] > first_pause[0] + 2.0, "{first_pause:?}");
+    let end = goes_on(
+        "The rain had stopped",
+        [". Nobody was on", " nobody was on"],
+    );
+    assert!(end[0] > end[1], "{end:?}");
     let context = json!({});
     let write = |instruction, text, attempt, job| {
         let rewrite = Rewrite {
@@ -343,6 +386,9 @@ fn a_real_model_tells_an_instruction_from_the_story() {
     let say = "say this in other words";
     let first = write(say, old, 1, &job).unwrap();
     assert_ne!(write(say, old, 2, &job).unwrap(), first);
+    // Nothing of all that was asked in between is carried along.
+    assert_eq!(write(say, old, 1, &job).unwrap(), first);
+    assert_eq!(pause(), first_pause);
     // Too long is refused before writing.
     let began = Instant::now();
     let long = "Yağmur durmuştu ve yol bomboştu; kimse gelmedi. ".repeat(375);

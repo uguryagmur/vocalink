@@ -26,7 +26,9 @@ export const PAPERS = [["a4", "A4"], ["letter", "US Letter"], ["a5", "A5"], ["b5
 export const RECORDINGS = [["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["0", "Always"]];
 const percent = (z) => [z, Math.round(z * 100) + " %"];
 export const LARGER = ["1", "1.25", "1.5", "1.75", "2"].map(percent);
-export const ZOOMS = ["0.85", "1", "1.15", "1.3", "1.5"].map(percent);
+export const ZOOMS = ["0.5", "0.7", "0.85", "1", "1.15", "1.3", "1.5", "2", "2.5", "3"].map(percent);
+// With the one set in the status bar, which goes in smaller steps.
+export const zoomsWith = (own) => (ZOOMS.some(([z]) => +z === +own) ? ZOOMS : [...ZOOMS, percent(own)].sort((a, b) => a[0] - b[0]));
 const SWITCH = [["on", "On"], ["off", "Off"]];
 const plain = (list) => list.map((v) => [String(v), String(v)]);
 // With the one in use, which a file can bring along.
@@ -97,6 +99,7 @@ export const options = [
 
   // ---------------------------------------------------------------- voice
   toggle("punctuation", "Spoken punctuation", "voice", "commands", "commands", "1"),
+  toggle("join", "Go on with a sentence after a pause", "voice", "join", "join", "1", { about: "takes away the full stop and the capital that speech recognition puts at a pause" }),
   toggle("instructions", "Instructions by voice", "voice", "instructions", "instructions", "1"),
   toggle("review", "Show changes before using them", "voice", "review", "review", "1", { about: "ask before new wording is used" }),
   { id: "recordings", title: "Keep recordings", section: "voice", fields: ["recordings"], effect: "document", about: "for how many days; 0 is always",
@@ -163,7 +166,11 @@ export async function valueFor(app, option, asked) {
     const all = values.map(([v]) => v);
     const step = option.steps?.indexOf(value) ?? -1;
     if (step >= 0) {
-      const at = all.indexOf(option.get(app)) + (step ? 1 : -1);
+      const own = option.get(app);
+      const here = all.indexOf(own);
+      // A size set in the status bar can lie between two of the list.
+      const next = step ? all.findIndex((v) => +v > +own) : all.findLastIndex((v) => +v < +own);
+      const at = here >= 0 ? here + (step ? 1 : -1) : next;
       if (at < 0 || at >= all.length) throw new Error(`${option.title} is already ${step ? "at its largest" : "at its smallest"}.`);
       return all[at];
     }

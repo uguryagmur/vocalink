@@ -358,7 +358,7 @@ def test_flow(open_page):
     p.hear("“Listen,")
     n = len(p.fake.asked)
     p.hear("Delete the last sentence.")
-    equal("inside an open quotation it is the story", [p.texts()[0].endswith("Delete the last sentence."), len(p.fake.asked)], [True, n])
+    equal("inside an open quotation it is the story", [p.texts()[0].endswith("“Listen, delete the last sentence."), len(p.fake.asked)], [True, n])
     p.close()
 
 
@@ -410,7 +410,7 @@ def test_failures(open_page):
     check("an assistant that fails writes the words and says why",
           p.texts()[1].endswith("Delete it all now") and any("did not work: it broke" in m for m in p.messages()), [p.texts(), p.messages()])
     p.hear("Delete that too", {"calls": [], "warning": "the assistant did not work: no memory"})
-    check("so does its warning", p.texts()[1].endswith("Delete that too") and "The assistant did not work: no memory." in p.messages(), p.messages())
+    check("so does its warning", p.texts()[1].endswith("delete that too") and "The assistant did not work: no memory." in p.messages(), p.messages())
     p.hear("Plain words.", warning="the command helper did not work")
     check("a warning of the transcriber is shown", "The command helper did not work." in p.messages(), p.messages())
 
@@ -974,7 +974,7 @@ def test_offers_that_must_not_lose(open_page):
     p.hear("Remove that previous sentence.", back)
     p.js("editor.insertDictated('“He said')")
     p.hear("Yes, do it.")
-    equal("yes inside a quotation is story", p.texts(), ["One. Two. Remove that previous sentence. “He said Yes, do it."])
+    equal("yes inside a quotation is story", p.texts(), ["One. Two. Remove that previous sentence. “He said yes, do it."])
     p.open("One. Two.")
     p.hear("Remove that previous sentence.", back)
     p.js("editor.insertDictated('Typed.')")
@@ -1089,7 +1089,7 @@ def test_passages_are_sent_as_cut(open_page):
     p.fake.hold.clear()
     p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
     check("all written", p.js("app.dictation.finished()"))
-    check("in the order spoken", p.texts()[0].startswith("Delete the “last Second passage."), p.texts())
+    check("in the order spoken", p.texts()[0].startswith("Delete the “last second passage."), p.texts())
     equal("now both recordings are", p.js("log.done"), [1, 2])
     p.close()
 
@@ -1144,6 +1144,135 @@ def test_own_commands(open_page):
 
 def states(p):
     return p.js("log.events.filter(e => e[0] === 'dictation').map(e => e[1])")
+
+
+def test_pauses(open_page):
+    """A pause is not the end of a sentence."""
+    p = open_page()
+
+    def said(*passages, start="", lang="en", **how):
+        p.open(start, lang=lang)
+        for words in passages:
+            p.hear(words, **how)
+        return p.texts()
+
+    # Without a model: only on plain evidence.
+    equal("no sentence ends after 'the'", said("She walked to the.", "Old harbour at dawn."), ["She walked to the old harbour at dawn."])
+    equal("nor when speech goes on in small letters", said("She walked slowly.", "and never looked back."), ["She walked slowly and never looked back."])
+    equal("in doubt the stop stays", said("She walked slowly.", "The harbour was empty."), ["She walked slowly. The harbour was empty."])
+    equal("I stays large", said("He said that.", "I was wrong because.", "I'm old."), ["He said that. I was wrong because I'm old."])
+    equal("German nouns stay large", said("Er ging in das.", "Haus am See.", lang="de"), ["Er ging in das Haus am See."])
+    equal("other German words do not", said("Er blieb, weil.", "Er müde war.", lang="de"), ["Er blieb, weil er müde war."])
+    equal("Turkish letters", said("Eve geldi ve.", "Işığı yaktı.", lang="tr"), ["Eve geldi ve ışığı yaktı."])
+    equal("a question stays one", said("Did she go to the?", "Harbour at dawn."), ["Did she go to the? Harbour at dawn."])
+    p.open("")
+    p.hear("She walked to the.", raw="She walked to the period.")
+    p.hear("Harbour at dawn.")
+    equal("a stop said aloud stays", p.texts(), ["She walked to the. Harbour at dawn."])
+    p.open("She walked to the.")
+    p.hear("Harbour at dawn.")
+    equal("a stop that was typed stays", p.texts(), ["She walked to the. Harbour at dawn."])
+    p.open("")
+    p.hear("She walked to the.")
+    p.hear("")
+    p.hear("Harbour at dawn.")
+    equal("a cough in between changes nothing", p.texts(), ["She walked to the harbour at dawn."])
+    p.js("editor.undoDictated()")
+    equal("taken back, the stop is there again", p.texts(), ["She walked to the."])
+    p.js("app.prefs.set('join', '0')")
+    equal("switched off", said("She walked to the.", "Old harbour."), ["She walked to the. Old harbour."])
+    p.js("app.prefs.set('join', '1')")
+    check("no model was asked before it was loaded", not p.fake.paused, p.fake.paused)
+
+    # With one, which hears both sides.
+    p.js("app.assistant.join.ready(true)")
+    p.fake.joins = [", when the bell rang."]
+    equal("a comma where one belongs", said("She walked slowly.", "When the bell rang."), ["She walked slowly, when the bell rang."])
+    equal("what is asked", p.fake.paused[-1]["before"], "She walked slowly")
+    equal("the ways to go on", p.fake.paused[-1]["options"], [". When the bell rang.", ", when the bell rang.", " when the bell rang.", ", When the bell rang.", " When the bell rang."])
+    p.fake.joins = [" Ann at the gate."]
+    equal("a name stays large", said("She met.", "Ann at the gate."), ["She met Ann at the gate."])
+    p.fake.joins = [0]
+    equal("a new sentence", said("She walked slowly.", "The harbour was empty."), ["She walked slowly. The harbour was empty."])
+    count = len(p.fake.paused)
+    p.open("One.")
+    p.hear("Two.")
+    equal("nothing to ask after typed words", (p.texts(), len(p.fake.paused)), (["One. Two."], count))
+
+    # Typed on while the model thinks: its answer is about another place.
+    p.open("")
+    p.hear("She walked slowly.")
+    p.fake.hold.add("join")
+    p.js("() => { window.late = app.assistant.handle({docId: editor.current, lang: 'en', text: 'When it rang.', raw: 'When it rang.', action: null, warning: null}); }")
+    p.wait(lambda: p.fake.held)
+    p.keyboard.type(" Yes.")
+    p.fake.held.pop().fulfill(json={"scores": [-9, 0, -9, -9, -9]})
+    p.js("late")
+    equal("typing goes first", p.texts(), ["She walked slowly. Yes. When it rang."])
+    # It never answers: the words come all the same.
+    p.open("")
+    p.hear("She walked slowly.")
+    p.hear("When it rang.")
+    equal("too slow, so as it was heard", p.texts(), ["She walked slowly. When it rang."])
+    check("and the question is cancelled", p.fake.cancelled and p.fake.cancelled[-1][1].startswith("join"), p.fake.cancelled)
+    p.fake.hold.clear()
+    p.fake.held.clear()
+    p.close()
+
+
+def test_selection_replaced(open_page):
+    """What was selected when somebody began to speak is what the words replace."""
+    p = open_page()
+
+    def over(text, start, end, words, lang="en"):
+        p.open(text, lang=lang)
+        p.js("([a, b]) => editor.select({from: 1 + a, to: 1 + b})", [start, end])
+        p.js("(p) => app.assistant.handle({docId: editor.current, lang: app.lang, action: null, warning: null, over: editor.selected(), ...p})", {"text": words, "raw": words})
+        return p.texts()
+
+    line = "The old man sat by the fire."
+    equal("in the middle of a sentence", over(line, 4, 11, "Young woman."), ["The young woman sat by the fire."])
+    p.js("editor.undoDictated()")
+    equal("one step brings the words back", p.texts(), [line])
+    equal("and they are selected again", p.js("editor.selected() && [editor.selected().from, editor.selected().to]"), [5, 12])
+    equal("before a full stop there is one", over(line, 16, 27, "In the kitchen."), ["The old man sat in the kitchen."])
+    equal("a whole sentence", over(line, 0, len(line), "Nobody was there."), ["Nobody was there."])
+    equal("a name for a name", over("Yesterday Ann came home.", 10, 13, "Peter."), ["Yesterday Peter came home."])
+    p.keyboard.press("ControlOrMeta+z")
+    equal("undo does the same", p.texts(), ["Yesterday Ann came home."])
+
+    p.open(block("He was ", {"text": "very", "b": True}, " tired."))
+    p.js("editor.select({from: 8, to: 12})")
+    p.js("app.assistant.handle({docId: editor.current, lang: 'en', text: 'So.', raw: 'So.', action: null, warning: null, over: editor.selected()})")
+    equal("new words look like the old", [(r["text"], bool(r.get("b"))) for r in p.blocks()[0]["runs"]], [("He was ", False), ("so", True), (" tired.", False)])
+
+    p.open("One two three.")
+    p.js("editor.select({from: 5, to: 8})")
+    p.js("""async () => { const over = editor.selected(); editor.select({from: 9, to: 14});
+        await app.assistant.handle({docId: editor.current, lang: 'en', text: 'Four', raw: 'Four', action: null, warning: null, over}); }""")
+    check("what is selected only later is not replaced", "two" in p.texts()[0] and "three" in p.texts()[0], p.texts())
+
+    long = " ".join(f"word{i}" for i in range(40)) + "."
+    p.open(long)
+    p.js("editor.select({from: 1, to: %d})" % (len(long) + 1))
+    p.js("app.assistant.handle({docId: editor.current, lang: 'en', text: 'Gone.', raw: 'Gone.', action: null, warning: null, over: editor.selected()})")
+    check("many words do not go in silence", any("40 selected words were replaced" in m for m in p.messages()), p.messages())
+    p.press("Undo")
+    equal("and come back", p.texts(), [long])
+    p.close()
+
+
+@chromium_only(NO_MICROPHONE)
+def test_selection_by_microphone(open_page):
+    p = open_page()
+    p.open("The old man sat.")
+    p.js("editor.select({from: 5, to: 12})")
+    p.fake.replies = ["Young girl.", "Then she left."]
+    p.js("app.dictation.toggle()")
+    p.wait("editor.blocks()[0].runs.map(r => r.text).join('').includes('young girl')")
+    p.js("app.dictation.toggle()")
+    check("the first passage replaces, the next goes on", p.texts()[0].startswith("The young girl") and "old man" not in p.texts()[0], p.texts())
+    p.close()
 
 
 @chromium_only(NO_MICROPHONE)
@@ -1202,7 +1331,7 @@ def test_order_and_switching(open_page):
     p.fake.held.pop().fulfill(json={"calls": [], "warning": None})
     check("all written", p.js("app.dictation.finished()"))
     text = p.texts()[0]
-    check("in the order they were spoken", text.startswith("Delete the last thing Second passage."), text)
+    check("in the order they were spoken", text.startswith("Delete the last thing second passage."), text)
 
     # A passage spoken in one document arrives when another is shown.
     p.open(title="C")

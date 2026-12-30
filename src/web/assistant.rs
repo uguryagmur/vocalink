@@ -35,6 +35,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/assistant", post(decide))
         .route("/api/assistant/write", post(write))
         .route("/api/assistant/prepare", post(prepare))
+        .route("/api/assistant/join", post(join))
         .route("/api/assistant/jobs/{job}", delete(cancel))
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
@@ -331,6 +332,36 @@ async fn prepare(State(app): Shared, Json(q): Json<Prepare>) -> Reply<Json<Value
     })
     .await?;
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Pause {
+    model: String,
+    before: String,
+    options: Vec<String>,
+    #[serde(default)]
+    job: String,
+}
+
+/// Which way of going on after a pause in dictation reads like something that
+/// somebody wrote. Asked at every pause, so never of a service on the internet.
+async fn join(State(app): Shared, Json(q): Json<Pause>) -> Reply<Json<Value>> {
+    let scores = blocking(app, move |app| {
+        let short = |text: &String| (1..=CONTEXT).contains(&text.chars().count());
+        ensure!(
+            short(&q.before) && (2..=8).contains(&q.options.len()) && q.options.iter().all(short),
+            "this is no pause between two passages"
+        );
+        match model(app, &q.model)? {
+            Model::Local(path) => {
+                let job = app.assistant.job(&q.job);
+                app.assistant.likely(&path, &q.before, &q.options, &job)
+            }
+            Model::Cloud => bail!("pauses are only looked at on this computer"),
+        }
+    })
+    .await?;
+    Ok(Json(json!({ "scores": scores })))
 }
 
 async fn decide(State(app): Shared, Json(heard): Json<Heard>) -> Reply<Json<Value>> {

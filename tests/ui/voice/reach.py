@@ -23,7 +23,7 @@ MEASURED = "fbb9814c770ce70abbc4ad4bbb4f17fa675227bd204ad8c5cbe4bb077766ebcc"
 # The settings whose values are the app's own, the same for everybody: only these
 # may be told to a service. A new one is added here, or marked `private` in
 # core/options.js.
-THE_APPS_OWN = """punctuation instructions review recordings rate theme interface_size zoom selection_bar focus typewriter
+THE_APPS_OWN = """punctuation join instructions review recordings rate theme interface_size zoom selection_bar focus typewriter
     monospace sidebar goal paper orientation word_keys""".split()
 # The settings whose values a service is told.
 TOLD = """import('/js/actions.js').then(a => a.others(app, true)).then(l => l

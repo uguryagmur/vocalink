@@ -151,6 +151,7 @@ last (`speeds.json`), else a guess from the catalog scaled by cores.
 | `GET /api/recordings`, `GET`, `DELETE /api/recordings/{doc}/{n}` | those not delivered `[{doc, n, title, at, seconds, state: waiting\|failed\|empty}]`; the WAV |
 | `GET /api/voices?lang=`, `POST /api/speak` `{text, lang, voice, rate}` | voices; a WAV |
 | `POST /api/assistant` `{utterance, lang, model, tools, context, sure?, other?, what?, state?, once?}` | `{parts, calls, warning}`; see below |
+| `POST /api/assistant/join` `{model, before, options, job}` | `{scores}`: how probable each way to go on after a pause is; only a model on this computer |
 | `POST /api/assistant/prepare` `{model, tools}` | loads the model and reads the tools (up to a minute) |
 | `POST /api/assistant/write` `{instruction, text, lang, model, context, job?, attempt?, once?}` | `{text}`; `attempt` 2 and up gives another wording |
 | `DELETE /api/assistant/jobs/{job}` | cancels |
@@ -209,6 +210,7 @@ line. It says `{"ready": true}` or `{"error"}` first.
 | `fill` | `instruction, text, schema` | `{value}` in the schema |
 | `edit` | `instruction, examples, text, schema` | `{value}` |
 | `choose` | `instruction, examples, texts, options` | `{scores}`: for each text, logarithms |
+| `likely` | `before, options` | `{scores}`: how probable each text is after `before`, logarithms; nothing is written |
 | `count` | `text` | `{tokens}` |
 | `measure` | | `{read, write}` in tokens per second |
 | `cancel` | | every question sent before it answers `{cancelled: true}` |
@@ -262,8 +264,14 @@ Plain JavaScript modules, no build step. `ui/vendor` holds ProseMirror and Merma
 | `editor/{markdown,format,lists,diagram,targets,dictated,highlights,changes}.js` | rendered Markdown lines, formatting, lists, Mermaid pictures (`<img>`), targets, spoken text, marks for find and reading, suggestions |
 | `actions.js`, `actions/*.js` | **the one list of everything the user can do**: used by buttons, keys, palette and voice |
 | `voice/dictation.js`, `reading.js`, `recordings.js`, `quiet.js` | microphone, read aloud, sound files (2 h, 1 GB), where to cut |
+| `voice/join.js` | whether a pause ended the sentence: takes away the full stop and the capital that only the speech model put (`experiments/joins`) |
+| `shell/zoom.js` | the size of the page, in the status bar |
 | `voice/{assistant,intent,parts,review,own,names,diagram}.js`, `phrases/` | instructions with and without a model, rewrites shown first, own commands, diagrams |
 | `shell/*.js` | tabs, sidebar, palette, find, settings, setup, models; `saving.js`, `kept.js` (trash, recordings), `editing.js`, `rulesets.js` |
+
+What is selected when somebody begins to speak is what the words replace
+(`editor.selected()`, given back to `insertDictated` as `over`); a selection made
+later is left alone.
 
 A passage is stored as soon as it is cut, then transcribed; sound that could not be
 stored stays in the page with "Try again". Interface size is CSS zoom on the root.
