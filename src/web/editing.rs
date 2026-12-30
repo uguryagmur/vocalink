@@ -5,6 +5,7 @@ use crate::{
     assistant::Assistant,
     editing::{Decided, Editing, Patch, Strategy, Tools, Wish, OPEN, OTHER},
     fault::Fault,
+    models,
 };
 use anyhow::{Context, Result};
 use axum::{
@@ -37,6 +38,7 @@ pub fn routes(jobs: Jobs) -> Router<Arc<App>> {
             "/api/docs/{id}/editing",
             get(progress).post(begin).delete(stop),
         )
+        .route("/api/docs/{id}/editing/notes", get(notes))
         .route("/api/docs/{id}/editing/estimate", post(estimate))
         .route("/api/docs/{id}/editing/decide", post(decide))
         .route("/api/docs/{id}/editing/pause", post(pause))
@@ -121,8 +123,14 @@ async fn blocking<T: Send + 'static>(
 
 async fn overview(State(app): Shared, Extension(jobs): Known) -> Reply<Json<Value>> {
     let found = blocking(app, jobs, |app, editing| {
-        let strategies =
-            Strategy::ALL.map(|s| json!({ "id": s.id(), "name": s.name(), "about": s.about() }));
+        let strategies = Strategy::ALL.map(|s| {
+            // The one model it works with, if there is only one.
+            let needs = s.needs().and_then(|id| models::spec(id).ok());
+            let needs = needs.map(
+                |m| json!({ "id": m.id, "name": m.name, "downloaded": app.models.downloaded(m) }),
+            );
+            json!({ "id": s.id(), "name": s.name(), "about": s.about(), "needs": needs })
+        });
         Ok(json!({
             "strategies": strategies,
             "rulesets": editing.rulesets.all(),
@@ -157,6 +165,15 @@ async fn delete(
     Path(id): Path<String>,
 ) -> Reply<Json<Value>> {
     let work = move |_: &App, editing: &Editing| Ok(json!(editing.rulesets.delete(&id)?));
+    Ok(Json(blocking(app, jobs, work).await?))
+}
+
+async fn notes(
+    State(app): Shared,
+    Extension(jobs): Known,
+    Path(id): Path<String>,
+) -> Reply<Json<Value>> {
+    let work = move |app: &App, editing: &Editing| editing.notes(&app.store, &id);
     Ok(Json(blocking(app, jobs, work).await?))
 }
 

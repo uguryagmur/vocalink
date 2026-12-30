@@ -2,7 +2,10 @@
 //! they are spelled, the spelling variant, the quotation marks and dashes. Each
 //! question gets only the notes that concern its piece.
 
-use super::text::{tokens, words};
+use super::{
+    story::{Digest, Fact, Told},
+    text::tokens,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -18,15 +21,11 @@ pub struct Notes {
     pub habits: Vec<String>,
     /// The spelling of an English text, when it is clear.
     pub british: Option<bool>,
-    /// `thorough`: what happens, in order.
+    /// What happens, piece by piece, and in fewer words (`story.rs`).
     pub story: Vec<Told>,
-}
-
-/// What happens up to a piece, and after the one before.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Told {
-    pub piece: usize,
-    pub text: String,
+    pub digests: Vec<Digest>,
+    /// What must stay true of people and things.
+    pub facts: Vec<Fact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -255,6 +254,8 @@ impl Notes {
             habits: habits(&whole, british),
             british,
             names,
+            digests: Vec::new(),
+            facts: Vec::new(),
             story: Vec::new(),
         }
     }
@@ -296,36 +297,6 @@ impl Notes {
         out.join("\n")
     }
 
-    /// The story so far, before piece `n`, for `thorough`.
-    pub fn told_before(&self, n: usize) -> String {
-        let so_far: Vec<&str> = self
-            .story
-            .iter()
-            .filter(|t| t.piece < n)
-            .map(|t| t.text.as_str())
-            .collect();
-        match so_far.is_empty() {
-            true => String::new(),
-            false => format!("What happened before: {}", so_far.join(" ")),
-        }
-    }
-
-    /// The older half of the story, when all of it is longer than `most`
-    /// words: it has to become shorter.
-    pub fn too_long(&self, most: usize) -> Option<&[Told]> {
-        let all: usize = self.story.iter().map(|t| words(&t.text)).sum();
-        (all > most && self.story.len() > 1).then(|| &self.story[..self.story.len().div_ceil(2)])
-    }
-
-    /// `short` in the place of the first `count` entries.
-    pub fn shorten(&mut self, count: usize, short: String) {
-        let old: Vec<Told> = self.story.drain(..count).collect();
-        if let Some(last) = old.last() {
-            let piece = last.piece;
-            self.story.insert(0, Told { piece, text: short });
-        }
-    }
-
     /// As the user could read it in `memory.md`.
     pub fn markdown(&self) -> String {
         let mut out = String::from("# Notes for this text\n");
@@ -347,6 +318,19 @@ impl Notes {
             out += "\n\n## What happens\n";
             for part in &self.story {
                 out += &format!("\n- {}", part.text);
+            }
+        }
+        if !self.facts.is_empty() {
+            out += "\n\n## People and things\n";
+            let mut by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for fact in &self.facts {
+                let all = by.entry(&fact.who).or_default();
+                if !all.contains(&fact.fact.as_str()) {
+                    all.push(&fact.fact);
+                }
+            }
+            for (who, facts) in by {
+                out += &format!("\n- {who}: {}", facts.join("; "));
             }
         }
         out + "\n"

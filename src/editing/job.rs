@@ -4,7 +4,9 @@
 use super::{
     check::Found,
     notes::Notes,
+    queries::{Query, QUESTION},
     rules::{Ruleset, Strategy},
+    settled::{self, Settled},
     text::{self, Part},
 };
 use crate::{
@@ -57,16 +59,21 @@ impl Change {
     pub fn place(&self) -> Range<usize> {
         self.at..self.at + self.old.len()
     }
+
+    /// It asks the author something; its new words are the old ones.
+    pub fn is_question(&self) -> bool {
+        self.kind == QUESTION
+    }
 }
 
 /// What the pieces are being read for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Round {
-    /// What happens in the text: `thorough` only.
+    /// What happens in the text, for the strategies that read first.
     Story,
     Changes,
-    /// The pieces that changed, once more: `thorough` only.
+    /// The pieces that changed, once more.
     Again,
 }
 
@@ -102,6 +109,18 @@ pub struct Progress {
     /// What the second look did not want: not to be asked again.
     #[serde(default)]
     pub doubted: Vec<Change>,
+    /// How often the pieces that changed were gone over again, and the last change
+    /// before the round that is looked at, and before this one: only what the
+    /// round before has changed is read anew.
+    #[serde(default)]
+    pub again: usize,
+    #[serde(default)]
+    pub seen: usize,
+    #[serde(default)]
+    pub round_from: usize,
+    /// What the author decided about earlier suggestions for this document.
+    #[serde(default)]
+    pub settled: Vec<Settled>,
     /// Time spent on `spent_on` of the work, to tell how much is left.
     pub seconds: f64,
     pub spent_on: f64,
@@ -139,6 +158,7 @@ pub fn seconds(words: usize, strategy: Strategy, read: f64, write: f64) -> f64 {
         Strategy::Quick => (1.6, 0.3),
         Strategy::Careful => (2.5, 0.3),
         Strategy::Thorough => (5.0, 0.6),
+        Strategy::House => (9.0, 0.8),
     };
     words as f64 * (reads / read.max(0.1) + writes / write.max(0.1))
 }
@@ -181,7 +201,7 @@ pub fn placed_back(
 }
 
 impl Progress {
-    pub fn begin(doc: Doc, wish: Wish, rules: Ruleset) -> Result<Progress> {
+    pub fn begin(doc: Doc, wish: Wish, rules: Ruleset, settled: Vec<Settled>) -> Result<Progress> {
         let blocks = range(&doc, wish.from, wish.to);
         let pieces = text::pieces(&doc, blocks.clone(), text::PIECE);
         ensure!(!pieces.is_empty(), "there is nothing to edit in this text");
@@ -207,9 +227,9 @@ impl Progress {
             began: now_ms(),
             lang: doc.settings.lang,
             rules,
-            round: match wish.strategy {
-                Strategy::Thorough => Round::Story,
-                _ => Round::Changes,
+            round: match wish.strategy.reads_first() {
+                true => Round::Story,
+                false => Round::Changes,
             },
             strategy: wish.strategy,
             model: wish.model,
@@ -224,6 +244,10 @@ impl Progress {
             notes,
             changes: Vec::new(),
             doubted: Vec::new(),
+            again: 0,
+            seen: 0,
+            round_from: 0,
+            settled,
             seconds: 0.0,
             spent_on: 0.0,
         })
@@ -241,6 +265,14 @@ impl Progress {
         match (self.strategy, self.round) {
             (Strategy::Thorough, Round::Story) => 0.15 * part,
             (Strategy::Thorough, Round::Changes) => 0.15 + 0.55 * part,
+            (Strategy::House, Round::Story) => 0.2 * part,
+            (Strategy::House, Round::Changes) => 0.2 + 0.45 * part,
+            (Strategy::House, Round::Again) if self.is_proof() => 0.65 + 0.25 * part,
+            // Nobody knows how many rounds follow: each takes half of the rest.
+            (Strategy::House, Round::Again) => {
+                let before = 0.5f64.powi(self.again.saturating_sub(2) as i32);
+                0.9 + 0.1 * (1.0 - before * (1.0 - 0.5 * part))
+            }
             (_, Round::Again) => 0.7 + 0.3 * part,
             _ => part,
         }
@@ -251,10 +283,15 @@ impl Progress {
         self.changes.iter().filter(open).count()
     }
 
+    fn last(&self) -> usize {
+        self.changes.last().map_or(0, |c| c.id)
+    }
+
     /// The changes to a part of a block that were not refused, in order.
     pub fn standing(&self, part: &Part) -> Vec<&Change> {
         let inside = |c: &&Change| {
             c.p == part.block
+                && !c.is_question()
                 && c.at >= part.from
                 && c.place().end <= part.to
                 && c.state != Decision::Rejected
@@ -281,7 +318,7 @@ impl Progress {
                 continue;
             }
             let change = Change {
-                id: self.changes.last().map_or(1, |c| c.id + 1),
+                id: self.last() + 1,
                 p: part.block,
                 at: place.start,
                 old: self.texts[part.block][place].to_string(),
@@ -297,6 +334,51 @@ impl Progress {
             };
             list.push(change);
         }
+    }
+
+    /// Takes in what the author is asked about a part. Where a change stands in the
+    /// words that are asked about, the longest rest of them will do.
+    pub fn ask(&mut self, part: &Part, query: Query) {
+        let from = query.place.start + part.from;
+        let text = &self.texts[part.block];
+        let taken = |word: &Range<usize>| {
+            let touches =
+                |c: &Change| c.p == part.block && c.at <= word.end && word.start <= c.place().end;
+            self.changes.iter().any(touches)
+        };
+        let (mut best, mut run) = (0..0, 0..0);
+        let mut at = from;
+        for word in text[from..query.place.end + part.from].split_inclusive(char::is_whitespace) {
+            let place = at..at + word.trim_end().len();
+            at += word.len();
+            if taken(&place) {
+                run = 0..0;
+                continue;
+            }
+            run = if run.is_empty() {
+                place.start
+            } else {
+                run.start
+            }..place.end;
+            if run.len() > best.len() {
+                best = run.clone();
+            }
+        }
+        // Dealt with in an earlier job.
+        if best.is_empty() || settled::decided(self, text, &best, &text[best.clone()]) {
+            return;
+        }
+        let words = text[best.clone()].to_string();
+        self.changes.push(Change {
+            id: self.last() + 1,
+            p: part.block,
+            at: best.start,
+            old: words.clone(),
+            new: words,
+            kind: QUESTION.into(),
+            why: query.text,
+            state: Decision::Open,
+        });
     }
 
     /// On to the next piece, and after the last one to the next round.
@@ -315,10 +397,15 @@ impl Progress {
                 self.skipped.clear();
                 self.round = Round::Changes;
             }
-            (Strategy::Thorough, Round::Changes) => {
+            // Until a round has changed nothing.
+            (strategy, _) if self.again < strategy.rereads() => {
                 self.round = Round::Again;
+                self.again += 1;
+                self.seen = self.round_from;
+                self.round_from = self.last();
                 self.next_changed();
                 if self.next >= self.pieces.len() {
+                    self.again -= 1;
                     self.state = State::Done;
                 }
             }
@@ -326,9 +413,19 @@ impl Progress {
         }
     }
 
+    /// The first time a publishing house goes over a text again it reads all of it,
+    /// as the proofreader who comes after the editor.
+    pub fn is_proof(&self) -> bool {
+        self.strategy == Strategy::House && self.round == Round::Again && self.again == 1
+    }
+
     pub fn next_changed(&mut self) {
+        if self.is_proof() {
+            return;
+        }
         while let Some(piece) = self.pieces.get(self.next) {
-            if piece.iter().any(|part| !self.standing(part).is_empty()) {
+            let new = |c: &&Change| c.id > self.seen;
+            if piece.iter().any(|part| self.standing(part).iter().any(new)) {
                 break;
             }
             self.next += 1;
@@ -374,6 +471,8 @@ impl Progress {
             "ruleset": self.rules.id,
             "strategy": self.strategy,
             "model": self.model,
+            "round": self.round,
+            "again": self.again,
             "words": words,
             "done": (words as f64 * share).round() as usize,
             "seconds_left": match self.state {

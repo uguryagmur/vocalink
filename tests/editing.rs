@@ -17,6 +17,8 @@ use std::{
 use vocalink::models::{self, Models};
 
 const MODEL: &str = "gemma-4-e4b";
+/// The only one that edits as a publishing house does.
+const LARGE: &str = "qwen4-35b-a3b";
 
 /// Notes what it is asked, and wants "It was teh" to be "It was the". Files in
 /// its folder make it misbehave; "Nonsense" and "Deadly" in a text do as well.
@@ -27,6 +29,13 @@ while read -r line; do
     printf '%s\n' "$line" >> "$here/asked"
     [ -e "$here/dead" ] && exit 1
     case $line in
+    *'"op":"edit"'*'"facts"'*) echo '{"value":{"note":"Agnes comes.","facts":[{"who":"Agnes","fact":"has green eyes."},{"who":"Nobody","fact":"is there"}]}}' ;;
+    *'"op":"edit"'*'"questions"'*)
+        case $line in
+        *'[1] Her eyes'*) echo '{"value":{"questions":[{"at":1,"words":"eyes of Agnes were blue","question":"They were green before. Which is right?"},{"at":1,"words":"not there","question":"What is this?"}]}}' ;;
+        *) echo '{"value":{"questions":[]}}' ;;
+        esac ;;
+    *'"op":"choose"'*'The question, about'*) echo '{"scores":[[0,-9,-9]]}' ;;
     *'"op":"edit"'*'"note"'*) echo '{"value":{"note":"Something happens."}}' ;;
     *'"op":"edit"'*Nonsense*) echo '{"value":{"changes":"none"}}' ;;
     *'"op":"edit"'*Deadly*) exit 1 ;;
@@ -115,19 +124,27 @@ fn run(dir: &Path) -> (Child, u16, String) {
 
 impl App {
     fn start() -> App {
+        App::with(&[MODEL])
+    }
+
+    fn with(models: &[&str]) -> App {
         let dir = Temp::new();
         fs::create_dir_all(dir.0.join("bin")).unwrap();
         fs::copy(BIN, dir.0.join("bin/vocalink")).unwrap();
         // The shell in the place of the helper, the script in that of the model.
         let shell = dir.0.join("bin/vocalink-assistant");
         std::os::unix::fs::symlink("/bin/sh", shell).unwrap();
-        let spec = models::spec(MODEL).unwrap();
-        let file = Models::new(dir.0.join("models")).path(spec);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, HELPER).unwrap();
-        // A file of the right size counts as downloaded.
-        let handle = File::options().write(true).open(&file).unwrap();
-        handle.set_len(spec.files[0].bytes).unwrap();
+        for spec in models.iter().map(|id| models::spec(id).unwrap()) {
+            let first = Models::new(dir.0.join("models")).path(spec);
+            fs::create_dir_all(first.parent().unwrap()).unwrap();
+            for (n, file) in spec.files.iter().enumerate() {
+                let path = first.with_file_name(file.name());
+                fs::write(&path, if n == 0 { HELPER } else { "" }).unwrap();
+                // A file of the right size counts as downloaded.
+                let handle = File::options().write(true).open(&path).unwrap();
+                handle.set_len(file.bytes).unwrap();
+            }
+        }
         let (child, port, secret) = run(&dir.0);
         App {
             child,
@@ -173,7 +190,8 @@ impl App {
     }
 
     fn edit(&self, doc: &str, strategy: &str) -> Value {
-        let wish = json!({ "ruleset": "proofreading", "strategy": strategy, "model": MODEL });
+        let model = if strategy == "house" { LARGE } else { MODEL };
+        let wish = json!({ "ruleset": "proofreading", "strategy": strategy, "model": model });
         self.send("POST", &format!("{doc}/editing"), wish)
     }
 
@@ -208,9 +226,12 @@ impl App {
         text.lines().map(str::to_string).collect()
     }
 
-    /// Everything in the folder of the jobs.
+    /// The jobs with files.
     fn left(&self) -> usize {
-        fs::read_dir(self.file("data/editing")).map_or(0, |d| d.count())
+        let dirs = fs::read_dir(self.file("data/editing")).unwrap().flatten();
+        let files = ["progress.json", "memory.md", "prompt.md"];
+        dirs.filter(|d| files.iter().any(|f| d.path().join(f).exists()))
+            .count()
     }
 
     fn wait_for_question(&self) {
@@ -244,8 +265,14 @@ fn a_text_is_edited_and_decided() {
         .iter()
         .map(|s| &s["id"])
         .collect();
-    assert_eq!(ids, ["careful", "quick", "thorough"]);
-    assert_eq!(about["rulesets"].as_array().unwrap().len(), 6);
+    assert_eq!(ids, ["careful", "quick", "thorough", "house"]);
+    let needs = &about["strategies"][3]["needs"];
+    assert_eq!(
+        (&needs["id"], &needs["downloaded"]),
+        (&json!(LARGE), &json!(false))
+    );
+    assert_eq!(about["strategies"][0]["needs"], Value::Null);
+    assert_eq!(about["rulesets"].as_array().unwrap().len(), 8);
     for rules in about["rulesets"].as_array().unwrap() {
         assert!(["id", "name", "about", "text", "level"]
             .iter()
@@ -389,6 +416,104 @@ fn a_thorough_job_reads_first_and_looks_again() {
     );
     assert!(asked.last().unwrap().contains("[1] It was the end."));
     assert!(of("What happened before: Something happens.") >= 1);
+}
+
+#[test]
+fn a_publishing_house_keeps_notes_asks_and_reads_until_nothing_is_found() {
+    let app = App::with(&[MODEL, LARGE]);
+    let mut blocks = vec![long("It was teh day when Agnes came.")];
+    blocks.extend((1..8).map(|n| long(&format!("Page {n}."))));
+    blocks.push(long("Her eyes, the eyes of Agnes were blue."));
+    let blocks: Vec<&str> = blocks.iter().map(String::as_str).collect();
+    let doc = app.document("rich", &blocks);
+    let editing = format!("{doc}/editing");
+    let small = json!({ "ruleset": "proofreading", "strategy": "house", "model": MODEL });
+    let (status, reply) = app.try_send("POST", &editing, &small);
+    assert_eq!(status, 400);
+    assert!(
+        reply["error"].as_str().unwrap().contains("Qwen4"),
+        "{reply}"
+    );
+    app.edit(&doc, "house");
+    let done = app.ended(&doc, "done");
+    let changes = done["changes"].as_array().unwrap();
+    let told = |c: &Value| (c["kind"].clone(), c["old"].clone(), c["new"].clone());
+    let blue = json!("eyes of Agnes were blue");
+    assert_eq!(
+        changes.iter().map(told).collect::<Vec<_>>(),
+        [
+            (json!("spelling"), json!("teh"), json!("the")),
+            (json!("question"), blue.clone(), blue)
+        ]
+    );
+    // The proofreader found nothing: there is no other round.
+    assert_eq!((&done["again"], &done["done"]), (&json!(1), &done["words"]));
+    let asked = app.asked();
+    let of = |what: &str| asked.iter().filter(|a| a.contains(what)).count();
+    // Nine notes and a digest of the first six; nine pieces, and all of them once
+    // more by the proofreader; each looked at once for contradictions.
+    assert_eq!(
+        (of("\"facts\""), of("These are notes"), of("\"changes\"")),
+        (9, 1, 18)
+    );
+    assert_eq!(of("\"questions\""), 9);
+    // Every second look comes with its examples.
+    let looks: Vec<_> = asked.iter().filter(|a| a.contains("\"choose\"")).collect();
+    assert!(!looks.is_empty() && looks.iter().all(|a| a.contains("\"examples\":[[")));
+    let last = asked.iter().rfind(|a| a.contains("\"questions\"")).unwrap();
+    // The digest, two notes after it, and what is known of her: once, not of others.
+    let before = "What happened before: Something happens. Agnes comes. Agnes comes.";
+    assert!(last.contains(before), "{last}");
+    assert!(
+        last.contains("said earlier: Agnes: has green eyes.\\n"),
+        "{last}"
+    );
+    assert!(of("publishing house, and this text will be printed") == 18);
+    let notes = app.get(&format!("{editing}/notes"));
+    let notes = notes["markdown"].as_str().unwrap();
+    assert!(
+        notes.contains("- Agnes: has green eyes") && !notes.contains("Nobody"),
+        "{notes}"
+    );
+    // The notes grow with the book, a question does not.
+    let long = |a: &&String| a.contains("\"changes\"");
+    let sizes: Vec<usize> = asked.iter().filter(long).map(String::len).collect();
+    assert!(
+        sizes.iter().max().unwrap() - sizes.iter().min().unwrap() < 600,
+        "{sizes:?}"
+    );
+}
+
+#[test]
+fn what_was_decided_holds_the_next_time() {
+    let app = App::start();
+    let doc = app.document(
+        "rich",
+        &["It was teh end.", "Nothing.", "It was teh doubtful end."],
+    );
+    app.edit(&doc, "careful");
+    assert_eq!(
+        app.ended(&doc, "done")["changes"].as_array().unwrap().len(),
+        1
+    );
+    app.decide(&doc, 1, "rejected");
+    assert_eq!(app.left(), 0);
+    // Another strategy, and still nobody asks again.
+    app.edit(&doc, "quick");
+    let done = app.ended(&doc, "done");
+    assert_eq!(done["changes"], json!([]), "{done}");
+    // Undo brings it back, and accepted it is remembered as that.
+    let id = doc.rsplit('/').next().unwrap();
+    let file = app.file("data/editing").join(id).join("settled.json");
+    let settled: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        settled,
+        json!([{ "old": "teh", "new": "the", "accepted": false, "before": "It was", "after": "end" }])
+    );
+    // It is part of the document: with it, it goes.
+    app.send("DELETE", &doc, json!({}));
+    app.send("DELETE", &format!("/api/trash/{id}"), json!({}));
+    assert!(!file.exists());
 }
 
 #[test]
@@ -707,7 +832,7 @@ fn rulesets_belong_to_the_user() {
             .as_array()
             .unwrap()
             .len(),
-        6
+        8
     );
     assert_eq!(app.send("POST", "/api/rulesets", gone.clone()), gone);
     let shipped = app.send(

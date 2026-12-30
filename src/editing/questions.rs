@@ -2,17 +2,21 @@
 
 use super::{
     check::{Asked, Found, KINDS, WHY},
-    rules::{Level, Ruleset},
+    rules::{Level, Ruleset, Strategy},
     text::{after, around, before},
 };
 use crate::assistant::{Assistant, Job};
 use anyhow::{Context, Result};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 
-/// How far, in both orders, the changed version has to be ahead of every other
-/// answer. Chosen on experiments/editing/tune.txt.
-const CLEARLY: f64 = 1.0;
+/// How far, in both orders, a correction has to be ahead of every other answer.
+/// Chosen on experiments/editing/tune.txt with Gemma 4 E4B.
+pub const CLEARLY: f64 = 1.0;
+/// The same with Qwen4 35B alone, which proposes hardly anything needless: more
+/// than this only threw out repairs.
+pub const AHEAD: f64 = 0.0;
 /// The same for what is no mistake but could be said better. Models are less sure
 /// of taste than of mistakes: more than this, and "due to the fact that" stays.
 const PLAINLY: f64 = 0.5;
@@ -48,8 +52,25 @@ pub fn says_wrong(kind: &str, level: Level) -> bool {
 }
 
 /// The fixed start of the first question, also shown in `prompt.md`.
-pub fn brief(rules: &Ruleset, wish: &str) -> String {
+/// The rules of the last proof: whatever the book needed before, now only what is
+/// wrong is looked for. A ruleset that is as careful already stays.
+pub fn proof(rules: &Ruleset) -> Ruleset {
+    let mut rules = rules.clone();
+    if rules.level != Level::Mistakes {
+        rules.text = include_str!("words/proofreading.txt").trim().to_string();
+        rules.level = Level::Mistakes;
+    }
+    rules
+}
+
+pub fn brief(rules: &Ruleset, wish: &str, strategy: Strategy) -> String {
     let mut text = rules.text.clone();
+    if strategy == Strategy::House {
+        text = format!(
+            "{}\n\nFor this text:\n{text}",
+            include_str!("words/house.txt").trim()
+        );
+    }
     if !wish.is_empty() {
         text.push_str("\n\nThe author asks this time: ");
         text.push_str(wish);
@@ -96,7 +117,7 @@ fn form(paragraphs: usize) -> Value {
     })
 }
 
-fn question(piece: &Piece) -> String {
+pub fn question(piece: &Piece) -> String {
     let mut out = format!("Language: {0}. Write each \"why\" in {0}.", piece.language);
     for part in [&piece.notes, &piece.story] {
         if !part.is_empty() {
@@ -131,14 +152,15 @@ impl Reader<'_> {
     }
 
     /// Whether the change is clearly better. The model sees both versions
-    /// without being told which is the author's, in both orders.
-    pub fn agrees(&self, text: &str, change: &Found, level: Level) -> Result<bool> {
+    /// without being told which is the author's, in both orders. `clearly`: how far
+    /// a correction has to be ahead.
+    pub fn agrees(&self, text: &str, change: &Found, level: Level, clearly: f64) -> Result<bool> {
         // Whatever the rules allow, what is called a mistake has to be one.
         let (instruction, examples, margin) = match says_wrong(&change.kind, level) {
             true => (
                 include_str!("words/choose_mistakes.txt"),
                 include_str!("words/choose_examples.json"),
-                CLEARLY,
+                clearly,
             ),
             false => (
                 include_str!("words/choose_style.txt"),
@@ -181,27 +203,80 @@ impl Reader<'_> {
         Ok(ahead(first, 1, 0) > margin && ahead(second, 0, 1) > margin)
     }
 
-    /// One or two sentences on what happens in a piece, for `thorough`.
-    pub fn tell(&self, language: &str, text: &str) -> Result<String> {
+    /// One or two sentences on what happens in a piece, and with `facts` what
+    /// has to stay true in the pieces after it: who, and what.
+    pub fn tell(&self, language: &str, text: &str, facts: bool) -> Result<Noted> {
+        let mut told = format!(
+            "You read a piece of a longer text. \"note\": say in at most thirty words who does \
+             what in it, or what it says, as a note for an editor. Only what stands there. \
+             Use the names as they are. Write in {language}."
+        );
+        let mut properties = json!({ "note": { "type": "string", "maxLength": 300 } });
+        let mut required = vec!["note"];
+        if facts {
+            told.push_str(include_str!("words/facts.txt"));
+            required.push("facts");
+            properties["facts"] = json!({ "type": "array", "maxItems": 8, "items": {
+                "type": "object",
+                "properties": {
+                    "who": { "type": "string", "maxLength": 40 },
+                    "fact": { "type": "string", "maxLength": 80 },
+                },
+                "required": ["who", "fact"],
+                "additionalProperties": false,
+            } });
+        }
+        let mut value = self.form(&told, text, properties, &required)?;
+        let mut noted: Noted = serde_json::from_value(value.take()).context("it gave no note")?;
+        noted.note = noted.note.trim().to_string();
+        // Only about somebody the text names, by that name.
+        noted.facts.retain(|f| {
+            f.who.chars().count() > 2 && !f.fact.trim().is_empty() && text.contains(&f.who)
+        });
+        Ok(noted)
+    }
+
+    /// Notes that follow each other, in fewer words.
+    pub fn digest(&self, language: &str, notes: &[&str]) -> Result<String> {
+        let told = format!(
+            "These are notes on one part of a longer text, in order. \"note\": say in at most \
+             forty words what happens in this part, above all what matters for what comes after \
+             it. Only what the notes say. Use the names as they are. Write in {language}."
+        );
+        let properties = json!({ "note": { "type": "string", "maxLength": 400 } });
+        let value = self.form(&told, &notes.join("\n"), properties, &["note"])?;
+        let note = value["note"].as_str().context("it gave no note")?;
+        Ok(note.trim().to_string())
+    }
+
+    fn form(&self, told: &str, text: &str, properties: Value, required: &[&str]) -> Result<Value> {
         let question = json!({
             "op": "edit",
-            "instruction": format!(
-                "You read a piece of a longer text. Say in at most thirty words who does what \
-                 in it, or what it says, as a note for an editor. Only what stands there. \
-                 Use the names as they are. Write in {language}."
-            ),
+            "instruction": told,
             "text": text,
             "schema": {
                 "type": "object",
-                "properties": { "note": { "type": "string", "maxLength": 300 } },
-                "required": ["note"],
+                "properties": properties,
+                "required": required,
                 "additionalProperties": false,
             },
         });
-        let reply = self.assistant.ask(self.model, question, self.job)?;
-        let note = reply["value"]["note"].as_str();
-        Ok(note.context("it gave no note")?.trim().to_string())
+        let mut reply = self.assistant.ask(self.model, question, self.job)?;
+        Ok(reply["value"].take())
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Noted {
+    pub note: String,
+    #[serde(default)]
+    pub facts: Vec<Known>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Known {
+    pub who: String,
+    pub fact: String,
 }
 
 fn last_words(text: &str, count: usize) -> &str {
@@ -233,9 +308,11 @@ mod tests {
             text: "Only commas. {level}".into(),
             level: Level::Mistakes,
         };
-        let brief = brief(&rules, "Watch the tenses.");
+        let brief = brief(&rules, "Watch the tenses.", Strategy::Careful);
         assert!(brief.contains("Only commas. {level}") && brief.contains("Watch the tenses."));
         assert!(brief.contains(Level::Mistakes.told()) && !brief.contains("{rules}"));
+        let house = super::brief(&rules, "", Strategy::House);
+        assert!(house.contains("publishing house") && house.contains("Only commas."));
         assert_eq!((examples("en").len(), examples("tr").len()), (3, 3));
     }
 

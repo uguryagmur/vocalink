@@ -40,16 +40,43 @@ pub enum Strategy {
     Quick,
     Careful,
     Thorough,
+    /// As a publishing house does it, for whole books.
+    House,
 }
 
 impl Strategy {
-    pub const ALL: [Strategy; 3] = [Strategy::Careful, Strategy::Quick, Strategy::Thorough];
+    pub const ALL: [Strategy; 4] = [
+        Strategy::Careful,
+        Strategy::Quick,
+        Strategy::Thorough,
+        Strategy::House,
+    ];
+
+    /// The only model it works with: a smaller one loses its way in a book.
+    pub fn needs(self) -> Option<&'static str> {
+        (self == Strategy::House).then_some("qwen4-35b-a3b")
+    }
+
+    /// Whether it reads everything first and notes what happens.
+    pub fn reads_first(self) -> bool {
+        matches!(self, Strategy::Thorough | Strategy::House)
+    }
+
+    /// How often the pieces that changed are gone over again, at most.
+    pub fn rereads(self) -> usize {
+        match self {
+            Strategy::Thorough => 1,
+            Strategy::House => 3,
+            _ => 0,
+        }
+    }
 
     pub fn id(self) -> &'static str {
         match self {
             Strategy::Quick => "quick",
             Strategy::Careful => "careful",
             Strategy::Thorough => "thorough",
+            Strategy::House => "house",
         }
     }
 
@@ -58,6 +85,7 @@ impl Strategy {
             Strategy::Quick => "Quick",
             Strategy::Careful => "Careful (recommended)",
             Strategy::Thorough => "Thorough",
+            Strategy::House => "Publishing house",
         }
     }
 
@@ -67,6 +95,7 @@ impl Strategy {
             Strategy::Quick => "Reads the text once and shows every mistake it thinks it sees; only changes of wording are looked at twice. In our tests it found up to a fifth more mistakes than Careful, with more than twice as many needless changes.",
             Strategy::Careful => "Looks at every change twice, the second time without knowing which version is yours, and drops what is no clear improvement. It misses mistakes: in our tests more than a third with Qwen4 35B, more than half with Gemma 4 E4B, and in Turkish nearly all with Gemma 4 E4B.",
             Strategy::Thorough => "First notes what happens in the text, then works like Careful, and goes over the pieces that changed once more. Takes longer; in our one small test it found no more than Careful.",
+            Strategy::House => "For a whole book. Reads all of it first and keeps notes on the story, the people and the spelling. Then it edits piece by piece with these notes, asks you about contradictions instead of changing them, proofreads everything once more, and goes over what changed until nothing more is found. Takes the longest: a novel needs several nights on a computer without a graphics chip.",
         }
     }
 }
@@ -159,6 +188,20 @@ const SHIPPED: &[Given] = &[
         about: "Shorter sentences and everyday words, for readers in a hurry. Changes the most.",
         level: Level::Free,
         text: include_str!("words/plain.txt"),
+    },
+    Given {
+        id: "line",
+        name: "Fiction, last edit before print",
+        about: "Mistakes, and sentences in which a reader would stumble. For a novel that is finished.",
+        level: Level::Light,
+        text: include_str!("words/line.txt"),
+    },
+    Given {
+        id: "legal",
+        name: "Legal text",
+        about: "Only mistakes whose correction cannot change what is agreed. Terms of law are left alone.",
+        level: Level::Mistakes,
+        text: include_str!("words/legal.txt"),
     },
 ];
 

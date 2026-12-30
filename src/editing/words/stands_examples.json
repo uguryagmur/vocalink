@@ -1,0 +1,5 @@
+[
+  ["What the text said earlier: Ben: is left-handed; has a red bicycle.\n\n[1] Ben leaned his blue bicycle against the wall and went in.\n\nThe question, about “his blue bicycle”: Ben's bicycle was red before, and here it is blue. Which is right?", "A"],
+  ["What the text said earlier: Ben: is left-handed.\n\n[1] Ben waved with his right hand, because the left one held the rope.\n\nThe question, about “his right hand”: Ben is left-handed, but here he waves with the right hand. Is that meant?", "B"],
+  ["What the text said earlier: Ben: was in Leeds on Sunday.\n\n[1] \"On Sunday I was at home all day,\" Ben told the inspector.\n\nThe question, about “at home all day”: Ben was in Leeds on Sunday, but here he says he was at home. Which is right?", "C"]
+]

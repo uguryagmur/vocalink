@@ -1,0 +1,6 @@
+An editor read a piece of a book and has a question to the author. You check it before it is sent: a needless question wastes the author's time.
+
+Answer with one letter:
+A: the question is right. Two things in the text or the notes contradict each other, just as it says.
+B: the question is wrong. There is no contradiction, or it says something that does not stand there.
+C: it could be meant that way: somebody lies, is mistaken, or it can be explained easily.

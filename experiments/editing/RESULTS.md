@@ -77,6 +77,36 @@ held only silence, so no speech model was loaded.
 So 20,000 words full of mistakes take about an hour with E4B and 100 minutes with Qwen4; clean text goes
 faster (E4B 37 s, Qwen4 118 s per 1,000 words).
 
+### Publishing house
+
+Qwen4 35B, ruleset “Fiction”, on `book.txt`: the story of `story.txt` (1,933 words, 38 mistakes) with five
+contradictions put in. One text, so these are examples more than rates.
+
+| Run | Mistakes repaired | Wrong | Needless changes | Questions, of which about what was put in | s per 1,000 words |
+|---|---|---|---|---|---|
+| Read, edit, go over what changed | 19 of 38 | 1 | 0 | 5, of which 2 | 475 |
+| The same with a proofreading of everything, and earlier lines word for word | 19 of 38 | 1 | 0 | 8, of which 3 (beard, spring burial, gloves) | 591 |
+
+- The proofreading found the same mistakes again and no more, for a quarter more time. It stays, because the
+  second run is one text; if a longer one says the same, it should go.
+- Of the other questions one was right about the story itself (forty or forty-one years); the rest a reader
+  could answer. A question changes nothing.
+- **Why half was missed:** of 10 changes the second look threw out, 8 were right. Its margin was set with E4B.
+  Qwen4 on every second passage of `tune.txt`, all its proposals looked at twice:
+
+| The new version ahead by more than | Repairs | Wrong | Needless, texts with mistakes | Needless, clean texts |
+|---|---|---|---|---|
+| 1.0 (as before) | 29 | 1 | 0 | 0 |
+| 0.5 | 32 | 1 | 1 | 0 |
+| **0** | 33 | 1 | 1 | 0 |
+| -2 | 33 | 2 | 3 | 0 |
+
+  So this strategy uses 0. The scores of the story say 3 more repairs with it (22 of 38); the whole run was not
+  made again. `careful` keeps 1.0, because its numbers above were measured with it.
+- `questions.txt` (`questions.py`): all of 8 contradictions asked about, no question in 8 pieces without one,
+  8 s for a piece. The margin was chosen on these, so this is where it was tuned.
+- About 100,000 words would take 16 hours at this pace. That long a run was not made.
+
 ## What each strategy says about itself
 
 Word for word in `src/editing/rules.rs`:
@@ -116,7 +146,7 @@ Small numbers: other work needed the computer as well. They show directions.
 
 Written again was compared with E4B only, and Qwen4 took part only in the first runs of the list: in
 three passages it proposed nothing needless at all, but in the last check it did.
-The margin was set with E4B and is used for every model.
+The margin was set with E4B and is used for every model, except by the publishing house (above).
 
 ## What is left
 

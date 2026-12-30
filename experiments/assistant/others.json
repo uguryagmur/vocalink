@@ -465,14 +465,17 @@
       "Fiction",
       "Non-fiction",
       "Letters and e-mail",
-      "Plain language"
+      "Plain language",
+      "Fiction, last edit before print",
+      "Legal text"
      ]
     },
     "strategy": {
      "enum": [
       "quick",
       "careful",
-      "thorough"
+      "thorough",
+      "house"
      ]
     },
     "target": {
@@ -883,6 +886,24 @@
       "1.4",
       "1.5",
       "1.6"
+     ]
+    }
+   },
+   "required": [
+    "value"
+   ]
+  }
+ },
+ {
+  "name": "set_read_changes",
+  "description": "Read suggestions aloud: whether reading aloud says the old words or the suggested new ones.",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "enum": [
+      "old",
+      "new"
      ]
     }
    },

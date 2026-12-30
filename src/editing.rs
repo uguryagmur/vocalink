@@ -7,13 +7,17 @@
 //! A job lives in `editing/DOC/` in the data folder until its last change is
 //! decided or it is thrown away: `prompt.md` (what the model is told),
 //! `memory.md` (the notes) and `progress.json`, written after each piece, from
-//! which it goes on after a crash.
+//! which it goes on after a crash. `settled.json` stays: what was decided about
+//! suggestions holds for the next job too.
 
 mod check;
 mod job;
 mod notes;
+mod queries;
 mod questions;
 mod rules;
+mod settled;
+mod story;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)] // clippy does not see that these are tests
 mod tests;
@@ -33,12 +37,13 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use check::{Against, Found};
 use job::{count, expected, placed_back, range, Change, Progress, Round, State};
-use notes::Told;
+use notes::Notes;
+use queries::Query;
 use questions::{Piece, Reader};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fs,
     io::ErrorKind,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -46,6 +51,7 @@ use std::{
     sync::{Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
+use story::{Fact, Told};
 use text::Part;
 
 /// The code of a document that has a job already.
@@ -66,8 +72,6 @@ const QUIET: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_millis(500);
 /// Pieces in a row without an answer before the job stops.
 const FAILURES: usize = 3;
-/// Words of the story so far: with the names an eighth of the context.
-const STORY: usize = 500;
 
 /// What a job needs of the program.
 #[derive(Clone, Copy)]
@@ -134,9 +138,10 @@ impl Drop for Ahead<'_> {
 
 /// What one look at a piece brought.
 enum Read {
-    /// What happens, and shorter notes in the place of the first so many.
-    Story(String, Option<(usize, String)>),
-    Changes(Vec<(Part, Vec<(Found, bool)>)>),
+    /// The notes with those on this piece.
+    Story(Box<Notes>),
+    /// For each part: changes, and what the author is asked.
+    Changes(Vec<(Part, Vec<(Found, bool)>)>, Vec<Query>),
 }
 
 /// A panic becomes an error: the thread that edits has to go on with the other
@@ -162,6 +167,10 @@ impl Editing {
                 Ok(job) if job.doc == id => {
                     open.insert(id, job);
                 }
+                // No job, only what was decided in earlier ones.
+                Err(_)
+                    if !entry.path().join("progress.json").exists()
+                        && settled::is_there(&entry.path()) => {}
                 // The suggestions are lost, the text is not: it is not in there.
                 _ => {
                     eprintln!("editing: the job of {id} is damaged and was thrown away");
@@ -201,13 +210,42 @@ impl Editing {
         write_atomic(&dir.join("memory.md"), job.notes.markdown().as_bytes())
     }
 
+    /// Ends a job: its files go, what was decided stays.
+    fn close(&self, job: &Progress) -> Result<()> {
+        if let Err(e) = settled::add(&self.dir.join(&job.doc), job) {
+            eprintln!("editing: cannot remember what was decided: {e:#}");
+        }
+        self.remove(&job.doc)
+    }
+
     fn remove(&self, id: &str) -> Result<()> {
-        match fs::remove_dir_all(self.dir.join(id)) {
+        let dir = self.dir.join(id);
+        let gone = |result: std::io::Result<()>| match result {
             Err(e) if e.kind() != ErrorKind::NotFound => {
                 Err(e).context("cannot delete the files of the editing job")
             }
             _ => Ok(()),
+        };
+        if !settled::is_there(&dir) {
+            return gone(fs::remove_dir_all(dir));
         }
+        // The job itself first: without it the others are nothing. A crash can
+        // leave one that was only half written.
+        for file in ["progress", "memory", "prompt"] {
+            let end = if file == "progress" { "json" } else { "md" };
+            gone(fs::remove_file(dir.join(file).with_extension(end)))?;
+            gone(fs::remove_file(dir.join(file).with_extension("tmp")))?;
+        }
+        Ok(())
+    }
+
+    /// The editor's notes on a text, as Markdown.
+    pub fn notes(&self, store: &Store, id: &str) -> Result<Value> {
+        let jobs = self.jobs();
+        let job = jobs.open.get(id).or_else(|| jobs.over.get(id));
+        let job = job.filter(|_| store.has(id));
+        let job = job.context("this document is not being edited")?;
+        Ok(json!({ "title": job.title, "markdown": job.notes.markdown() }))
     }
 
     pub fn jobs_shown(&self, store: &Store) -> Vec<Value> {
@@ -247,6 +285,14 @@ impl Editing {
             wish.wish.trim().chars().count() <= WISH,
             "your wish can have {WISH} characters at most"
         );
+        if let Some(needed) = wish.strategy.needs() {
+            let name = models::spec(needed)?.name;
+            ensure!(
+                wish.model == needed,
+                "“{}” works only with {name}",
+                wish.strategy.name()
+            );
+        }
         spec(tools, &wish.model)?;
         let rules = self.rulesets.get(&wish.ruleset)?;
         let mut doc = tools.store.load(id)?;
@@ -259,11 +305,11 @@ impl Editing {
                 "this document is being edited already; decide its changes or stop it first"
             )
         );
-        let job = Progress::begin(doc, wish, rules)?;
+        let job = Progress::begin(doc, wish, rules, settled::read(&self.dir.join(id)))?;
         let write = || -> Result<()> {
             let dir = self.dir.join(id);
             fs::create_dir_all(&dir)?;
-            let brief = questions::brief(&job.rules, &job.wish);
+            let brief = questions::brief(&job.rules, &job.wish, job.strategy);
             write_atomic(&dir.join("prompt.md"), brief.as_bytes())?;
             self.save_notes(&job)?;
             self.save(&job)
@@ -308,7 +354,7 @@ impl Editing {
         }
         let over = job.state == State::Done && job.open_changes() == 0;
         if over {
-            self.remove(id)?;
+            self.close(&job)?;
         } else {
             if was_over {
                 // Undo brought one back.
@@ -361,8 +407,8 @@ impl Editing {
     pub fn stop(&self, assistant: &Assistant, id: &str) -> Result<()> {
         let mut jobs = self.jobs();
         jobs.over.remove(id);
-        if jobs.open.contains_key(id) {
-            self.remove(id)?;
+        if let Some(job) = jobs.open.get(id) {
+            self.close(job)?;
             jobs.open.remove(id);
         }
         drop(jobs);
@@ -438,17 +484,17 @@ impl Editing {
         let mut job = current.clone();
         let share = job.share();
         let went_on = match read {
-            Ok(Read::Story(text, shorter)) => {
-                let piece = job.next;
-                if let Some((count, short)) = shorter {
-                    job.notes.shorten(count, short);
-                }
-                job.notes.story.push(Told { piece, text });
+            Ok(Read::Story(notes)) => {
+                job.notes = *notes;
                 true
             }
-            Ok(Read::Changes(found)) => {
+            Ok(Read::Changes(found, queries)) => {
+                let parts: Vec<Part> = found.iter().map(|(part, _)| part.clone()).collect();
                 for (part, found) in found {
                     job.add(&part, found);
+                }
+                for query in queries {
+                    job.ask(&parts[query.part], query);
                 }
                 true
             }
@@ -480,12 +526,13 @@ impl Editing {
             jobs.open.remove(&id);
             return;
         }
-        if job.state == State::Done && job.open_changes() == 0 && self.remove(&id).is_ok() {
+        if job.state == State::Done && job.open_changes() == 0 && self.close(&job).is_ok() {
             jobs.open.remove(&id);
             jobs.over.insert(id, job);
             return;
         }
-        let notes = job.strategy == Strategy::Thorough && job.round == Round::Story;
+        let notes =
+            job.strategy.reads_first() && !job.notes.story.is_empty() && job.round != Round::Again;
         let saved = self.save(&job).and_then(|()| match notes {
             true => self.save_notes(&job),
             false => Ok(()),
@@ -511,9 +558,11 @@ impl Editing {
         if code == Some(TOO_LONG) {
             if let Some(halves) = text::halve(&job.pieces[job.next], &job.texts) {
                 job.pieces.splice(job.next..=job.next, halves);
-                for told in job.notes.story.iter_mut().filter(|t| t.piece > job.next) {
-                    told.piece += 1;
-                }
+                let next = job.next;
+                let Notes { story, facts, .. } = &mut job.notes;
+                let numbers = story.iter_mut().map(|t| &mut t.piece);
+                let numbers = numbers.chain(facts.iter_mut().map(|f| &mut f.piece));
+                numbers.filter(|n| **n > next).for_each(|n| *n += 1);
                 for skipped in job.skipped.iter_mut().filter(|n| **n > job.next) {
                     *skipped += 1;
                 }
@@ -593,21 +642,24 @@ impl Editing {
             before: &previous,
             paragraphs: all,
         };
-        let asked = reader.propose(&job.lang, &questions::brief(&job.rules, &job.wish), &piece)?;
+        let rules = match job.is_proof() {
+            true => questions::proof(&job.rules),
+            false => job.rules.clone(),
+        };
+        let asked = reader.propose(
+            &job.lang,
+            &questions::brief(&rules, &job.wish, job.strategy),
+            &piece,
+        )?;
         let whole = job.texts.join("\n").to_lowercase();
-        let refused: HashSet<(String, String)> = job
-            .changes
-            .iter()
-            .filter(|c| c.state == Decision::Rejected)
-            .map(|c| (c.old.clone(), c.new.clone()))
-            .collect();
+        let refused = settled::refused(job);
         let mut out = Vec::new();
         for (i, (part, (text, places))) in parts.iter().zip(&now).enumerate() {
             let against = Against {
                 text,
                 whole: &whole,
                 notes: &job.notes,
-                level: job.rules.level,
+                level: rules.level,
                 refused: &refused,
             };
             let mut found = Vec::new();
@@ -618,35 +670,75 @@ impl Editing {
                     };
                     let at = part.from + place.start;
                     let known = |c: &Change| (c.p, c.at, &c.new) == (part.block, at, &change.new);
-                    if job.doubted.iter().any(known) {
+                    if job.doubted.iter().any(known)
+                        || settled::decided(job, text, &change.place, &change.new)
+                        || settled::worked_over(job, text, &change, rules.level)
+                    {
                         continue;
                     }
+                    // That one runs with Qwen4 only.
+                    let clearly = match job.strategy {
+                        Strategy::House => questions::AHEAD,
+                        _ => questions::CLEARLY,
+                    };
                     // A matter of taste is looked at twice whatever the strategy.
-                    let mistake = questions::says_wrong(&change.kind, job.rules.level);
+                    let mistake = questions::says_wrong(&change.kind, rules.level);
                     let wanted = (job.strategy == Strategy::Quick && mistake)
-                        || reader.agrees(text, &change, job.rules.level)?;
+                        || reader.agrees(text, &change, rules.level, clearly)?;
                     change.place = place;
                     found.push((change, wanted));
                 }
             }
             out.push((part.clone(), found));
         }
-        Ok(Read::Changes(out))
+        // Asked once, of the text as the author wrote it.
+        let mut queries = Vec::new();
+        if job.strategy == Strategy::House && !again {
+            let known = job.notes.known(&piece.paragraphs.join("\n"), job.next);
+            let text = |p: &Part| &job.texts[p.block][p.from..p.to];
+            let texts: Vec<Vec<&str>> = job.pieces[..=job.next]
+                .iter()
+                .map(|parts| parts.iter().map(text).collect())
+                .collect();
+            let quotes = story::quotes(&texts, &job.notes, job.next);
+            let known = [known, quotes];
+            let known: Vec<&str> = known.iter().map(String::as_str).collect();
+            let known = known.join("\n");
+            queries = match reader.wonder(&piece, known.trim()) {
+                Ok(queries) => queries,
+                // The changes to this piece are not thrown away for it.
+                Err(e) if e.downcast_ref::<Fault>().map(|f| f.code) != Some(CANCELLED) => {
+                    eprintln!("editing: no questions about a piece: {e:#}");
+                    Vec::new()
+                }
+                Err(e) => return Err(e),
+            };
+        }
+        Ok(Read::Changes(out, queries))
     }
 }
 
-/// What happens in a piece. When the notes have become too long, their older
-/// half is told again in fewer words.
+/// What happens in a piece, and every digest that can be made with it.
 fn story(reader: &Reader, job: &Progress, parts: &[Part], language: &str) -> Result<Read> {
     let text = |p: &Part| job.texts[p.block][p.from..p.to].trim();
     let text: Vec<&str> = parts.iter().map(text).collect();
-    let told = reader.tell(language, &text.join("\n\n"))?;
-    let shorter = match job.notes.too_long(STORY) {
-        Some(old) => {
-            let all: Vec<&str> = old.iter().map(|t| t.text.as_str()).collect();
-            Some((old.len(), reader.tell(language, &all.join("\n"))?))
-        }
-        None => None,
+    let house = job.strategy == Strategy::House;
+    let noted = reader.tell(language, &text.join("\n\n"), house)?;
+    let mut notes = job.notes.clone();
+    let piece = job.next;
+    notes.story.push(Told {
+        piece,
+        text: noted.note,
+    });
+    let fact = |k: questions::Known| Fact {
+        piece,
+        who: k.who,
+        fact: k.fact.trim().trim_end_matches('.').to_string(),
     };
-    Ok(Read::Story(told, shorter))
+    notes.facts.extend(noted.facts.into_iter().map(fact));
+    while let Some((mut digest, below)) = notes.due() {
+        digest.text = reader.digest(language, &below)?;
+        notes.digests.push(digest);
+    }
+    Ok(Read::Story(Box::new(notes)))
 }

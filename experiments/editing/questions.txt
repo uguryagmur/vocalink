@@ -1,0 +1,114 @@
+Pieces with notes on what came before, some of which contradict them. Written for
+this test. "!" names words the contradiction is about; "-" says there is none.
+
+## eyes !blue eyes|her eyes|His eyes
+known: Clara: has dark brown eyes; is a nurse. Edwin: is Clara's father; is blind in one eye.
+before: Clara comes home to look after her father Edwin, who fell from a ladder.
+Clara sat down beside the bed and took his hand. It was dry and light, like something left over from a tree.
+
+"You came," said Edwin. He turned his good eye to her. She had her mother's blue eyes, he thought, and her mother's way of not taking off her coat.
+
+## dead !Samuel
+known: Samuel: drowned at the mill in June; was Ruth's husband. Ruth: owns the mill.
+before: Samuel drowns at the mill. Ruth buries him and lets nobody in for a month.
+By August the wheel was turning again. Ruth had two men from the village to carry the sacks, and she did the books herself at the kitchen table.
+
+On Sundays Samuel drove her to church in the cart, and they sat in the third row, where the draught was. Nobody spoke to them on the way out.
+
+## car !Volvo|the Volvo|his Volvo
+known: Henning: sold his car, a Volvo, to pay the lawyer; lives alone in Lund.
+before: Henning loses the case and sells his car. He walks to the court for the last time.
+It rained all the way to the station. The road was up, and there was a queue at the lights, and Henning sat in the Volvo with the heater on and listened to a man on the radio who knew everything about eels.
+
+He thought of telephoning his sister. Then the lights changed.
+
+## sum !twelve|twelve pounds|twelve pounds left
+known: Nell: is saving for a ticket to Canada.
+before: Nell counts her money every evening.
+She had thirty pounds in the tin. She took out ten for the rent, and five for the boots, and put the lid on again. Twelve pounds left. It was not enough for a ticket, but it was enough to think about one.
+
+Her sister called from the stairs. Nell pushed the tin back under the board and stood on it.
+
+## clause !30 days|within 30 days
+known: Tenant: must give notice of three months. Deposit: is 2,400 euros. contract: runs until 31 December 2027.
+before: The contract names the parties, the flat and the rent. The Tenant must give three months' notice.
+§ 9 Return of the flat. The Tenant returns the flat clean and empty on the last day of the contract. All keys are handed over.
+
+§ 10 Notice. As agreed in § 4, the Tenant may end this contract at any time by giving notice within 30 days. The notice has to be in writing.
+
+## arm !left arm|his left arm|with his left arm
+known: Tomas: lost his left arm in the war; repairs clocks.
+before: Tomas opens his shop again. A girl brings him a clock that belonged to her mother.
+"It only wants cleaning," Tomas said. The girl did not believe him; he could see that. People brought him their dead, and wanted to hear that they were very ill.
+
+He lifted the clock down with his left arm and wrote the ticket with his right hand, and she watched him do it as if he might steal something.
+
+## schwester !Einzelkind|sie war ein Einzelkind|war ein Einzelkind
+known: Johanna: hat eine Schwester, Lena; wohnt in Bremen. Lena: ist zwei Jahre älter.
+before: Johanna und ihre Schwester Lena räumen das Haus der Eltern aus.
+Der Zug nach Bremen hatte Verspätung. Johanna setzte sich auf den Koffer und aß den Apfel, den sie eigentlich für die Fahrt aufheben wollte.
+
+Sie dachte an das leere Haus. Mit niemandem konnte sie darüber reden, denn sie war ein Einzelkind, und die Nachbarn waren alle gestorben.
+
+## door !unlocked|was unlocked|opened the door|key|had no key
+known: Marsh: has no key to the archive; is a clerk. archive: is locked at night; only Dr Vane has a key.
+before: Marsh wants to see the file. Dr Vane, who has the only key, leaves for Vienna.
+At eleven the building was quiet. Marsh took his shoes off on the second floor and carried them.
+
+He unlocked the archive with his key, went in and closed the door behind him. The file was where she had said it would be, under F, for no reason he could think of.
+
+## lie -
+known: Clara: has two sons; is a nurse.
+before: Clara applies for work at the house on the hill.
+"Any family?" asked Mrs Pell. She had a list, and a pencil on a string.
+
+"None," said Clara. "I live quite alone." It was surprising how easy it was. She thought of the boys at the neighbour's table, with their elbows on it, and looked Mrs Pell in the eye.
+
+## dream -
+known: Samuel: drowned at the mill in June. Ruth: was married to Samuel.
+before: Samuel drowns. Ruth buries him.
+That night Samuel came in at the door with his boots on. He was quite dry. He asked her whether she had paid the miller's boy, and she said she had, and he nodded and sat down in his chair.
+
+Then the cock crew, and there was the chair.
+
+## change -
+known: Agnes: is afraid of the sea; lives in Aberdeen. boat: is painted red.
+before: Agnes refuses to go on the boat. Her brother paints it over the winter.
+In April he took the cover off. The boat was green now, a dark glossy green like a bottle, and he had put a white line along the side.
+
+Agnes walked round it twice. Then she took off her shoes, rolled up her trousers, and got in, and sat there holding on with both hands while it stood on the grass.
+
+## unusual -
+known: Tomas: repairs clocks. girl: brings her mother's clock.
+before: Tomas opens his shop again.
+There were forty clocks in the shop and no two of them agreed. Tomas said that he liked it that way. If you wanted to know the time, he said, you could go and ask at the station.
+
+The girl laughed. She had a coat that was too large for her and she kept one hand in the pocket the whole time.
+
+## contract -
+known: Buyer: pays 40,000 euros in two parts; may withdraw within 14 days. Seller: keeps the machine until the first part is paid.
+before: The contract names the parties, the machine and the price.
+§ 5 Payment. The Buyer pays the first part of 25,000 euros on signing, and the second part of 15,000 euros on delivery.
+
+§ 6 Delivery. The Seller delivers the machine within ten days of the first payment. Until the second part is paid the machine remains the property of the Seller.
+
+## later -
+known: Henning: lost his case; sold his car. Marit: is Henning's sister; lives in Oslo.
+before: Henning loses the case and sells his car.
+Somebody had put an envelope under the door. There was no name on it. Inside was a key, quite small, with a paper label, and on the label a number: 114.
+
+Henning turned it over. He did not know any place with so many doors.
+
+## age -
+known: Morag: is fifty-eight; left the island at seventeen. Iain: is Morag's brother; died at seventy-one.
+before: Morag comes back to the island after her brother's funeral.
+She counted on her fingers, like a child. Forty-one years. He had been thirty then, and she had thought him old.
+
+The kettle boiled. She made the tea in the brown pot, because it was there.
+
+## markt -
+known: Johanna: wohnt in Bremen; hat eine Schwester, Lena.
+before: Johanna fährt nach Hause. Lena bleibt im Dorf.
+Am Mittwoch war Markt. Johanna kaufte Kartoffeln und ein Bund Petersilie, und die Frau am Stand fragte nach der Schwester.
+
+"Gut", sagte Johanna. "Sie schreibt nicht, also geht es ihr gut."
