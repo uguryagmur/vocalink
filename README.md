@@ -79,6 +79,8 @@ What the app does:
   of your rules are not sent; a diagram sends the whole
   document, or the part you selected. The key is kept in a file only you can read
   and never shown again. AI Editing never uses a cloud service.
+  What you accepted or rejected is kept with the document, on this computer, so that
+  you are not asked again; it goes when the document is deleted for good.
 - **The AI models cannot reach the internet.** Each runs in its own process that
   switches networking off for itself before it loads anything; the operating
   system then refuses any connection. It is also kept from your documents and
@@ -182,16 +184,23 @@ wrong, so read it.
 **Suggest changes** lets a model on your computer read your document, a selection
 or the text from the cursor on. Old words are struck through and new ones stand
 beside them, each with a reason. Nothing changes until you accept; accept or
-reject them one by one or all at once, and Undo takes a decision back. You can go
-on writing meanwhile. A long text takes a long time on a computer without a
+reject them one by one or all at once, and Undo takes a decision back. A bar above
+the page goes from one to the next, shows all changes, only the new or only your old
+text, and says which of the two is read aloud. You can go on writing meanwhile. A long text takes a long time on a computer without a
 graphics chip; the start dialog estimates it.
 
 - **Rulesets** say what to change: Proofreading, Article, Fiction, Non-fiction,
-  Letters and e-mail, Plain language. Copy, rename, change or write your own in
+  Letters and e-mail, Plain language, Fiction before print, Legal text. Copy, rename, change or write your own in
   Settings → AI Editing.
-- **Three ways to work:** Careful (recommended) looks at every change twice; Quick
+- **Four ways to work:** Careful (recommended) looks at every change twice; Quick
   once, and shows some changes that are not needed; Thorough takes about twice as
   long, and in our one small test found no more than Careful.
+- **Publishing house** is for books and needs Qwen4 35B. It reads the whole text
+  first and keeps notes on people and events, then edits, proofreads, and goes over
+  what changed until nothing is found. Where the text contradicts itself it asks you
+  and changes nothing. It takes about 10 minutes for 1,000 words on a
+  laptop without a graphics chip, so a novel takes several nights; you can pause
+  it, and it goes on where it was.
 - **It misses mistakes**, and it can suggest wrong changes. Read your text
   yourself too. In our tests Qwen4 35B missed more than a third and Gemma 4 E4B
   more than half; in Turkish Gemma found almost none, so take Qwen4 there. What was measured: `experiments/editing/RESULTS.md`.

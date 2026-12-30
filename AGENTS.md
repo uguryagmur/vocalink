@@ -36,7 +36,7 @@ of those tests is wrong until the owner says otherwise.
     src/formats/     file formats: one line each in FORMATS; docx/ is Word
     src/models/      catalog.rs (what exists), fit.rs, context.rs, speeds.rs, download.rs
     src/speech/      stt.rs, tts.rs, commands.rs (spoken punctuation)
-    src/editing/     AI Editing: pieces, checks, notes, rulesets (words/), the loop
+    src/editing/     AI Editing: pieces, checks, notes, story, rulesets (words/), the loop
     src/doc.rs       what a document is; diagram.rs: a filled form to Mermaid
     src/net.rs       the only door to the internet; gives out permits
     src/cloud.rs     AI services with the user's own key, through net.rs
@@ -104,7 +104,8 @@ Privacy and safety:
 Models and child processes:
 - Every job of a helper can be cancelled; a refusal never unloads the model.
   A child process has a time limit and ends with its pipe; Quit never waits for it.
-- Limits on text for a model are counted in tokens, before it starts.
+- Limits on text for a model are counted in tokens, before it starts. Every question
+  starts from an empty context; what must be remembered is notes that code bounds.
 - Memory is what a model holds (`own`) and file pages (`cached`); a peak that
   includes the mapped file is not a need.
 
@@ -216,15 +217,14 @@ of our story passages; bytes and checksums come from the source, never from memo
   workflows fetch it with `git` themselves.
 - ggml's Metal backend can crash at exit; workers free the model, then `_exit`.
 - On Windows only one byte of `data/running` is locked, so that others can read it.
-- macOS menus take ⌘Z before the page sees it: undo is wired in `window.rs`.
+- macOS menus take ⌘Z first (undo is wired in `window.rs`); keys let go with ⌘ are not reported.
 - Open `http://127.0.0.1:PORT`, never `localhost`: `::1` comes first, and anyone
   may listen there. What the page remembers is the server's (`prefs.json`); tests
   reset it.
 - `llama-cpp-2` comes from git, because no release knows Qwen4 yet. Its paths are
   too long for Windows without `git config --global core.longpaths true` and a
   short `CARGO_HOME`.
-- `textutil` on a Mac drops named styles: `formats/looks.rs` writes headings by
-  their look and recognises them again.
+- `textutil` on a Mac drops named styles: `formats/looks.rs` knows headings by their look.
 - Windows: an AppContainer may read almost nothing, so each file a helper needs is
   opened to it (`sandbox::allow_read`). A UDP "send" succeeds there: the proof is
   that nothing comes back.
@@ -233,14 +233,14 @@ of our story passages; bytes and checksums come from the source, never from memo
 - A moved or copied folder keeps old absolute paths: `cargo clean --release -p
   llama-cpp-sys-2` (or the crate that fails), and touch the test files.
 - The app's window has no `confirm()`, `prompt()` or `alert()`: use `app.ask`.
-- A Mac does not report the release of a key pressed together with ⌘.
 - The speech engine is built for the build machine's processor by default;
   `linux/package.sh` switches that off, else packages crash elsewhere.
 - Every download carries the licences of what is built in: `tools/third-party.py`
   fails for a new dependency without one. Add vendored code to `OURS`.
 - `tests/mac-types.sh` and `windows-types.sh` check that Mac and Windows code compiles.
-- GitHub's test machine is slow: a browser test waits for what it needs
-  (`p.wait`), never for a time. Try it with `taskset -c 0-1`.
+- GitHub's test machine is slow: a browser test waits for what it needs (`p.wait`),
+  never for a time. It closes every page it opens: one left open takes the files of
+  later tests. The page is built into the program: `cargo build` before testing it.
 
 ## Keeping this file true
 

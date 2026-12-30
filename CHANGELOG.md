@@ -13,6 +13,21 @@ Each release takes its notes from its section here.
 - What you say replaces the text you had selected. One Undo brings it back.
 - Page zoom in the status bar: minus, a slider, plus. Ctrl with the mouse wheel
   works too.
+- Suggestions look like tracked changes: a bar above the page goes from one to the
+  next, and a small window at each says why. Show all changes, only the new or only
+  your old text, and choose which of them is read aloud.
+- “Publishing house”, a way to edit whole books, with Qwen4 35B only: it reads the
+  text first and keeps notes, edits, proofreads, goes over what changed, and asks
+  you where the text contradicts itself.
+- Two rulesets: “Fiction, last edit before print” and “Legal text”.
+- Find has “Whole words”; the outline shows the words of each chapter; the status bar
+  counts the words you selected; a text opens where you stopped writing.
+
+**Changed**
+
+- What you rejected is not suggested again the next time.
+- The AI programs start afresh after long use, so that they do not get worse or
+  larger over a long day. No question to a model carries over an earlier one.
 
 ## 0.3.0
 

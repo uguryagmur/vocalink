@@ -223,23 +223,45 @@ write}`. Closed stdin ends it.
 
 `src/editing/`, one job at a time, on a model of this computer only. Code reads
 the text and writes notes (names, spelling, quotes); the text is cut at
-paragraphs into pieces of about 350 words; the model returns a list of changes
+paragraphs into pieces of at most 350 words; the model returns a list of changes
 `{p, old, new, kind, why}`; `check.rs` drops what is not safe (no exact place,
 too large for the level, a name, number or link lost, rejected before, typical AI
-wording); `careful` and `thorough` show both versions to the model in both orders
-and keep only clear wins. It waits while the user dictates or gives an
+wording, decided before at this place); every strategy but `quick` shows both versions to the model in both orders
+and keeps only clear wins. It waits while the user dictates or gives an
 instruction. `editing/DOC/{prompt.md, memory.md, progress.json}` is written after
 each piece, so a job goes on after a crash; the files go when the last change is
-decided, the job is stopped or the document deleted for good. Strategies and
+decided, the job is stopped or the document deleted for good. `settled.json` stays
+with the document: what was accepted or refused, with two words on each side, so
+that nobody is asked twice. Strategies and
 shipped rulesets: `editing/rules.rs`, `editing/words/`.
+
+**`house`, for books** (`editing/story.rs`, `queries.rs`), only with the model
+that the strategy `needs` (Qwen4 35B):
+
+1. *Read*: a note of 30 words on each piece and facts about people. Six notes become
+   one digest, six digests one more; each is made once, from the notes, so that no
+   summary is summarised again and again.
+2. *Edit*: the ruleset with the brief of a publishing house. The model is told what
+   came before (digests and the last notes, at most 500 words), the facts and earlier
+   lines about whoever is in the piece. It may also ask the author about a
+   contradiction: a change of the kind `question`, whose `new` is its `old`.
+3. *Proofread*: everything once more, only for mistakes.
+4. Up to three rounds over what was changed, until a round finds nothing.
+
+**No context grows with the book.** Every question to a model starts from an empty
+context (`tests/assistant.rs`): the fixed instruction and this question. What lasts is
+in files that code keeps short. The model's program is started anew after 500
+answers, as soon as it is idle for a minute, and the speech program after 300 passages
+at a pause; both only guard against leaks and slow decay in the libraries below.
 
 | Request | Answer |
 |---|---|
-| `GET /api/editing` | `{strategies: [{id, name, about}], rulesets: [{id, name, about, text, level, shipped, changed}], jobs: [{doc, title, state, open}]}` |
+| `GET /api/editing` | `{strategies: [{id, name, about, needs?: {id, name, downloaded}}], rulesets: [{id, name, about, text, level, shipped, changed}], jobs: [{doc, title, state, open}]}` |
 | `POST /api/rulesets` `{id?, name, about, text, level}`, `PUT`, `DELETE /api/rulesets/{id}` | the ruleset; `level`: `mistakes`, `light`, `free`; text at most 4,000 characters. Deleting a changed shipped one puts it back |
 | `POST /api/docs/{id}/editing/estimate` `{strategy, model, from?, to?}` | `{words, seconds, measured}` |
 | `POST /api/docs/{id}/editing` `{ruleset, strategy, model, wish?, from?, to?}` | as GET; block numbers, `to` included; 409 `editing` when a job is open |
 | `GET /api/docs/{id}/editing?after=N`, `DELETE` | `{state: none\|waiting\|running\|paused\|done\|failed, ruleset, strategy, model, words, done, seconds_left, notes, error, began, changes}`; stop |
+| `GET …/editing/notes` | `{title, markdown}`: names, spelling, what happens, who is who |
 | `POST …/editing/decide` `{began?, changes: [{id, state: open\|accepted\|rejected}]}`; 409 `other_job` when `began` is another job's, `…/pause`, `…/resume` | |
 
 A piece that fails twice, or on which our own code stumbles, is skipped and named
@@ -247,7 +269,9 @@ in `notes`; a job that cannot go on is `failed`, and the others run.
 
 A change is `{id, p, old, new, before, after, kind, why, state}`. On the page
 `editor/changes.js` shows changes as decorations, never part of the document;
-accept and reject are history steps. `shell/editing.js` asks for progress once a
+accept and reject are history steps. `shell/review.js` is the bar above the page and the
+window at the chosen change: all changes, only the new or only the old text, and
+which of them is read aloud (`read_changes`). `shell/editing.js` asks for progress once a
 second only while a job runs and the page is visible, and reports every decision,
 also Undo.
 
@@ -265,9 +289,9 @@ Plain JavaScript modules, no build step. `ui/vendor` holds ProseMirror and Merma
 | `actions.js`, `actions/*.js` | **the one list of everything the user can do**: used by buttons, keys, palette and voice |
 | `voice/dictation.js`, `reading.js`, `recordings.js`, `quiet.js` | microphone, read aloud, sound files (2 h, 1 GB), where to cut |
 | `voice/join.js` | whether a pause ended the sentence: takes away the full stop and the capital that only the speech model put (`experiments/joins`) |
-| `shell/zoom.js` | the size of the page, in the status bar |
+| `shell/zoom.js`, `place.js` | the size of the page, in the status bar; where the cursor was (numbers only) |
 | `voice/{assistant,intent,parts,review,own,names,diagram}.js`, `phrases/` | instructions with and without a model, rewrites shown first, own commands, diagrams |
-| `shell/*.js` | tabs, sidebar, palette, find, settings, setup, models; `saving.js`, `kept.js` (trash, recordings), `editing.js`, `rulesets.js` |
+| `shell/*.js` | tabs, sidebar, palette, find, settings, setup, models; `saving.js`, `kept.js` (trash, recordings), `editing.js`, `review.js`, `rulesets.js` |
 
 What is selected when somebody begins to speak is what the words replace
 (`editor.selected()`, given back to `insertDictated` as `over`); a selection made
