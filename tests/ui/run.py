@@ -2008,6 +2008,48 @@ def test_contrast(open_page):
     p.close()
 
 
+def test_page_zoom(open_page):
+    """The magnifier in the status bar."""
+    p = open_page()
+    check("nothing to zoom without a document", not p.is_visible("#zoombar"))
+    p.new_doc("\n".join(f"Paragraph {i} with a few words in it." for i in range(120)))
+    p.saved()
+    zoom = "document.querySelector('#mount').style.zoom"
+    state = lambda: [p.js(zoom), p.inner_text("#zoombar .percent"), p.input_value("#zoombar input")]
+    equal("at first", state(), ["1", "100 %", "100"])
+    p.click("#zoombar [aria-label='Larger page']")
+    equal("plus", state(), ["1.1", "110 %", "110"])
+    p.click("#zoombar [aria-label='Smaller page']")
+    p.click("#zoombar [aria-label='Smaller page']")
+    p.shot("zoom")
+    equal("minus", state(), ["0.9", "90 %", "90"])
+    middle = """(() => { const f = document.querySelector('#scroll').getBoundingClientRect();
+        return [...document.querySelectorAll('.vi-page > *')].findIndex(e => e.getBoundingClientRect().bottom >= f.top + f.height / 2) })()"""
+    p.js("document.querySelector('#scroll').scrollTop = 1500")
+    before = p.js(middle)
+    p.fill("#zoombar input", "200")
+    equal("the slider", state(), ["2", "200 %", "200"])
+    check("what is in the middle stays there", abs(p.js(middle) - before) <= 1, [before, p.js(middle)])
+    p.hover("#mount")
+    p.js("""document.querySelector('#scroll').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true }))""")
+    equal("Ctrl and the wheel", state(), ["2.1", "210 %", "210"])
+    p.js("app.show('settings/look')")
+    equal("the settings show it too", [p.input_value("#zoom"), p.js("document.querySelector('#zoom').selectedOptions[0].text")], ["2.1", "210 %"])
+    p.button("Done")
+    p.reload()
+    p.ready()
+    p.wait(f"{zoom} === '2.1'")
+    p.js("app.run('set_option', { option: 'zoom', value: 'larger' })")
+    equal("by voice from there to the next in the list", state(), ["2.5", "250 %", "250"])
+    p.click("#zoombar .percent")
+    equal("the percentage goes back", state(), ["1", "100 %", "100"])
+    p.fill("#zoombar input", "300")
+    equal("no further", p.get_attribute("#zoombar [aria-label='Larger page']", "aria-disabled"), "true")
+    p.js("document.querySelector(\"#zoombar [aria-label='Larger page']\").click()")
+    equal("at the end", state(), ["3", "300 %", "300"])
+    p.close()
+
+
 def test_small_and_large(open_page):
     p = open_page(width=360, height=740)
     outside = """[...document.querySelectorAll('#top button, #status button, #dock button, #empty button, #formatbar button, #selbar')]
