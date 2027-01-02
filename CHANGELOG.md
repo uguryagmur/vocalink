@@ -2,6 +2,18 @@
 
 Each release takes its notes from its section here.
 
+## 0.4.1
+
+A small repair. Your texts and settings stay as they are: install this version over
+the old one.
+
+**Fixed**
+
+- The button for the settings was drawn as a sun, so it looked like the one for
+  light and dark, and opened all the settings instead. The sun is now a button of
+  its own that changes the theme: like the computer, light, dark, sepia. The
+  settings have a gear.
+
 ## 0.4.0
 
 You can stop to think while you dictate, review suggestions in the text itself, and

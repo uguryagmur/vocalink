@@ -1028,6 +1028,23 @@ def test_palette(open_page):
     p.close()
 
 
+def test_theme_button(open_page):
+    """The theme has a button of its own; the one next to it opens the settings."""
+    p = open_page(color_scheme="light")
+    seen = []
+    for _ in range(4):
+        p.click("#top [data-run=theme]")
+        seen.append(p.js("[app.prefs.get('theme'), document.documentElement.dataset.theme]"))
+    equal("each click is the next theme", seen, [["light", "light"], ["dark", "dark"], ["sepia", "sepia"], ["auto", "light"]])
+    check("it says which", "Theme: like the computer" in p.toasts(), p.toasts())
+    check("and opens no settings", p.no_dialog())
+    equal("the two do not look the same", p.js("new Set(['theme', 'settings'].map((id) => document.querySelector(`#top [data-run=${id}] path`).getAttribute('d'))).size"), 2)
+    p.shot("theme-button")
+    p.click("#top [data-run=settings]")
+    check("the settings button opens the settings", p.is_visible("dialog.settings[open]"))
+    p.close()
+
+
 def test_find(open_page):
     p = open_page()
     p.new_doc("The cat saw a Cat.")
